@@ -57,6 +57,12 @@ create policy sensitive_author_only on app.persona_traits
   using (category <> 'sensitive' or author_user_id = (select auth.uid()))
   with check (category <> 'sensitive' or author_user_id = (select auth.uid()));
 
+-- A deleted trait is gone for the partner, content included; its author still finds
+-- it, so deleting it again changes nothing instead of answering that it is unknown.
+create policy deleted_author_only on app.persona_traits
+  as restrictive for select to authenticated
+  using (deleted_at is null or author_user_id = (select auth.uid()));
+
 -- In one's own name, on a pet of the couple, with the perspective one has on it: `self`
 -- on the pet that represents the caller, `partner` on the one they care for. The pets
 -- the subquery sees are already only the caller's couple's (couple_read on app.pets).
