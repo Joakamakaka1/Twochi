@@ -3,6 +3,8 @@
 CI/CD e IaC, «Plan y apply»: the plan fails if it brings `*` as the resource of an
 IAM policy or deletes a bucket. Deny statements may use `*`: they only narrow. An
 Allow on `*` is also what most AWS managed policies grant, so attaching one fails too.
+The exception is a Deny with NotAction on every resource (`*` or NotResource), which
+denies every other action of every service: that broke the first deploy (TWO-25).
 Two more holes of the same kind fail as well: an Allow to any principal without a
 condition (trust or resource policy) and a service invoke permission on a Lambda
 without `source_arn` or `source_account`, which any account's resource could use.
@@ -52,6 +54,26 @@ def _allows_everything(
     return "*" in _as_list(resources) or bool(_as_list(not_resources))
 
 
+def _denies_everything(
+    effect: object, not_actions: object, resources: object, not_resources: object
+) -> bool:
+    """A Deny that inverts its actions over every resource denies almost everything.
+
+    A condition does not save it: a condition that is nearly always true would break
+    every deploy just the same, as the old LeaveDetectionAlone did (TWO-25).
+    """
+    if _is_allow(effect) or not _as_list(not_actions):
+        return False
+    return "*" in _as_list(resources) or bool(_as_list(not_resources))
+
+
+def _deny_message(address: str, name: object) -> str:
+    return (
+        f"{address}: statement {name} denies every action but its NotAction "
+        "on every resource."
+    )
+
+
 def _json_principal_is_open(principal: object) -> bool:
     if principal == "*":
         return True
@@ -77,6 +99,13 @@ def json_policy_violations(address: str, text: str) -> list[str]:
             statement.get("NotResource"),
         ):
             found.append(f"{address}: statement {name} allows `*` as resource.")
+        if _denies_everything(
+            statement.get("Effect"),
+            statement.get("NotAction"),
+            statement.get("Resource"),
+            statement.get("NotResource"),
+        ):
+            found.append(_deny_message(address, name))
         open_principal = _json_principal_is_open(statement.get("Principal"))
         if (
             _is_allow(statement.get("Effect"))
@@ -99,6 +128,13 @@ def document_violations(address: str, values: Mapping[str, Any]) -> list[str]:
             statement.get("not_resources"),
         ):
             found.append(f"{address}: statement {name} allows `*` as resource.")
+        if _denies_everything(
+            statement.get("effect"),
+            statement.get("not_actions"),
+            statement.get("resources"),
+            statement.get("not_resources"),
+        ):
+            found.append(_deny_message(address, name))
         principals = cast("list[Json]", _as_list(statement.get("principals")))
         open_principal = any(
             principal.get("type") == "*"
