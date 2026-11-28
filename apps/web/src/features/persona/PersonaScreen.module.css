@@ -164,3 +164,7 @@
   --button-fill: var(--color-quiet);
   --button-edge: var(--color-quiet-edge);
 }
+
+.retry {
+  align-self: flex-start;
+}

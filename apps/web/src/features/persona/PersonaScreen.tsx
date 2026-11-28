@@ -15,29 +15,23 @@ function classes(...names: (string | undefined | false)[]): string {
   return names.filter((name) => typeof name === "string").join(" ");
 }
 
+const TABS: readonly { id: PersonaTab["id"]; label: string }[] = [
+  { id: "me", label: texts.persona.tabs.me },
+  { id: "partner", label: texts.persona.tabs.partner },
+];
+
 // The Ficha: «Cómo soy yo» and «Cómo te veo». The tastes come composed by app, so this
-// feature never imports the tastes one.
+// feature never imports the tastes one. They show whatever happens to the traits: only
+// the traits wait for /api/personas/me, with their own loading, failure and retry.
 export function PersonaScreen({ tastes }: { tastes: ReactNode }) {
   const persona = usePersona();
   const writes = usePersonaWrites();
   const [tabId, setTabId] = useState<PersonaTab["id"]>("me");
   const baseId = useId();
 
-  if (persona.data === undefined) {
-    if (!persona.isError) return <p>{texts.loading}</p>;
-    return (
-      <>
-        <p role="alert">{texts.failure}</p>
-        <button type="button" onClick={() => void persona.refetch()}>
-          {texts.retry}
-        </button>
-      </>
-    );
-  }
-
-  const notice = personaNotice(persona.data);
-  const tabs = personaTabs(persona.data);
-  const tab = tabs.find((each) => each.id === tabId) ?? tabs[0];
+  const data = persona.data;
+  const notice = data === undefined ? null : personaNotice(data);
+  const sections = data === undefined ? [] : (personaTabs(data).find((each) => each.id === tabId)?.sections ?? []);
   return (
     <div className={styles.screen}>
       <h1>{texts.persona.title}</h1>
@@ -45,13 +39,13 @@ export function PersonaScreen({ tastes }: { tastes: ReactNode }) {
       {writes.failed && <p role="alert">{texts.failure}</p>}
 
       <div role="tablist" aria-label={texts.persona.title} className={styles.tabs}>
-        {tabs.map((each) => (
+        {TABS.map((each) => (
           <button
             key={each.id}
             type="button"
             role="tab"
             id={`${baseId}-tab-${each.id}`}
-            aria-selected={each.id === tab?.id}
+            aria-selected={each.id === tabId}
             aria-controls={`${baseId}-panel`}
             className={styles.tab}
             onClick={() => {
@@ -63,19 +57,29 @@ export function PersonaScreen({ tastes }: { tastes: ReactNode }) {
         ))}
       </div>
 
-      {tab !== undefined && (
-        <div role="tabpanel" id={`${baseId}-panel`} aria-labelledby={`${baseId}-tab-${tab.id}`} className={styles.panel}>
-          {tab.id === "me" && tastes}
-          {tab.sections.map((section) => (
-            <SectionView
-              key={section.id}
-              section={section}
-              writes={writes}
-              maxLength={persona.data.trait_max_length}
-            />
-          ))}
-        </div>
-      )}
+      <div role="tabpanel" id={`${baseId}-panel`} aria-labelledby={`${baseId}-tab-${tabId}`} className={styles.panel}>
+        {tabId === "me" && tastes}
+        {data === undefined ? (
+          <TraitsPending failed={persona.isError} retry={() => void persona.refetch()} />
+        ) : (
+          sections.map((section) => (
+            <SectionView key={section.id} section={section} writes={writes} maxLength={data.trait_max_length} />
+          ))
+        )}
+      </div>
+    </div>
+  );
+}
+
+// The traits while /api/personas/me has not answered, or after it failed.
+function TraitsPending({ failed, retry }: { failed: boolean; retry: () => void }) {
+  if (!failed) return <p>{texts.loading}</p>;
+  return (
+    <div className={styles.section}>
+      <p role="alert">{texts.failure}</p>
+      <button type="button" className={styles.retry} onClick={retry}>
+        {texts.retry}
+      </button>
     </div>
   );
 }
@@ -229,6 +233,7 @@ function EditableTrait({
 }) {
   const [draft, setDraft] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
   const inputId = useId();
   const problemId = useId();
 
@@ -242,8 +247,17 @@ function EditableTrait({
           const found = draftProblem(draft, maxLength);
           setProblem(found);
           if (found !== null) return;
-          writes.change({ traitId: trait.id, body: { content: draft } });
-          setDraft(null);
+          setSaving(true);
+          // The editor closes only once the API stored it: on a failure the text stays.
+          writes
+            .changeAsync({ traitId: trait.id, body: { content: draft } })
+            .then(() => {
+              setDraft(null);
+            })
+            .catch(() => undefined)
+            .finally(() => {
+              setSaving(false);
+            });
         }}
       >
         <label htmlFor={inputId} className={styles.label}>
@@ -267,7 +281,7 @@ function EditableTrait({
           </p>
         )}
         <div className={styles.buttons}>
-          <button type="submit" className={styles.small}>
+          <button type="submit" className={styles.small} disabled={saving}>
             {texts.persona.save}
           </button>
           <button

@@ -18,6 +18,8 @@ export function usePersonaWrites() {
   return {
     add: add.mutateAsync,
     change: change.mutate,
+    // For an edit, whose editor closes only once the API has stored it.
+    changeAsync: change.mutateAsync,
     remove: remove.mutate,
     failed: failure !== undefined && !isAuthFailure(failure),
   };

@@ -124,9 +124,20 @@ export function personaNotice(persona: Persona): string | null {
   return persona.about_me.pet_id === null ? texts.care.petArrivesWithPartner : null;
 }
 
-/** A text as it is sent: on one line, so a pasted one is not refused, and trimmed. */
+// Every kind of line break: tab, CR, LF, NEL and the Unicode line and paragraph
+// separators. They become a space.
+const LINE_BREAKS = /[\t\r\n\u0085\u2028\u2029]+/g;
+// What the API refuses and nobody would see: C0 and C1 controls, DEL, zero-width marks
+// and direction controls (apps/api, TraitContent). They are dropped.
+// eslint-disable-next-line no-control-regex -- matching control characters is the point
+const HIDDEN = /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069]/g;
+
+/**
+ * A text as it is sent: on one line and without invisible characters, so a pasted one
+ * never ends in a 422, and trimmed.
+ */
 export function cleanTraitText(text: string): string {
-  return text.replace(/[\t\r\n]+/g, " ").trim();
+  return text.replace(LINE_BREAKS, " ").replace(HIDDEN, "").trim();
 }
 
 /** Why a draft cannot be saved yet, or null: counted in characters, as the API counts. */
