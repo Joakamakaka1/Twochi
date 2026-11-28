@@ -30,15 +30,28 @@ Tres tamaños (trivial, normal y complejo) y dos marcas que se suman a cualquier
 
 ### La aprobación de la persona, solo en la lista de controles
 
-La persona aprueba todo PR que toque la lista de controles: workflows de CI, scripts de checks, configuración del agente, gestión de secretos, IAM y tests de oráculo. Se exige con `CODEOWNERS` sobre esa lista y la revisión de code owners en el ruleset. Los tests nuevos son libres. Un check desde la rama base falla si el PR borra o modifica tests o snapshots existentes, añade un skip o baja un umbral, salvo que el ticket aprobado declare ese cambio de comportamiento. Otro falla con dependencias nuevas que el ticket no declare o con scripts de instalación.
+La persona aprueba todo PR que toque la lista de controles: workflows de CI, scripts de checks, configuración del agente, gestión de secretos, IAM y tests de oráculo. Se exige con `CODEOWNERS` sobre esa lista y la revisión de code owners en el ruleset. Los tests nuevos son libres. Un check desde la rama base falla si el PR borra o modifica tests o snapshots existentes, o si añade un skip, salvo que el PR declare ese cambio de comportamiento. Otro falla con dependencias nuevas que el PR no declare, y las que ejecutan código al instalarse cuentan como control.
 
-Riesgo aceptado: un test debilitado dentro de un ticket que sí declara el cambio solo lo ve el revisor.
+La declaración va en el cuerpo del PR, en «Tests existentes cambiados» y «Dependencias nuevas», no en el ticket: el CI no tiene clave de Linear. Es más débil que «lo declara el ticket aprobado», porque quien escribe el PR escribe también la declaración. El revisor cruza esa lista con el ticket. Bajar un umbral no lo detecta el check por contenido: la configuración de los umbrales (`pyproject.toml`, `vitest.config.*` y demás) está en la lista de controles.
+
+Riesgo aceptado: un test debilitado dentro de un PR que sí declara el cambio solo lo ve el revisor.
 
 ### Identidad propia del agente
 
 El agente actúa en GitHub como una GitHub App propia, con permisos de contenidos y pull requests, sin Workflows, Checks ni Administration. Sin Workflows no puede crear ni cambiar un workflow: si pudiera, un workflow de una rama sin PR podría pintar en verde el check obligatorio sobre el commit de otro PR, porque GitHub lo firma igual como GitHub Actions y una cuenta personal no tiene reglas por ruta. Los PR que tocan `.github/workflows/` los prepara el agente en una rama local y la persona los empuja con un token de un solo uso, en la misma entrada en que los aprueba. La App se instala solo en los repositorios que ya tienen su puerta.
 
 Cuando la App funcione, la sesión de `gh` del dueño se cierra en la máquina donde trabajan los agentes. La persona administra el repositorio, el ruleset y sus aprobaciones desde la web.
+
+### La puerta, tal como se construyó (TWO-86)
+
+`gate.yml` corre con `pull_request_target`. Lee de la base `agent_gate.py`, `flujo.py` y `.claude/team.toml`; del PR, solo objetos de git. El detalle de lo que juzga está en `docs/agents/issue-tracker.md` («La puerta de fusión»), y la configuración, documentada en el propio `team.toml`.
+
+La prueba de anclaje del 29 de noviembre descubrió dos cosas que cambian la forma de la puerta:
+
+- **El workflow sale siempre de la rama por defecto.** Desde el 8 de diciembre de 2025, `pull_request_target` toma el workflow y el commit de la rama por defecto, sea cual sea la base del PR ([changelog de GitHub](https://github.blog/changelog/2025-11-07-actions-pull_request_target-and-environment-branch-protections-changes/)). Un PR en borrador contra una rama de prueba con su propio `gate.yml` no lanzó ninguna ejecución (`actions/runs?event=pull_request_target` dio `total_count: 0`), y el head del PR solo tenía los checks de `ci.yml`. Por eso las reglas salen de `github.sha`, la punta de `main`, también en los PR apilados, y el diff sale de la base común entre la base del PR y su head.
+- **GitHub bloquea `pull_request_target` en repos públicos desde el 2 de diciembre de 2026**, salvo que una política de eventos de Actions lo permita ([changelog de GitHub](https://github.blog/changelog/2026-11-02-pull_request_target-blocked-by-default-december-2/)). La política del repositorio lo permite solo para `.github/workflows/gate.yml`.
+
+Como el check del propio job pertenece al commit de `main` y no al del PR, el job publica el veredicto con la Checks API: crea el check `gate` en curso sobre el head del PR antes de nada y lo completa al final. Si el job muere a medias, el check se queda pendiente y bloquea; si falta un archivo de reglas, falla. El ruleset exige `gate` de la integración GitHub Actions (`integration_id` 15368). Lo firma GitHub Actions igual que el job de cualquier workflow, así que la defensa es que ningún otro workflow tenga `checks: write` ni `statuses: write`, y que nadie más que la persona pueda empujar un workflow: la App no tiene Workflows. La comprobación de dónde se ancla el check en un PR real queda para después de fusionar este cambio y antes de aplicar el ruleset nuevo.
 
 ### Escalado a Fable
 

@@ -41,6 +41,19 @@ jobs:
       BASE_SHA: ${{ github.event.pull_request.base.sha }}
       HEAD_SHA: ${{ github.event.pull_request.head.sha }}
     steps:
+      # The check exists, pending, before anything can fail: a run that dies halfway
+      # leaves it pending, so it blocks, and never leaves an older green verdict standing.
+      - id: open
+        name: Open the gate check on the PR's head commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          id=$(gh api --method POST "repos/$GITHUB_REPOSITORY/check-runs" \
+            -f name=gate -f head_sha="$HEAD_SHA" -f status=in_progress \
+            -f details_url="$RUN_URL" --jq .id)
+          echo "id=$id" >> "$GITHUB_OUTPUT"
+
       - name: Fetch the base and the PR's head as objects
         env:
           GH_TOKEN: ${{ github.token }}
@@ -73,11 +86,15 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: python3 -I "$RUNNER_TEMP/rules/agent_gate.py" "$RUNNER_TEMP/rules/team.toml"
 
-      # Not when cancelled: a newer run for the same PR replaced this one.
+      # Fails closed: green only when both checks ran and passed. A failed fetch, a
+      # missing rules file or a crash leaves a step failed or skipped, so `gate` fails.
+      # Not when cancelled: a newer run for the same PR replaced this one, and the check
+      # this run opened stays pending.
       - name: Publish the verdict on the PR's head commit
         if: ${{ !cancelled() }}
         env:
           GH_TOKEN: ${{ github.token }}
+          CHECK_ID: ${{ steps.open.outputs.id }}
           FLUJO: ${{ steps.flujo.outcome }}
           AGENT_GATE: ${{ steps.agent-gate.outcome }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
@@ -88,9 +105,15 @@ jobs:
             conclusion=failure
           fi
           summary="flujo: ${FLUJO:-not run}. agent_gate: ${AGENT_GATE:-not run}. The reasons are in the run: $RUN_URL"
-          gh api --method POST "repos/$GITHUB_REPOSITORY/check-runs" \
-            -f name=gate -f head_sha="$HEAD_SHA" -f status=completed \
-            -f conclusion="$conclusion" -f details_url="$RUN_URL" \
-            -f "output[title]=gate: $conclusion" -f "output[summary]=$summary" > /dev/null
+          if [ -n "$CHECK_ID" ]; then
+            gh api --method PATCH "repos/$GITHUB_REPOSITORY/check-runs/$CHECK_ID" \
+              -f status=completed -f conclusion="$conclusion" \
+              -f "output[title]=gate: $conclusion" -f "output[summary]=$summary" > /dev/null
+          else
+            gh api --method POST "repos/$GITHUB_REPOSITORY/check-runs" \
+              -f name=gate -f head_sha="$HEAD_SHA" -f status=completed \
+              -f conclusion="$conclusion" -f details_url="$RUN_URL" \
+              -f "output[title]=gate: $conclusion" -f "output[summary]=$summary" > /dev/null
+          fi
           echo "gate: $conclusion ($summary)"
           [ "$conclusion" = success ]
