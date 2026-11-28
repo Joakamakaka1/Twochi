@@ -13,13 +13,21 @@ from twochi_domain.care import Applied, CareAction, Reaction, SicknessChange
 from twochi_domain.catalog import Affinity, ItemKey
 from twochi_domain.chat import ChatMode
 from twochi_domain.errors import TwochiError
-from twochi_domain.ids import ConversationId, PersonaVersionId, PetId, TraitId, UserId
+from twochi_domain.ids import (
+    ConversationId,
+    PersonaVersionId,
+    PetId,
+    StyleSampleId,
+    TraitId,
+    UserId,
+)
 from twochi_domain.needs import Need
 from twochi_domain.persona import (
     PersonaTrait,
     Perspective,
     PetPeople,
     RenderedPersona,
+    StyleSample,
     TraitCategory,
 )
 from twochi_domain.pet import Pet, PetReading
@@ -126,6 +134,46 @@ class PersonaTraitRepository(Protocol):
         """Every active trait of the pet, sensitive topics included, only for its
         caretaker and only to render the Ficha for the voice (ADR 0018); empty for
         anyone else. Never for a route that shows traits."""
+        ...
+
+
+@dataclass(frozen=True, slots=True)
+class NewStyleSample:
+    """A style sample as its author pastes it, before it has an id."""
+
+    pet_id: PetId
+    author_user_id: UserId
+    content: str
+
+
+class StyleSampleRepository(Protocol):
+    """The style samples the actor may see under RLS: only their own."""
+
+    async def of(self, pet_id: PetId) -> Sequence[StyleSample]:
+        """The samples on the pet that are not deleted, in the order pasted."""
+        ...
+
+    async def get(self, sample_id: StyleSampleId) -> StyleSample | None:
+        """A sample by its id, deleted or not; None if hidden."""
+        ...
+
+    async def add(
+        self, sample: NewStyleSample, *, at: datetime, idempotency_key: str
+    ) -> StyleSample | None:
+        """Store a new sample; None if its author already used the key."""
+        ...
+
+    async def by_key(self, author: UserId, idempotency_key: str) -> StyleSample | None:
+        """The sample the author added with this key, if any."""
+        ...
+
+    async def delete(self, sample_id: StyleSampleId, *, at: datetime) -> bool:
+        """Mark a sample not deleted as deleted; False if none changed."""
+        ...
+
+    async def for_turn(self, pet_id: PetId) -> Sequence[StyleSample]:
+        """The pet's samples, only for its caretaker and only to render the Ficha for
+        the voice (ADR 0018); empty for anyone else. Never for a route."""
         ...
 
 
@@ -396,6 +444,9 @@ class Transaction(Protocol):
 
     @property
     def traits(self) -> PersonaTraitRepository: ...
+
+    @property
+    def style_samples(self) -> StyleSampleRepository: ...
 
     @property
     def persona_versions(self) -> PersonaVersionRepository: ...

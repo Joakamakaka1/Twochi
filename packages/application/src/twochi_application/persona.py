@@ -1,17 +1,25 @@
 """The Ficha: what each person writes about the pet that represents them and about the
-one they care for (GLOSSARY.md, «Ficha», «Rasgo» and «Perspectiva»)."""
+one they care for, and the style samples they paste of their own (GLOSSARY.md, «Ficha»,
+«Rasgo», «Perspectiva» and «Muestra de estilo»)."""
 
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
 
 from twochi_application.actors import UserActor
 from twochi_application.care import IdempotencyKeyReusedError, PetNotFoundError
-from twochi_application.ports import Clock, Database, NewPersonaTrait
+from twochi_application.ports import (
+    Clock,
+    Database,
+    NewPersonaTrait,
+    NewStyleSample,
+)
 from twochi_domain.errors import TwochiError
-from twochi_domain.ids import PetId, TraitId
+from twochi_domain.ids import PetId, StyleSampleId, TraitId
 from twochi_domain.persona import (
+    STYLE_SAMPLE_MAX_COUNT,
     PersonaTrait,
     Perspective,
+    StyleSample,
     TraitAction,
     TraitCategory,
     categories_for,
@@ -49,10 +57,13 @@ class PersonaSide:
 @dataclass(frozen=True, slots=True)
 class PersonaView:
     """The Ficha's two tabs: «Cómo soy yo», about the actor, on the pet that represents
-    them; «Cómo te veo», about their partner, on the pet the actor cares for."""
+    them; «Cómo te veo», about their partner, on the pet the actor cares for.
+    `style_samples` are the actor's own, on the pet that represents them, in the order
+    pasted: nobody else ever sees them."""
 
     about_me: PersonaSide
     about_partner: PersonaSide
+    style_samples: Sequence[StyleSample]
 
 
 @dataclass(frozen=True, slots=True)
@@ -108,9 +119,12 @@ async def get_persona(actor: UserActor, *, db: Database) -> PersonaView:
         partners = None if cared is None else cared.id
         about_me = await tx.traits.about(mine) if mine is not None else ()
         about_partner = await tx.traits.about(partners) if partners is not None else ()
+        samples = await tx.style_samples.of(mine) if mine is not None else ()
     return PersonaView(
         about_me=_side(mine, about_me, Perspective.SELF, actor),
         about_partner=_side(partners, about_partner, Perspective.PARTNER, actor),
+        # RLS already hides anyone else's; the author check says it again.
+        style_samples=tuple(s for s in samples if s.author_user_id == actor.user_id),
     )
 
 
@@ -218,3 +232,83 @@ def _seen(trait: PersonaTrait | None, actor: UserActor) -> PersonaTrait:
     if trait is None or not visible_to(trait, actor.user_id):
         raise TraitNotFoundError
     return trait
+
+
+@dataclass(frozen=True, slots=True)
+class AddStyleSample:
+    """A person pastes a message of their own on the pet that represents them; the key
+    makes a retry add it once."""
+
+    actor: UserActor
+    pet_id: PetId
+    content: str
+    idempotency_key: str
+
+
+@dataclass(frozen=True, slots=True)
+class DeleteStyleSample:
+    """The author deletes a style sample."""
+
+    actor: UserActor
+    sample_id: StyleSampleId
+
+
+class StyleSampleNotFoundError(TwochiError):
+    """The sample does not exist for the actor: unknown, or anyone else's."""
+
+
+class StyleSamplesFullError(TwochiError):
+    """The person already has as many samples as fit (STYLE_SAMPLE_MAX_COUNT)."""
+
+
+async def add_style_sample(
+    cmd: AddStyleSample, *, db: Database, clock: Clock
+) -> StyleSample:
+    """Add a style sample once per key, only on the pet that represents the actor and
+    only while there is room.
+
+    The pet is locked first, so two adds never both take the last place and a retry
+    waits for the add it repeats. A retry with the key returns the sample it added,
+    even with no room left; the key is refused when it already named another sample:
+    another pet or content, or one since deleted.
+    """
+    author = cmd.actor.user_id
+    async with db.transaction(cmd.actor) as tx:
+        pet = await tx.pets.lock(cmd.pet_id)
+        # The samples of a pet exist only for the person it represents.
+        if pet is None or pet.represents_user_id != author:
+            raise PetNotFoundError
+        stored = await tx.style_samples.by_key(author, cmd.idempotency_key)
+        if stored is not None:
+            if stored.deleted_at is not None or (stored.pet_id, stored.content) != (
+                cmd.pet_id,
+                cmd.content,
+            ):
+                raise IdempotencyKeyReusedError
+            return stored
+        if len(await tx.style_samples.of(cmd.pet_id)) >= STYLE_SAMPLE_MAX_COUNT:
+            raise StyleSamplesFullError
+        new = NewStyleSample(
+            pet_id=cmd.pet_id, author_user_id=author, content=cmd.content
+        )
+        added = await tx.style_samples.add(
+            new, at=clock.now(), idempotency_key=cmd.idempotency_key
+        )
+    if added is None:
+        # The key was taken meanwhile on another pet, past the lock of this one.
+        raise IdempotencyKeyReusedError
+    return added
+
+
+async def delete_style_sample(
+    cmd: DeleteStyleSample, *, db: Database, clock: Clock
+) -> None:
+    """Delete a style sample of the actor's; deleting it again changes nothing."""
+    async with db.transaction(cmd.actor) as tx:
+        sample = await tx.style_samples.get(cmd.sample_id)
+        if sample is None or sample.author_user_id != cmd.actor.user_id:
+            raise StyleSampleNotFoundError
+        if sample.deleted_at is not None:
+            return
+        if not await tx.style_samples.delete(sample.id, at=clock.now()):
+            raise StyleSampleNotFoundError
