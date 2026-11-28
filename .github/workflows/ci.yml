@@ -3,10 +3,9 @@
 name: ci
 
 on:
+  # The PR's title and body are judged by gate.yml, from the base branch (ADR 0020):
+  # this workflow reads no PR text, so editing it re-runs nothing here.
   pull_request:
-    # `edited` re-runs everything when the title or body change, so `flujo` and the
-    # required `ci-ok` always describe the latest text and the latest code together.
-    types: [opened, synchronize, reopened, edited]
   push:
     branches: [main]
 
@@ -280,39 +279,10 @@ jobs:
             gh api --method POST "repos/$GH_REPO/issues/$PR/comments" -F "body=@$RUNNER_TEMP/comment.md" > /dev/null
           fi
 
-  flujo:
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: jdx/mise-action@90f833d396d0cc3674b631d2d225e306476c303a # v5.2.10
-        with:
-          version: ${{ env.MISE_VERSION }}
-          install_args: python
-      # The title and body are read from the event file inside the script. The script
-      # comes from the base branch, so a PR cannot relax the check that judges it; only
-      # when the base has none yet (the PR that adds it) does the PR's copy run.
-      - env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        run: |
-          git -c core.quotePath=false diff --name-only --no-renames -z "$BASE_SHA" HEAD > "$RUNNER_TEMP/changed.bin"
-          if git cat-file -e "$BASE_SHA:.github/scripts/flujo.py" 2>/dev/null; then
-            git show "$BASE_SHA:.github/scripts/flujo.py" > "$RUNNER_TEMP/flujo.py"
-          else
-            cp .github/scripts/flujo.py "$RUNNER_TEMP/flujo.py"
-          fi
-          python "$RUNNER_TEMP/flujo.py" "$RUNNER_TEMP/changed.bin"
-
   ci-ok:
     if: always()
     # plan-comment stays out: a comment that fails to post blocks nothing.
-    needs: [changes, python, web, infra, workflows, plan, flujo]
+    needs: [changes, python, web, infra, workflows, plan]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions: {}

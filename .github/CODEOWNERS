@@ -1,0 +1,39 @@
+# The list of controls (ADR 0020): a PR that touches one of these paths needs the
+# owner's review, once the ruleset asks for code owners' reviews. Narrow on purpose:
+# everything else merges behind the gate without a person. Keep it in step with the
+# paths of the `control` mark in .claude/team.toml, which the gate checks.
+
+# CI, its scripts and this file.
+/.github/ @Joakamakaka1
+
+# The task runner, tool versions and local hooks.
+/justfile @Joakamakaka1
+/mise.toml @Joakamakaka1
+/.pre-commit-config.yaml @Joakamakaka1
+
+# Lint, type, test and package manager configuration.
+/pyproject.toml @Joakamakaka1
+/pnpm-workspace.yaml @Joakamakaka1
+**/eslint.config.* @Joakamakaka1
+**/vitest.config.* @Joakamakaka1
+**/tsconfig*.json @Joakamakaka1
+
+# Scripts of the local checks.
+/scripts/push_guard.py @Joakamakaka1
+/scripts/check_pr_body.py @Joakamakaka1
+
+# The agent's configuration and instructions.
+/.claude/ @Joakamakaka1
+/CLAUDE.md @Joakamakaka1
+/AGENTS.md @Joakamakaka1
+
+# IAM and the accounts' foundations. IAM elsewhere in infra/ raises the control mark
+# by content, which CODEOWNERS cannot see.
+/infra/bootstrap/ @Joakamakaka1
+
+# Secrets management.
+/scripts/bitwarden_wizard.sh @Joakamakaka1
+
+# Oracle tests: the isolation between couples and the read-only backup role.
+/packages/data/tests/test_rls.py @Joakamakaka1
+/packages/data/tests/test_backup_role.py @Joakamakaka1
