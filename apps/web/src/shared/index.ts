@@ -20,10 +20,14 @@ export {
 export type {
   ActivityKey,
   Affinity,
+  Animation,
   ApiClient,
   ApiOptions,
   CareAction,
   CareActionResult,
+  ChatMessage,
+  ChatMessages,
+  Emotion,
   FetchLike,
   FoodKey,
   Home,
@@ -43,6 +47,8 @@ export type {
   TraitAction,
   TraitCategory,
   TraitChange,
+  Turn,
+  TurnBody,
 } from "./api";
 export { ACTIVITIES, FOODS } from "./ui";
 export { AFFINITY_FACES } from "./ui";

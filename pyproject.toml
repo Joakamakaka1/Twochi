@@ -131,6 +131,8 @@ ignore_imports = [
   "** -> decimal",
   "** -> enum",
   "** -> functools",
+  # The rendered Ficha's version is its SHA-256 (TWO-64); a pure function, no I/O.
+  "** -> hashlib",
   "** -> itertools",
   "** -> math",
   "** -> operator",
@@ -138,6 +140,8 @@ ignore_imports = [
   "** -> statistics",
   "** -> types",
   "** -> typing",
+  # The guard on avoided topics compares text without accents (TWO-64); pure tables.
+  "** -> unicodedata",
   "** -> uuid",
 ]
 unmatched_ignore_imports_alerting = "none"

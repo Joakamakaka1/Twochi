@@ -8,7 +8,9 @@ from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException
 
 from twochi_api.auth import AuthUnavailableError, MfaRequiredError, UnauthenticatedError
+from twochi_api.chat import ChatUnavailableError
 from twochi_application.care import IdempotencyKeyReusedError, PetNotFoundError
+from twochi_application.chat import TurnInProgressError
 from twochi_application.persona import (
     CategoryNotAllowedError,
     TraitChangeRefusedError,
@@ -70,6 +72,11 @@ async def _category_not_allowed(_request: Request, _error: Exception) -> JSONRes
     return problem(422, "category_not_allowed", "Category not allowed here")
 
 
+async def _turn_in_progress(_request: Request, _error: Exception) -> JSONResponse:
+    # The first request with this key is still waiting for the voice: retry later.
+    return problem(409, "turn_in_progress", "The pet is still answering this message")
+
+
 async def _no_pet_yet(_request: Request, _error: Exception) -> JSONResponse:
     # Tastes belong to the caller's pet, born when both people have signed up.
     return problem(409, "no_pet_yet", "The pet has not been born yet")
@@ -89,7 +96,19 @@ async def _invalid_request(_request: Request, error: Exception) -> JSONResponse:
     # use case: it is the same problem as an item the use case refuses.
     if isinstance(error, RequestValidationError) and _only_item_key(error):
         return _invalid_item_problem()
+    # A message to the pet past its length has its own code: the front tells the person.
+    if isinstance(error, RequestValidationError) and _only_too_long_text(error):
+        return problem(422, "message_too_long", "Message too long")
     return problem(422, "invalid_request", "Invalid request")
+
+
+def _only_too_long_text(error: RequestValidationError) -> bool:
+    details = error.errors()
+    return bool(details) and all(
+        tuple(detail.get("loc", ())) == ("body", "text")
+        and detail.get("type") == "string_too_long"
+        for detail in details
+    )
 
 
 def _only_item_key(error: RequestValidationError) -> bool:
@@ -97,6 +116,10 @@ def _only_item_key(error: RequestValidationError) -> bool:
     item_key = {("body", "item_key"), ("path", "item_key")}
     locations = [tuple(detail.get("loc", ())) for detail in error.errors()]
     return bool(locations) and all(loc[:2] in item_key for loc in locations)
+
+
+async def _chat_unavailable(_request: Request, _error: Exception) -> JSONResponse:
+    return problem(503, "chat_unavailable", "The chat is not available")
 
 
 async def _http_error(_request: Request, error: Exception) -> JSONResponse:
@@ -118,6 +141,8 @@ def install(app: FastAPI) -> None:
     app.add_exception_handler(PetNotFoundError, _pet_not_found)
     app.add_exception_handler(IdempotencyKeyReusedError, _idempotency_key_reused)
     app.add_exception_handler(NoPetYetError, _no_pet_yet)
+    app.add_exception_handler(TurnInProgressError, _turn_in_progress)
+    app.add_exception_handler(ChatUnavailableError, _chat_unavailable)
     app.add_exception_handler(TraitNotFoundError, _trait_not_found)
     app.add_exception_handler(TraitChangeRefusedError, _trait_change_refused)
     app.add_exception_handler(CategoryNotAllowedError, _category_not_allowed)

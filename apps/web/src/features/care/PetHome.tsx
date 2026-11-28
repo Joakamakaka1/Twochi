@@ -1,8 +1,8 @@
 import { lazy, Suspense, useCallback, useState } from "react";
-import type { MouseEvent } from "react";
+import type { MouseEvent, ReactNode } from "react";
 
 import { texts } from "../../shared";
-import type { CareAction, CareActionResult, Home } from "../../shared";
+import type { CareAction, CareActionResult, Home, Turn } from "../../shared";
 import { bubbleKey, celebrating, chooseBubble } from "./bubble";
 import { Celebration } from "./Celebration";
 import { ACTION_ICONS, ROOM_ICONS, SICK_ICON } from "./icons";
@@ -26,15 +26,31 @@ const TICK_MS = 1000;
 // Three.js comes in its own chunk, after Casa's first paint.
 const PetScene = lazy(() => import("../../scene").then((scene) => ({ default: scene.PetScene })));
 
+/** What Casa gives the chat it draws over itself. */
+export interface ChatSlotProps {
+  petId: string;
+  petName: string;
+  /** The button that opened the chat: focus goes back to it when it closes. */
+  opener: HTMLElement | null;
+  /** Each turn of the pet: Casa plays its clip. */
+  onTurn: (turn: Turn) => void;
+  onClose: () => void;
+}
+
+/** The chat over Casa, composed in app (a feature never imports another). */
+export type ChatSlot = (props: ChatSlotProps) => ReactNode;
+
 // Casa with a pet, upright for the phone: its name, mood and needs on top; the room's
 // backdrop, the pet and its bubble in the middle; the room's care above the room bar.
-export function PetHome({ pet }: { pet: NonNullable<Home["pet"]> }) {
+export function PetHome({ pet, chat }: { pet: NonNullable<Home["pet"]>; chat?: ChatSlot | undefined }) {
   const [room, setRoom] = useState<Room>("kitchen");
   // Feeding and playing first open a tray to choose what to give; the button that opened
   // it gets the focus back when it goes.
   const [tray, setTray] = useState<{ action: TrayAction; opener: HTMLElement } | null>(null);
+  // The chat's sheet, with the button that opened it.
+  const [talking, setTalking] = useState<HTMLElement | null>(null);
   const now = useNow(TICK_MS);
-  const { attach, react, tickle } = usePetStage(pet);
+  const { attach, react, tickle, perform } = usePetStage(pet);
   const { last, luck, hear, hearTickle } = usePetBubble();
   // Each outcome the engine gives plays its reaction and takes the bubble for a while,
   // unless it adds nothing to a giggle in course.
@@ -46,6 +62,12 @@ export function PetHome({ pet }: { pet: NonNullable<Home["pet"]> }) {
     [react, hear],
   );
   const care = useCareActions(pet.id, onOutcome);
+  const onTurn = useCallback(
+    (turn: Turn) => {
+      perform(turn.animation);
+    },
+    [perform],
+  );
   const petByTouch = usePetTouches({ asleep: pet.asleep, tap: care.tap, tickle, hearTickle });
   const actions = ROOMS.find((each) => each.room === room)?.actions ?? [];
   const backdrop = roomBackdrop(room, pet);
@@ -93,7 +115,19 @@ export function PetHome({ pet }: { pet: NonNullable<Home["pet"]> }) {
         )}
         {/* Keyed by the outcome, so healing twice celebrates twice. */}
         {healing && last !== null && <Celebration key={last.at} />}
-        <PetBubble text={bubble} id={bubbleKey(last, now.getTime())} />
+        {/* While the chat is open, its answers take the bubble's place. */}
+        {talking === null && <PetBubble text={bubble} id={bubbleKey(last, now.getTime())} />}
+        {chat !== undefined && (
+          <button
+            type="button"
+            className={styles.talk}
+            onClick={(event) => {
+              setTalking(event.currentTarget);
+            }}
+          >
+            {texts.chat.open(pet.name)}
+          </button>
+        )}
       </div>
 
       {care.failure !== null && (
@@ -154,6 +188,18 @@ export function PetHome({ pet }: { pet: NonNullable<Home["pet"]> }) {
           }}
         />
       )}
+
+      {chat !== undefined &&
+        talking !== null &&
+        chat({
+          petId: pet.id,
+          petName: pet.name,
+          opener: talking,
+          onTurn,
+          onClose: () => {
+            setTalking(null);
+          },
+        })}
     </div>
   );
 }

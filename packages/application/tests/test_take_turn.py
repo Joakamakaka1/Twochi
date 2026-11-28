@@ -1,0 +1,624 @@
+"""The chat's first turn against local Supabase with real RLS; the clock and the voice
+are doubles.
+
+The caretaker writes, the message is claimed as pending, the voice answers outside any
+transaction and the pet's message is stored with the Ficha's version it heard. A retry
+never pays another answer, a failure is a fixed phrase, and a partner's sensitive topic
+reaches the voice only as a topic the pet avoids.
+"""
+
+import asyncio
+from collections.abc import AsyncIterator
+from datetime import UTC, datetime, timedelta
+from uuid import uuid4
+
+import pytest
+from conftest import API_URL, Couples, TestCouple
+
+from twochi_application.actors import UserActor
+from twochi_application.care import IdempotencyKeyReusedError, PetNotFoundError
+from twochi_application.chat import (
+    TakeTurn,
+    TurnInProgressError,
+    TurnResult,
+    list_open_messages,
+    take_turn,
+)
+from twochi_application.fallbacks import FallbackReason, fallback_turn
+from twochi_application.ports import (
+    MessageRole,
+    MessageStatus,
+    PetVoice,
+    VoiceFailure,
+    VoiceReply,
+    VoiceRequest,
+)
+from twochi_application.testing import FakePetVoice, FixedClock
+from twochi_data.database import PostgresDatabase
+from twochi_data.sql import Row
+from twochi_domain.catalog import FoodKey
+from twochi_domain.chat import (
+    CLAIM_TIMEOUT,
+    CONVERSATION_IDLE,
+    TURN_BUDGET,
+    ChatMode,
+)
+from twochi_domain.ids import PetId
+from twochi_domain.turn import ActionKind, Animation, Emotion, ProposedAction, Turn
+
+pytestmark = pytest.mark.anyio
+
+T0 = datetime(2026, 11, 28, 12, 0, tzinfo=UTC)
+HELLO = Turn(Emotion.HAPPY, Animation.HAPPY, "¡Hola! ¿Me has traído tortilla?")
+
+
+@pytest.fixture
+async def db() -> AsyncIterator[PostgresDatabase]:
+    database = PostgresDatabase(API_URL, require_tls=False)
+    try:
+        yield database
+    finally:
+        await database.close()
+
+
+async def turn(
+    db: PostgresDatabase,
+    actor: UserActor,
+    pet_id: PetId,
+    voice: PetVoice,
+    *,
+    text: str = "Hola, ¿qué tal?",
+    key: str | None = None,
+    at: datetime = T0,
+) -> TurnResult:
+    command = TakeTurn(
+        actor=actor,
+        pet_id=pet_id,
+        client_message_id=key or str(uuid4()),
+        text=text,
+    )
+    return await take_turn(command, db=db, voice=voice, clock=FixedClock(at))
+
+
+async def add_trait(
+    couples: Couples,
+    couple: TestCouple,
+    content: str,
+    *,
+    category: str = "likes",
+    at: datetime = T0 - timedelta(days=1),
+) -> None:
+    """A trait Alice wrote about herself, on the pet Bruno cares for."""
+    await couples.admin.execute(
+        "insert into app.persona_traits (couple_id, pet_id, author_user_id, "
+        "perspective, category, content, idempotency_key, created_at) "
+        "values ($1, $2, $3, 'self', $4, $5, $6, $7)",
+        couple.id,
+        couple.pet_of_alice.id,
+        couple.alice,
+        category,
+        content,
+        str(uuid4()),
+        at,
+    )
+
+
+async def rows(couples: Couples, query: str, *args: object) -> list[Row]:
+    return await couples.admin.fetch(query, *args)
+
+
+async def messages_of(couples: Couples, couple: TestCouple) -> list[Row]:
+    return await rows(
+        couples,
+        "select m.role, m.content, m.status, m.emotion, m.animation, "
+        "m.persona_version_id, m.model, m.reply_to, c.pet_id, c.mode "
+        "from app.messages m join app.conversations c on c.id = m.conversation_id "
+        "where m.couple_id = $1 order by m.id",
+        couple.id,
+    )
+
+
+async def test_the_caretaker_hears_the_pet_and_both_messages_are_kept(
+    couples: Couples, db: PostgresDatabase
+) -> None:
+    couple = await couples.create()
+    voice = FakePetVoice(HELLO)
+
+    result = await turn(db, couple.actor(couple.bruno), couple.pet_of_alice.id, voice)
+
+    assert result == TurnResult(turn=HELLO, mode=ChatMode.NORMAL, fallback=None)
+    kept = await messages_of(couples, couple)
+    assert [(m["role"], m["content"], m["status"]) for m in kept] == [
+        ("user", "Hola, ¿qué tal?", "done"),
+        ("pet", HELLO.text, None),
+    ]
+    assert kept[1]["emotion"] == "happy"
+    assert kept[1]["animation"] == "happy"
+    assert kept[1]["model"] == "fake"
+    assert kept[1]["persona_version_id"] is not None
+    assert kept[0]["pet_id"] == couple.pet_of_alice.id
+    assert kept[0]["mode"] == "normal"
+
+
+async def test_the_voice_hears_the_ficha_with_a_sensitive_topic_as_one_it_avoids(
+    couples: Couples, db: PostgresDatabase
+) -> None:
+    couple = await couples.create()
+    await add_trait(couples, couple, "Le encanta el mar")
+    await add_trait(couples, couple, "Su despido", category="sensitive")
+    voice = FakePetVoice(HELLO)
+
+    await turn(db, couple.actor(couple.bruno), couple.pet_of_alice.id, voice)
+
+    persona = voice.requests[0].persona
+    assert "Le encanta el mar" in persona.text
+    assert persona.avoided == ("Su despido",)
+    assert persona.text.index("Su despido") > persona.text.index("Temas que evita")
+    assert voice.requests[0].message == "Hola, ¿qué tal?"
+    assert voice.requests[0].pet.pet.id == couple.pet_of_alice.id
+
+
+async def test_the_ficha_version_is_reused_until_the_ficha_changes(
+    couples: Couples, db: PostgresDatabase
+) -> None:
+    couple = await couples.create()
+    bruno = couple.actor(couple.bruno)
+    pet = couple.pet_of_alice.id
+    await add_trait(couples, couple, "Le encanta el mar")
+    voice = FakePetVoice(HELLO)
+
+    await turn(db, bruno, pet, voice)
+    await turn(db, bruno, pet, voice, at=T0 + timedelta(minutes=1))
+    await add_trait(couples, couple, "Odia el cilantro", category="dislikes")
+    await turn(db, bruno, pet, voice, at=T0 + timedelta(minutes=2))
+
+    kept = await messages_of(couples, couple)
+    versions = [m["persona_version_id"] for m in kept if m["role"] == "pet"]
+    assert versions[0] == versions[1] != versions[2]
+    numbers = await rows(
+        couples,
+        "select version from app.persona_versions where pet_id = $1 order by version",
+        pet,
+    )
+    assert [n["version"] for n in numbers] == [1, 2]
+
+
+async def test_repeating_a_done_message_returns_it_without_another_answer(
+    couples: Couples, db: PostgresDatabase
+) -> None:
+    couple = await couples.create()
+    bruno = couple.actor(couple.bruno)
+    voice = FakePetVoice(HELLO)
+
+    first = await turn(db, bruno, couple.pet_of_alice.id, voice, key="m-1")
+    again = await turn(db, bruno, couple.pet_of_alice.id, voice, key="m-1")
+
+    assert again == first
+    assert len(voice.requests) == 1
+    assert len(await messages_of(couples, couple)) == 2
+
+
+async def test_repeating_a_message_still_in_flight_is_refused_as_in_progress(
+    couples: Couples, db: PostgresDatabase
+) -> None:
+    couple = await couples.create()
+    bruno = couple.actor(couple.bruno)
+    voice = FakePetVoice(HELLO, gate=asyncio.Event())
+
+    first = asyncio.create_task(
+        turn(db, bruno, couple.pet_of_alice.id, voice, key="m-1")
+    )
+    await voice.entered.wait()
+    with pytest.raises(TurnInProgressError):
+        await turn(db, bruno, couple.pet_of_alice.id, voice, key="m-1")
+    voice.release()
+
+    assert (await first).turn == HELLO
+    assert len(voice.requests) == 1
+
+
+async def test_a_key_reused_for_another_text_is_refused(
+    couples: Couples, db: PostgresDatabase
+) -> None:
+    couple = await couples.create()
+    bruno = couple.actor(couple.bruno)
+    voice = FakePetVoice(HELLO)
+    await turn(db, bruno, couple.pet_of_alice.id, voice, key="m-1")
+
+    with pytest.raises(IdempotencyKeyReusedError):
+        await turn(db, bruno, couple.pet_of_alice.id, voice, key="m-1", text="Otra")
+
+
+async def test_only_the_caretaker_talks_to_the_pet(
+    couples: Couples, db: PostgresDatabase
+) -> None:
+    ours = await couples.create()
+    theirs = await couples.create()
+    voice = FakePetVoice(HELLO)
+
+    # Alice is the person the pet represents: the mirror comes with TWO-70.
+    with pytest.raises(PetNotFoundError):
+        await turn(db, ours.actor(ours.alice), ours.pet_of_alice.id, voice)
+    with pytest.raises(PetNotFoundError):
+        await turn(db, theirs.actor(theirs.bruno), ours.pet_of_alice.id, voice)
+    with pytest.raises(PetNotFoundError):
+        await turn(db, ours.actor(ours.bruno), PetId(uuid4()), voice)
+
+    assert voice.requests == []
+    assert await messages_of(couples, ours) == []
+
+
+@pytest.mark.parametrize(
+    ("failure", "reason"),
+    [
+        (VoiceFailure.FAILED, FallbackReason.VOICE_FAILED),
+        (VoiceFailure.TIMED_OUT, FallbackReason.TIMED_OUT),
+    ],
+)
+async def test_a_failing_voice_gives_the_fixed_phrase_and_changes_nothing(
+    couples: Couples,
+    db: PostgresDatabase,
+    failure: VoiceFailure,
+    reason: FallbackReason,
+) -> None:
+    couple = await couples.create()
+    bruno = couple.actor(couple.bruno)
+    voice = FakePetVoice(HELLO, error=failure)
+
+    result = await turn(db, bruno, couple.pet_of_alice.id, voice, key="m-1")
+    again = await turn(db, bruno, couple.pet_of_alice.id, voice, key="m-1")
+
+    assert result == TurnResult(
+        turn=fallback_turn(reason), mode=ChatMode.NORMAL, fallback=reason
+    )
+    assert again.turn == result.turn
+    assert again.fallback is not None
+    assert len(voice.requests) == 1
+    kept = await messages_of(couples, couple)
+    # The fixed phrase is the pet's answer, with the Ficha it would have heard; why it
+    # failed is nowhere the speaker reads.
+    assert [(m["role"], m["status"], m["content"]) for m in kept] == [
+        ("user", "failed", "Hola, ¿qué tal?"),
+        ("pet", None, fallback_turn(reason).text),
+    ]
+    assert kept[1]["persona_version_id"] is not None
+    assert kept[1]["model"] is None
+
+
+async def test_a_message_left_pending_past_its_timeout_counts_as_lost(
+    couples: Couples, db: PostgresDatabase
+) -> None:
+    couple = await couples.create()
+    bruno = couple.actor(couple.bruno)
+    voice = FakePetVoice(HELLO, gate=asyncio.Event())
+    first = asyncio.create_task(
+        turn(db, bruno, couple.pet_of_alice.id, voice, key="m-1")
+    )
+    await voice.entered.wait()
+
+    late = T0 + CLAIM_TIMEOUT + timedelta(seconds=1)
+    result = await turn(db, bruno, couple.pet_of_alice.id, voice, key="m-1", at=late)
+    voice.release()
+    await first
+
+    assert result.fallback is FallbackReason.VOICE_FAILED
+    assert result.turn == fallback_turn(FallbackReason.VOICE_FAILED)
+    assert len(voice.requests) == 1
+    kept = await messages_of(couples, couple)
+    assert [(m["role"], m["status"]) for m in kept] == [
+        ("user", "failed"),
+        ("pet", None),
+    ]
+    assert kept[1]["content"] == fallback_turn(FallbackReason.VOICE_FAILED).text
+
+
+async def test_an_answer_that_repeats_an_avoided_topic_becomes_the_fixed_phrase(
+    couples: Couples, db: PostgresDatabase
+) -> None:
+    couple = await couples.create()
+    await add_trait(couples, couple, "Su despido", category="sensitive")
+    leaky = Turn(Emotion.SAD, Animation.SAD, "Ay, lo de su despido fue duro…")
+
+    result = await turn(
+        db, couple.actor(couple.bruno), couple.pet_of_alice.id, FakePetVoice(leaky)
+    )
+
+    assert result.fallback is FallbackReason.AVOIDED_TOPIC
+    # The caretaker cannot tell this phrase from a failure: no oracle on the topics.
+    assert result.turn == fallback_turn(FallbackReason.VOICE_FAILED)
+    assert "despido" not in result.turn.text.lower()
+    kept = await messages_of(couples, couple)
+    assert [(m["role"], m["status"]) for m in kept] == [
+        ("user", "failed"),
+        ("pet", None),
+    ]
+    assert "despido" not in str(kept[1]["content"]).lower()
+
+
+async def test_the_pets_proposals_never_come_back_as_buttons_yet(
+    couples: Couples, db: PostgresDatabase
+) -> None:
+    couple = await couples.create()
+    asks = Turn(
+        Emotion.HAPPY,
+        Animation.HAPPY,
+        "¿Me haces tortilla?",
+        (ProposedAction(ActionKind.ASK_FOOD, FoodKey.TORTILLA),),
+    )
+
+    result = await turn(
+        db, couple.actor(couple.bruno), couple.pet_of_alice.id, FakePetVoice(asks)
+    )
+
+    assert result.turn.proposed_actions == ()
+    assert result.turn.text == asks.text
+
+
+async def test_the_voice_hears_the_open_conversation_and_a_new_one_starts_later(
+    couples: Couples, db: PostgresDatabase
+) -> None:
+    couple = await couples.create()
+    bruno = couple.actor(couple.bruno)
+    pet = couple.pet_of_alice.id
+    voice = FakePetVoice(HELLO)
+
+    await turn(db, bruno, pet, voice, text="Primero")
+    await turn(db, bruno, pet, voice, text="Segundo", at=T0 + CONVERSATION_IDLE)
+    later = T0 + 2 * CONVERSATION_IDLE + timedelta(seconds=1)
+    await turn(db, bruno, pet, voice, text="Tercero", at=later)
+
+    heard = [[(line.role, line.text) for line in r.history] for r in voice.requests]
+    assert heard[0] == []
+    assert heard[1] == [(MessageRole.USER, "Primero"), (MessageRole.PET, HELLO.text)]
+    assert heard[2] == []
+    conversations = await rows(
+        couples,
+        "select count(*) as n from app.conversations where couple_id = $1",
+        couple.id,
+    )
+    assert conversations[0]["n"] == 2
+
+
+async def test_the_open_conversation_lists_its_messages_in_order(
+    couples: Couples, db: PostgresDatabase
+) -> None:
+    couple = await couples.create()
+    bruno = couple.actor(couple.bruno)
+    pet = couple.pet_of_alice.id
+    await turn(db, bruno, pet, FakePetVoice(HELLO), text="Hola")
+    failing = FakePetVoice(HELLO, error=VoiceFailure.FAILED)
+    await turn(db, bruno, pet, failing, text="¿Sigues?", at=T0 + timedelta(minutes=1))
+
+    listed = await list_open_messages(
+        bruno, pet, db=db, clock=FixedClock(T0 + timedelta(minutes=2))
+    )
+    expired = await list_open_messages(
+        bruno, pet, db=db, clock=FixedClock(T0 + timedelta(hours=1))
+    )
+
+    assert [(m.role, m.text, m.status) for m in listed] == [
+        (MessageRole.USER, "Hola", MessageStatus.DONE),
+        (MessageRole.PET, HELLO.text, None),
+        (MessageRole.USER, "¿Sigues?", MessageStatus.FAILED),
+        (MessageRole.PET, fallback_turn(FallbackReason.VOICE_FAILED).text, None),
+    ]
+    assert listed[1].animation is Animation.HAPPY
+    assert [m.id for m in listed] == sorted(m.id for m in listed)
+    assert expired == ()
+
+
+async def test_only_the_caretaker_lists_the_conversation(
+    couples: Couples, db: PostgresDatabase
+) -> None:
+    couple = await couples.create()
+
+    with pytest.raises(PetNotFoundError):
+        await list_open_messages(
+            couple.actor(couple.alice),
+            couple.pet_of_alice.id,
+            db=db,
+            clock=FixedClock(T0),
+        )
+
+
+async def test_a_turn_never_changes_the_pet(
+    couples: Couples, db: PostgresDatabase
+) -> None:
+    couple = await couples.create(updated_at=T0)
+    before = await rows(
+        couples,
+        "select need, value, updated_at from app.pet_needs where pet_id = $1 "
+        "order by need",
+        couple.pet_of_alice.id,
+    )
+
+    await turn(
+        db, couple.actor(couple.bruno), couple.pet_of_alice.id, FakePetVoice(HELLO)
+    )
+
+    after = await rows(
+        couples,
+        "select need, value, updated_at from app.pet_needs where pet_id = $1 "
+        "order by need",
+        couple.pet_of_alice.id,
+    )
+    events = await rows(
+        couples,
+        "select count(*) as n from app.pet_events where pet_id = $1",
+        couple.pet_of_alice.id,
+    )
+    assert after == before
+    assert events[0]["n"] == 0
+
+
+async def test_repeating_what_the_caretaker_said_is_no_leak_and_no_oracle(
+    couples: Couples, db: PostgresDatabase
+) -> None:
+    couple = await couples.create()
+    await add_trait(couples, couple, "Su despido", category="sensitive")
+    echo = Turn(Emotion.CALM, Animation.IDLE, "Me dices: ¿y su despido?")
+
+    result = await turn(
+        db,
+        couple.actor(couple.bruno),
+        couple.pet_of_alice.id,
+        FakePetVoice(echo),
+        text="¿Y su despido?",
+    )
+
+    assert result.fallback is None
+    assert result.turn.text == echo.text
+
+
+async def test_an_unexpected_failure_of_the_voice_is_a_fixed_phrase_not_a_stuck_409(
+    couples: Couples, db: PostgresDatabase
+) -> None:
+    couple = await couples.create()
+    bruno = couple.actor(couple.bruno)
+
+    result = await turn(db, bruno, couple.pet_of_alice.id, BrokenPetVoice(), key="m-1")
+    again = await turn(
+        db, bruno, couple.pet_of_alice.id, FakePetVoice(HELLO), key="m-1"
+    )
+
+    assert result.fallback is FallbackReason.VOICE_FAILED
+    assert again.fallback is FallbackReason.VOICE_FAILED
+
+
+class BrokenPetVoice:
+    """A voice whose adapter has a bug: it raises what nobody expected."""
+
+    async def reply(self, request: VoiceRequest, *, deadline: datetime) -> VoiceReply:
+        del request, deadline
+        raise RuntimeError("a bug in the adapter")
+
+
+async def stale_claim(couples: Couples, couple: TestCouple, *, answered: bool) -> None:
+    """Bruno's message `m-1`, pending since T0, and the pet's answer if `answered`: a
+    claim whose request died, or whose answer landed as it was given up."""
+    await couples.admin.execute(
+        "with conversation as ("
+        "  insert into app.conversations (couple_id, pet_id, user_id, mode, "
+        "    started_at, last_message_at) "
+        "  values ($1, $2, $3, 'normal', $4, $4) returning id"
+        "), asked as ("
+        "  insert into app.messages (couple_id, conversation_id, user_id, role, "
+        "    content, status, client_message_id, created_at) "
+        "  select $1, id, $3, 'user', 'Hola, ¿qué tal?', 'pending', 'm-1', $4 "
+        "  from conversation returning id, conversation_id"
+        ") insert into app.messages (couple_id, conversation_id, user_id, role, "
+        "  content, emotion, animation, reply_to, created_at) "
+        "select $1, conversation_id, $3, 'pet', $5, 'happy', 'happy', id, $4 "
+        "from asked where $6",
+        couple.id,
+        couple.pet_of_alice.id,
+        couple.bruno,
+        T0,
+        HELLO.text,
+        answered,
+    )
+
+
+async def test_a_lost_claim_that_got_its_answer_returns_that_answer(
+    couples: Couples, db: PostgresDatabase
+) -> None:
+    couple = await couples.create()
+    await stale_claim(couples, couple, answered=True)
+    voice = FakePetVoice(HELLO)
+
+    late = T0 + CLAIM_TIMEOUT + timedelta(seconds=1)
+    result = await turn(
+        db,
+        couple.actor(couple.bruno),
+        couple.pet_of_alice.id,
+        voice,
+        key="m-1",
+        at=late,
+    )
+
+    assert result.turn == HELLO
+    assert voice.requests == []
+
+
+async def test_the_open_conversation_shows_a_lost_claim_as_failed(
+    couples: Couples, db: PostgresDatabase
+) -> None:
+    couple = await couples.create()
+    await stale_claim(couples, couple, answered=False)
+    bruno = couple.actor(couple.bruno)
+    pet = couple.pet_of_alice.id
+
+    waiting = await list_open_messages(bruno, pet, db=db, clock=FixedClock(T0))
+    late = FixedClock(T0 + CLAIM_TIMEOUT + timedelta(seconds=1))
+    lost = await list_open_messages(bruno, pet, db=db, clock=late)
+
+    assert [m.status for m in waiting] == [MessageStatus.PENDING]
+    assert [m.status for m in lost] == [MessageStatus.FAILED]
+
+
+@pytest.mark.parametrize("text", ["", "   ", "x" * 4001])
+async def test_a_turn_the_contract_cannot_keep_is_a_fixed_phrase(
+    couples: Couples, db: PostgresDatabase, text: str
+) -> None:
+    couple = await couples.create()
+    broken = Turn(Emotion.HAPPY, Animation.HAPPY, text)
+
+    result = await turn(
+        db, couple.actor(couple.bruno), couple.pet_of_alice.id, FakePetVoice(broken)
+    )
+
+    assert result.fallback is FallbackReason.VOICE_FAILED
+    kept = await messages_of(couples, couple)
+    assert [(m["role"], m["status"]) for m in kept] == [
+        ("user", "failed"),
+        ("pet", None),
+    ]
+    # The pet's message is the fixed phrase, never what the voice returned.
+    assert kept[1]["content"] == fallback_turn(FallbackReason.VOICE_FAILED).text
+
+
+async def test_the_voice_gets_what_is_left_of_the_turns_budget(
+    couples: Couples, db: PostgresDatabase
+) -> None:
+    couple = await couples.create()
+    voice = FakePetVoice(HELLO)
+
+    await turn(db, couple.actor(couple.bruno), couple.pet_of_alice.id, voice)
+
+    assert voice.deadlines == [T0 + TURN_BUDGET]
+
+
+class LateClock:
+    """T0 for the first transaction; every later reading is almost at the end of the
+    turn's budget, as if the lock and the first transaction had taken nearly all of
+    it."""
+
+    def __init__(self) -> None:
+        self.readings = 0
+
+    def now(self) -> datetime:
+        self.readings += 1
+        if self.readings == 1:
+            return T0
+        return T0 + TURN_BUDGET - timedelta(milliseconds=100)
+
+
+async def test_a_voice_that_outlasts_what_is_left_of_the_budget_times_out(
+    couples: Couples, db: PostgresDatabase
+) -> None:
+    couple = await couples.create()
+    # A voice that never answers: only the use case's own timeout ends the call.
+    silent = FakePetVoice(HELLO, gate=asyncio.Event())
+    command = TakeTurn(
+        actor=couple.actor(couple.bruno),
+        pet_id=couple.pet_of_alice.id,
+        client_message_id=str(uuid4()),
+        text="Hola, ¿qué tal?",
+    )
+
+    # With a fresh TURN_BUDGET of timeout it would wait 25 s; what is left is 0.1 s.
+    result = await asyncio.wait_for(
+        take_turn(command, db=db, voice=silent, clock=LateClock()), timeout=5
+    )
+
+    assert result.fallback is FallbackReason.TIMED_OUT

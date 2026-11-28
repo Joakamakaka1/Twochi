@@ -64,6 +64,23 @@ export const texts = {
       too_long: (max: number) => `Un rasgo es una frase: como mucho ${String(max)} caracteres.`,
     },
   },
+  // The chat over Casa (GLOSSARY.md, «Conversación» and «Turno»).
+  chat: {
+    open: (petName: string) => `Hablar con ${petName}`,
+    title: (petName: string) => `Charla con ${petName}`,
+    close: "Cerrar",
+    empty: (petName: string) => `Escribe algo a ${petName} para empezar.`,
+    label: "Tu mensaje",
+    placeholder: (petName: string) => `Escribe a ${petName}…`,
+    send: "Enviar",
+    count: (count: number, max: number) => `${String(count)}/${String(max)}`,
+    thinking: (petName: string) => `${petName} está pensando…`,
+    you: "Tú",
+    unanswered: "Sin respuesta",
+    waiting: "Esperando respuesta…",
+    tooLong: "Tu mensaje es demasiado largo: acórtalo un poco.",
+    unavailable: "El chat no está disponible ahora mismo.",
+  },
   auth: {
     signInWithGoogle: "Entrar con Google",
     enrollTitle: "Protege tu cuenta",

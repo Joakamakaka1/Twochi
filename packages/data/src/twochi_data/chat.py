@@ -1,0 +1,345 @@
+"""The chat's conversations and messages, and the rendered Fichas they point to:
+hand-written SQL that returns domain and application types.
+
+RLS keeps each person to their own conversations and messages (migration
+20261128000300), and no token reads a rendered Ficha back (migration 20261128000200).
+"""
+
+import json
+from datetime import datetime
+
+from twochi_application.ports import (
+    ChatMessage,
+    Claim,
+    HistoryLine,
+    MessageRole,
+    MessageStatus,
+    StoredClaim,
+    VoiceReply,
+)
+from twochi_data.sql import (
+    Connection,
+    Row,
+    int_at,
+    moment_at,
+    optional_text_at,
+    text_at,
+    uuid_at,
+)
+from twochi_domain.chat import ChatMode
+from twochi_domain.ids import ConversationId, PersonaVersionId, PetId, UserId
+from twochi_domain.persona import RenderedPersona
+from twochi_domain.turn import Animation, Emotion, Turn
+
+# The key is per person; the conversation says to which pet it was said.
+_CLAIM_OF = """
+select m.id, m.conversation_id, c.pet_id, m.content, m.status, m.created_at,
+       r.content as reply_text, r.emotion, r.animation
+from app.messages m
+join app.conversations c on c.id = m.conversation_id
+left join app.messages r on r.reply_to = m.id
+where m.user_id = $1 and m.client_message_id = $2
+"""
+
+_OPEN = """
+select c.id
+from app.conversations c
+where c.user_id = $1 and c.pet_id = $2 and c.mode = $3 and c.last_message_at >= $4
+order by c.last_message_at desc
+limit 1
+"""
+
+# The couple comes from the pet, so the caller never names it.
+_START = """
+insert into app.conversations
+  (couple_id, pet_id, user_id, mode, started_at, last_message_at, created_at)
+select p.couple_id, p.id, $2, $3, $4, $4, $4
+from app.pets p
+where p.id = $1
+returning id
+"""
+
+# The last answered exchange each way: the person's messages that the voice answered
+# and its answers. Never one still pending, nor one that got the fixed phrase, nor that
+# phrase: the voice did not say it.
+_RECENT = """
+select role, content
+from (
+  select m.id, m.role, m.content
+  from app.messages m
+  left join app.messages asked on asked.id = m.reply_to
+  where m.conversation_id = $1
+    and coalesce(asked.status, m.status) = 'done'
+    and m.forgotten_at is null
+  order by m.id desc
+  limit $2
+) last
+order by id
+"""
+
+_MESSAGES = """
+select m.id, m.role, m.content, m.status, m.emotion, m.animation, m.created_at
+from app.messages m
+where m.conversation_id = $1
+order by m.id
+"""
+
+# One statement: the pending message and the conversation's last activity.
+_CLAIM = """
+with claimed as (
+  insert into app.messages
+    (couple_id, conversation_id, user_id, role, content, status, client_message_id,
+     created_at)
+  select c.couple_id, c.id, $2, 'user', $4, 'pending', $3, $5
+  from app.conversations c
+  where c.id = $1
+  on conflict (user_id, client_message_id) do nothing
+  returning id
+), touched as (
+  update app.conversations set last_message_at = $5
+  where id = $1 and exists (select 1 from claimed)
+)
+select id from claimed
+"""
+
+_DONE = """
+update app.messages set status = 'done'
+where id = $1 and status = 'pending'
+"""
+
+_ANSWER = """
+with answered as (
+  insert into app.messages
+    (couple_id, conversation_id, user_id, role, content, reply_to, emotion,
+     animation, proposed_actions, persona_version_id, prompt_version, model,
+     input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost_usd,
+     latency_ms, stop_reason, trace_id, created_at)
+  select c.couple_id, c.id, $2, 'pet', $3, $4, $5, $6, $7::jsonb, $8, $9, $10, $11,
+         $12, $13, $14, $15, $16, $17, $18, $19
+  from app.conversations c
+  where c.id = $1
+)
+update app.conversations set last_message_at = $19 where id = $1
+"""
+
+# Only a message that still waits and has no answer: one that landed while the claim
+# was being given up keeps it.
+_FAIL = """
+update app.messages m set status = 'failed'
+where m.id = $1 and m.status = 'pending'
+  and not exists (select 1 from app.messages r where r.reply_to = m.id)
+"""
+
+_VERSION_OF = """
+select v.id from app.persona_versions v
+where v.pet_id = $1 and v.content_hash = $2
+"""
+
+# Numbered after the pet's last version. The turn holds the pet's lock, so two turns
+# never compute the same number.
+_ADD_VERSION = """
+insert into app.persona_versions
+  (couple_id, pet_id, version, rendered, content_hash, created_at)
+select p.couple_id, p.id,
+       coalesce((select max(v.version) from app.persona_versions v
+                 where v.pet_id = p.id), 0) + 1,
+       $2, $3, $4
+from app.pets p
+where p.id = $1
+returning id
+"""
+
+
+class PostgresChatRepository:
+    """The transaction's actor's own conversations and messages."""
+
+    def __init__(self, connection: Connection) -> None:
+        self._connection = connection
+
+    async def claim_of(
+        self, user: UserId, client_message_id: str
+    ) -> StoredClaim | None:
+        """The message the person sent with this key, if any."""
+        rows = await self._connection.fetch(_CLAIM_OF, user, client_message_id)
+        return _to_claim(rows[0]) if rows else None
+
+    async def open_conversation(
+        self, pet_id: PetId, user: UserId, mode: ChatMode, *, since: datetime
+    ) -> ConversationId | None:
+        """The person's latest conversation with the pet in this mode, if its last
+        message came at or after `since`."""
+        rows = await self._connection.fetch(_OPEN, user, pet_id, mode.value, since)
+        return ConversationId(uuid_at(rows[0], "id")) if rows else None
+
+    async def start_conversation(
+        self, pet_id: PetId, user: UserId, mode: ChatMode, *, at: datetime
+    ) -> ConversationId:
+        """A new conversation of the person with the pet."""
+        rows = await self._connection.fetch(_START, pet_id, user, mode.value, at)
+        return ConversationId(uuid_at(rows[0], "id"))
+
+    async def recent(
+        self, conversation_id: ConversationId, *, limit: int
+    ) -> tuple[HistoryLine, ...]:
+        """The conversation's last answered messages each way, oldest first."""
+        rows = await self._connection.fetch(_RECENT, conversation_id, limit)
+        return tuple(
+            HistoryLine(MessageRole(text_at(row, "role")), text_at(row, "content"))
+            for row in rows
+        )
+
+    async def messages(
+        self, conversation_id: ConversationId
+    ) -> tuple[ChatMessage, ...]:
+        """Every message of the conversation, oldest first."""
+        rows = await self._connection.fetch(_MESSAGES, conversation_id)
+        return tuple(_to_message(row) for row in rows)
+
+    async def claim(
+        self,
+        conversation_id: ConversationId,
+        user: UserId,
+        client_message_id: str,
+        text: str,
+        *,
+        at: datetime,
+    ) -> Claim | None:
+        """Store the person's message as pending; None if they already used the key."""
+        rows = await self._connection.fetch(
+            _CLAIM, conversation_id, user, client_message_id, text, at
+        )
+        if not rows:
+            return None
+        return Claim(message_id=int_at(rows[0], "id"), conversation_id=conversation_id)
+
+    async def complete(
+        self,
+        claim: Claim,
+        user: UserId,
+        reply: VoiceReply,
+        persona_version: PersonaVersionId,
+        *,
+        at: datetime,
+    ) -> bool:
+        """Mark a pending message done and store the pet's answer to it; False, and
+        nothing stored, if it no longer waits."""
+        status = await self._connection.execute(_DONE, claim.message_id)
+        if status == "UPDATE 0":
+            return False
+        await self._answer(claim, user, reply.turn, persona_version, at=at, reply=reply)
+        return True
+
+    async def _answer(
+        self,
+        claim: Claim,
+        user: UserId,
+        turn: Turn,
+        persona_version: PersonaVersionId | None,
+        *,
+        at: datetime,
+        reply: VoiceReply | None = None,
+    ) -> None:
+        usage = None if reply is None else reply.usage
+        await self._connection.execute(
+            _ANSWER,
+            claim.conversation_id,
+            user,
+            turn.text,
+            claim.message_id,
+            turn.emotion.value,
+            turn.animation.value,
+            _actions_json(turn),
+            persona_version,
+            None if reply is None else reply.prompt_version,
+            None if reply is None else reply.model,
+            None if usage is None else usage.input_tokens,
+            None if usage is None else usage.output_tokens,
+            None if usage is None else usage.cache_read_tokens,
+            None if usage is None else usage.cache_write_tokens,
+            None if usage is None else usage.cost_usd,
+            None if reply is None else reply.latency_ms,
+            None if reply is None else reply.stop_reason,
+            None if reply is None else reply.trace_id,
+            at,
+        )
+
+    async def fail(
+        self,
+        claim: Claim,
+        user: UserId,
+        turn: Turn,
+        persona_version: PersonaVersionId | None,
+        *,
+        at: datetime,
+    ) -> bool:
+        """Mark a pending message failed and store the fixed phrase as the pet's answer
+        to it; False, and nothing stored, if it no longer waits or already has an
+        answer. No model, cost or reason: why it failed stays out of what the speaker
+        reads (ADR 0018)."""
+        if await self._connection.execute(_FAIL, claim.message_id) == "UPDATE 0":
+            return False
+        await self._answer(claim, user, turn, persona_version, at=at)
+        return True
+
+
+class PostgresPersonaVersionRepository:
+    """The rendered Fichas of the pets the actor cares for. Only ids come back: no
+    token reads the rendered text."""
+
+    def __init__(self, connection: Connection) -> None:
+        self._connection = connection
+
+    async def resolve(
+        self, pet_id: PetId, rendered: RenderedPersona, *, at: datetime
+    ) -> PersonaVersionId:
+        """The version with this content, stored as the pet's next one if new."""
+        rows = await self._connection.fetch(_VERSION_OF, pet_id, rendered.content_hash)
+        if not rows:
+            rows = await self._connection.fetch(
+                _ADD_VERSION, pet_id, rendered.text, rendered.content_hash, at
+            )
+        return PersonaVersionId(uuid_at(rows[0], "id"))
+
+
+def _actions_json(turn: Turn) -> str:
+    return json.dumps(
+        [
+            {"kind": a.kind.value, "item": None if a.item is None else a.item.value}
+            for a in turn.proposed_actions
+        ]
+    )
+
+
+def _to_claim(row: Row) -> StoredClaim:
+    reply_text = optional_text_at(row, "reply_text")
+    reply = None
+    if reply_text is not None:
+        reply = Turn(
+            emotion=Emotion(text_at(row, "emotion")),
+            animation=Animation(text_at(row, "animation")),
+            text=reply_text,
+            # No proposal is kept until they become buttons (TWO-67).
+        )
+    return StoredClaim(
+        message_id=int_at(row, "id"),
+        conversation_id=ConversationId(uuid_at(row, "conversation_id")),
+        pet_id=PetId(uuid_at(row, "pet_id")),
+        text=text_at(row, "content"),
+        status=MessageStatus(text_at(row, "status")),
+        created_at=moment_at(row, "created_at"),
+        reply=reply,
+    )
+
+
+def _to_message(row: Row) -> ChatMessage:
+    status, emotion = optional_text_at(row, "status"), optional_text_at(row, "emotion")
+    animation = optional_text_at(row, "animation")
+    return ChatMessage(
+        id=int_at(row, "id"),
+        role=MessageRole(text_at(row, "role")),
+        text=text_at(row, "content"),
+        status=None if status is None else MessageStatus(status),
+        emotion=None if emotion is None else Emotion(emotion),
+        animation=None if animation is None else Animation(animation),
+        created_at=moment_at(row, "created_at"),
+    )
