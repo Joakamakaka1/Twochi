@@ -1049,6 +1049,51 @@ def test_an_invalid_trait_is_a_422_problem(game: TestClient, body: object) -> No
     assert response.json()["code"] == "invalid_request"
 
 
+# Characters that would make a trait look empty, split or reversed in the Ficha: C1
+# controls, zero-width marks, direction controls and the Unicode line separators.
+HIDDEN_CHARACTERS = pytest.mark.parametrize(
+    "content",
+    [
+        "a\u0085b",
+        "a\u009fb",
+        "\u200b",
+        "a\u200db",
+        "a\u200fb",
+        "a\u202ab",
+        "abc\u202e",
+        "a\u2066b",
+        "a\u2069b",
+        "a\u2028b",
+        "a\u2029b",
+    ],
+    ids=[
+        "c1-nel",
+        "c1-last",
+        "zero-width-space",
+        "zero-width-joiner",
+        "rtl-mark",
+        "ltr-embedding",
+        "rtl-override",
+        "ltr-isolate",
+        "pop-isolate",
+        "line-separator",
+        "paragraph-separator",
+    ],
+)
+
+
+@HIDDEN_CHARACTERS
+def test_a_trait_with_hidden_characters_is_a_422_problem(
+    game: TestClient, content: str
+) -> None:
+    added = add_trait(game, token(), USER_ID, trait_body(content))
+    changed = change_trait(game, token(), USER_ID, {"content": content})
+
+    for response in (added, changed):
+        assert response.status_code == 422
+        assert response.json()["code"] == "invalid_request"
+
+
 @pytest.mark.parametrize(
     "body",
     [
