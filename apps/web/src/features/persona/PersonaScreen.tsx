@@ -3,7 +3,7 @@ import type { ReactNode, SyntheticEvent } from "react";
 
 import { texts } from "../../shared";
 import type { PersonaTrait, TraitCategory } from "../../shared";
-import { draftProblem, personaNotice, personaTabs, TRAIT_MAX_LENGTH } from "./persona";
+import { draftProblem, personaNotice, personaTabs } from "./persona";
 import type { PersonaTab, TraitRow, TraitSection } from "./persona";
 import styles from "./PersonaScreen.module.css";
 import { usePersona, usePersonaWrites } from "./usePersona";
@@ -67,7 +67,12 @@ export function PersonaScreen({ tastes }: { tastes: ReactNode }) {
         <div role="tabpanel" id={`${baseId}-panel`} aria-labelledby={`${baseId}-tab-${tab.id}`} className={styles.panel}>
           {tab.id === "me" && tastes}
           {tab.sections.map((section) => (
-            <SectionView key={section.id} section={section} writes={writes} />
+            <SectionView
+              key={section.id}
+              section={section}
+              writes={writes}
+              maxLength={persona.data.trait_max_length}
+            />
           ))}
         </div>
       )}
@@ -75,7 +80,7 @@ export function PersonaScreen({ tastes }: { tastes: ReactNode }) {
   );
 }
 
-function SectionView({ section, writes }: { section: TraitSection; writes: Writes }) {
+function SectionView({ section, writes, maxLength }: { section: TraitSection; writes: Writes; maxLength: number }) {
   const headingId = useId();
   const hint =
     section.add !== null ? texts.persona.hint : section.id === "aboutMeByPartner" ? texts.persona.switchHint : null;
@@ -83,7 +88,7 @@ function SectionView({ section, writes }: { section: TraitSection; writes: Write
     <section aria-labelledby={headingId} className={styles.section}>
       <h2 id={headingId}>{section.title}</h2>
       {hint !== null && <p className={styles.hint}>{hint}</p>}
-      {section.add !== null && <AddTraitForm add={section.add} writes={writes} />}
+      {section.add !== null && <AddTraitForm add={section.add} writes={writes} maxLength={maxLength} />}
       {section.groups.length === 0 ? (
         <p className={styles.empty}>{section.empty}</p>
       ) : (
@@ -92,7 +97,7 @@ function SectionView({ section, writes }: { section: TraitSection; writes: Write
             <h3 className={styles.groupTitle}>{group.title}</h3>
             <ul className={styles.traits}>
               {group.rows.map((row) => (
-                <TraitItem key={row.trait.id} row={row} writes={writes} />
+                <TraitItem key={row.trait.id} row={row} writes={writes} maxLength={maxLength} />
               ))}
             </ul>
           </div>
@@ -102,7 +107,15 @@ function SectionView({ section, writes }: { section: TraitSection; writes: Write
   );
 }
 
-function AddTraitForm({ add, writes }: { add: NonNullable<TraitSection["add"]>; writes: Writes }) {
+function AddTraitForm({
+  add,
+  writes,
+  maxLength,
+}: {
+  add: NonNullable<TraitSection["add"]>;
+  writes: Writes;
+  maxLength: number;
+}) {
   const [category, setCategory] = useState<TraitCategory>(add.categories[0] ?? "likes");
   const [content, setContent] = useState("");
   const [problem, setProblem] = useState<string | null>(null);
@@ -113,7 +126,7 @@ function AddTraitForm({ add, writes }: { add: NonNullable<TraitSection["add"]>; 
 
   const submit = (event: SyntheticEvent) => {
     event.preventDefault();
-    const found = draftProblem(content);
+    const found = draftProblem(content, maxLength);
     setProblem(found);
     if (found !== null) return;
     setSending(true);
@@ -153,7 +166,7 @@ function AddTraitForm({ add, writes }: { add: NonNullable<TraitSection["add"]>; 
       <input
         id={inputId}
         value={content}
-        maxLength={TRAIT_MAX_LENGTH + 20}
+        maxLength={maxLength * 2}
         autoComplete="off"
         aria-invalid={problem !== null}
         aria-describedby={problem === null ? undefined : problemId}
@@ -174,12 +187,12 @@ function AddTraitForm({ add, writes }: { add: NonNullable<TraitSection["add"]>; 
   );
 }
 
-function TraitItem({ row, writes }: { row: TraitRow; writes: Writes }) {
+function TraitItem({ row, writes, maxLength }: { row: TraitRow; writes: Writes; maxLength: number }) {
   const { trait } = row;
   return (
     <li className={classes(styles.trait, !trait.is_active && styles.inactive)}>
       {row.action === "edit" ? (
-        <EditableTrait trait={trait} note={row.note} writes={writes} />
+        <EditableTrait trait={trait} note={row.note} writes={writes} maxLength={maxLength} />
       ) : (
         <>
           <p className={styles.content}>{trait.content}</p>
@@ -203,7 +216,17 @@ function TraitItem({ row, writes }: { row: TraitRow; writes: Writes }) {
   );
 }
 
-function EditableTrait({ trait, note, writes }: { trait: PersonaTrait; note: string | null; writes: Writes }) {
+function EditableTrait({
+  trait,
+  note,
+  writes,
+  maxLength,
+}: {
+  trait: PersonaTrait;
+  note: string | null;
+  writes: Writes;
+  maxLength: number;
+}) {
   const [draft, setDraft] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const inputId = useId();
@@ -216,7 +239,7 @@ function EditableTrait({ trait, note, writes }: { trait: PersonaTrait; note: str
         noValidate
         onSubmit={(event) => {
           event.preventDefault();
-          const found = draftProblem(draft);
+          const found = draftProblem(draft, maxLength);
           setProblem(found);
           if (found !== null) return;
           writes.change({ traitId: trait.id, body: { content: draft } });
@@ -229,7 +252,7 @@ function EditableTrait({ trait, note, writes }: { trait: PersonaTrait; note: str
         <input
           id={inputId}
           value={draft}
-          maxLength={TRAIT_MAX_LENGTH + 20}
+          maxLength={maxLength * 2}
           autoComplete="off"
           aria-invalid={problem !== null}
           aria-describedby={problem === null ? undefined : problemId}

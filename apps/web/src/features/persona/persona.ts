@@ -6,8 +6,10 @@ import type {
   ApiClient,
   NewTraitBody,
   Persona,
+  PersonaSide,
   PersonaTrait,
   Perspective,
+  TraitAction,
   TraitCategory,
   TraitChange,
 } from "../../shared";
@@ -15,25 +17,9 @@ import type {
 // The caller's own Ficha. Another person's is dropped with the rest of the cache at sign-out.
 export const PERSONA_KEY = ["persona"] as const;
 
-// One sentence, as the API counts it (twochi_domain.persona.TRAIT_MAX_LENGTH).
-export const TRAIT_MAX_LENGTH = 200;
-
-// The categories in the order the Ficha shows them.
-const CATEGORIES: readonly TraitCategory[] = [
-  "likes",
-  "dislikes",
-  "quirks",
-  "sayings",
-  "routines",
-  "inside_jokes",
-  "reactions",
-  "sensitive",
-];
-
-/** What a person may write from a perspective: a sensitive topic is only ever their own. */
-export function categoriesFor(perspective: Perspective): TraitCategory[] {
-  return CATEGORIES.filter((category) => perspective === "self" || category !== "sensitive");
-}
+// The order the Ficha shows the groups in: the order of their names. What may be
+// written, and what may be done with each trait, comes from the API.
+const SHOWN_ORDER = Object.keys(texts.persona.categories) as TraitCategory[];
 
 export async function readPersona(api: ApiClient): Promise<Persona> {
   const { data, error, response } = await api.GET("/api/personas/me");
@@ -44,9 +30,6 @@ export async function readPersona(api: ApiClient): Promise<Persona> {
 export function personaQuery(api: ApiClient) {
   return queryOptions({ queryKey: PERSONA_KEY, queryFn: () => readPersona(api), retry: retryApiRead });
 }
-
-/** What the caller may do with a trait: edit it (theirs), switch it (about them) or read it. */
-export type TraitAction = "edit" | "switch" | "read";
 
 export interface TraitRow {
   trait: PersonaTrait;
@@ -78,33 +61,39 @@ export interface PersonaTab {
   sections: TraitSection[];
 }
 
-function groups(traits: readonly PersonaTrait[], row: (trait: PersonaTrait) => TraitRow): TraitGroup[] {
-  return CATEGORIES.map((category) => ({
+function groups(traits: readonly PersonaTrait[]): TraitGroup[] {
+  return SHOWN_ORDER.map((category) => ({
     category,
     title: texts.persona.categories[category],
     rows: traits.filter((trait) => trait.category === category).map(row),
   })).filter((group) => group.rows.length > 0);
 }
 
-function section(
-  id: TraitSection["id"],
-  add: TraitSection["add"],
-  traits: readonly PersonaTrait[],
-  row: (trait: PersonaTrait) => TraitRow,
-): TraitSection {
-  return { id, title: texts.persona.sections[id], add, groups: groups(traits, row), empty: texts.persona.empty[id] };
+// The action is the API's. The notes only say in words what the trait shows: a sensitive
+// topic of one's own, or a trait one wrote that the partner switched off.
+function row(trait: PersonaTrait): TraitRow {
+  let note: string | null = null;
+  if (trait.action === "edit" && trait.category === "sensitive") note = texts.persona.sensitiveNote;
+  else if (trait.action === "edit" && !trait.is_active) note = texts.persona.switchedOffByPartner;
+  return { trait, action: trait.action, note };
 }
 
-function adding(petId: string | null, perspective: Perspective): TraitSection["add"] {
-  return petId === null ? null : { petId, categories: categoriesFor(perspective) };
+function section(id: TraitSection["id"], add: TraitSection["add"], traits: readonly PersonaTrait[]): TraitSection {
+  return { id, title: texts.persona.sections[id], add, groups: groups(traits), empty: texts.persona.empty[id] };
+}
+
+function adding(side: PersonaSide): TraitSection["add"] {
+  return side.pet_id === null || side.add_categories === null
+    ? null
+    : { petId: side.pet_id, categories: side.add_categories };
 }
 
 /**
  * The Ficha's two tabs. «Cómo soy yo»: what the caller says of themselves, which they
  * edit, and what their partner says of them, which they may switch off. «Cómo te veo»:
  * what the caller says of their partner, which they edit (and see if it was switched
- * off), and what the partner says of themselves, read only. The perspective and the tab
- * say who wrote each trait; the API decides again on every write.
+ * off), and what the partner says of themselves, read only. The perspective only
+ * places each trait; what may be done with it and what may be added come from the API.
  */
 export function personaTabs(persona: Persona): PersonaTab[] {
   const { about_me: me, about_partner: partner } = persona;
@@ -115,32 +104,16 @@ export function personaTabs(persona: Persona): PersonaTab[] {
       id: "me",
       label: texts.persona.tabs.me,
       sections: [
-        section("mine", adding(me.pet_id, "self"), of(me.traits, "self"), (trait) => ({
-          trait,
-          action: "edit",
-          note: trait.category === "sensitive" ? texts.persona.sensitiveNote : null,
-        })),
-        section("aboutMeByPartner", null, of(me.traits, "partner"), (trait) => ({
-          trait,
-          action: "switch",
-          note: null,
-        })),
+        section("mine", adding(me), of(me.traits, "self")),
+        section("aboutMeByPartner", null, of(me.traits, "partner")),
       ],
     },
     {
       id: "partner",
       label: texts.persona.tabs.partner,
       sections: [
-        section("aboutPartnerByMe", adding(partner.pet_id, "partner"), of(partner.traits, "partner"), (trait) => ({
-          trait,
-          action: "edit",
-          note: trait.is_active ? null : texts.persona.switchedOffByPartner,
-        })),
-        section("aboutPartnerByThem", null, of(partner.traits, "self"), (trait) => ({
-          trait,
-          action: "read",
-          note: null,
-        })),
+        section("aboutPartnerByMe", adding(partner), of(partner.traits, "partner")),
+        section("aboutPartnerByThem", null, of(partner.traits, "self")),
       ],
     },
   ];
@@ -151,11 +124,17 @@ export function personaNotice(persona: Persona): string | null {
   return persona.about_me.pet_id === null ? texts.care.petArrivesWithPartner : null;
 }
 
-/** Why a draft cannot be saved yet, or null; counted as the API does, trimmed. */
-export function draftProblem(text: string): string | null {
-  const trimmed = text.trim();
-  if (trimmed === "") return texts.persona.draftProblems.empty;
-  if (trimmed.length > TRAIT_MAX_LENGTH) return texts.persona.draftProblems.too_long(TRAIT_MAX_LENGTH);
+/** A text as it is sent: on one line, so a pasted one is not refused, and trimmed. */
+export function cleanTraitText(text: string): string {
+  return text.replace(/[\t\r\n]+/g, " ").trim();
+}
+
+/** Why a draft cannot be saved yet, or null: counted in characters, as the API counts. */
+export function draftProblem(text: string, maxLength: number): string | null {
+  // Code points, as Python's len and Postgres's char_length count: not UTF-16 units.
+  const characters = Array.from(cleanTraitText(text)).length;
+  if (characters === 0) return texts.persona.draftProblems.empty;
+  if (characters > maxLength) return texts.persona.draftProblems.too_long(maxLength);
   return null;
 }
 
@@ -177,14 +156,14 @@ export interface TraitDeletion {
 export async function sendNewTrait(api: ApiClient, { petId, body }: NewTrait): Promise<PersonaTrait> {
   const { data, error, response } = await api.POST("/api/pets/{pet_id}/persona-traits", {
     params: { path: { pet_id: petId } },
-    body: { ...body, content: body.content.trim() },
+    body: { ...body, content: cleanTraitText(body.content) },
   });
   if (data === undefined) throw apiError(response.status, error);
   return data;
 }
 
 export async function sendTraitChange(api: ApiClient, { traitId, body }: TraitEdit): Promise<PersonaTrait> {
-  const change = typeof body.content === "string" ? { ...body, content: body.content.trim() } : body;
+  const change = typeof body.content === "string" ? { ...body, content: cleanTraitText(body.content) } : body;
   const { data, error, response } = await api.PATCH("/api/persona-traits/{trait_id}", {
     params: { path: { trait_id: traitId } },
     body: change,

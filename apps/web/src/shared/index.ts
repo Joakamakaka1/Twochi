@@ -32,6 +32,7 @@ export type {
   Need,
   NewTraitBody,
   Persona,
+  PersonaSide,
   PersonaTrait,
   Perspective,
   Pet,
@@ -39,6 +40,7 @@ export type {
   TasteRating,
   Tastes,
   TokenSource,
+  TraitAction,
   TraitCategory,
   TraitChange,
 } from "./api";
