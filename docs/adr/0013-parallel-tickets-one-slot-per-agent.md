@@ -34,7 +34,9 @@ Dos tickets van en paralelo si cumplen las tres condiciones:
 
 1. Ninguno bloquea al otro en Linear, ni directa ni indirectamente.
 2. Sus zonas no se cruzan. Antes de lanzarlos, el orquestador escribe para cada ticket la lista de rutas que espera tocar (del texto del ticket y de `git log --stat` de tickets parecidos) y comprueba que no comparten ninguna fuera de los puntos calientes de abajo.
-3. Como mucho uno de los dos toca un punto caliente de dueño único.
+3. No tocan el mismo tipo de punto caliente de dueño único. Uno con migración y otro con lockfile pueden ir a la vez; dos con migración o dos con lockfile, no.
+
+Enmienda del 29 de noviembre de 2026, decidida por el usuario. Antes la regla era «como mucho uno de los dos toca un punto caliente». Con la spec del chat, casi todos los tickets tocan alguno, y la regla dejaba un solo ticket a la vez. Lo que se quería evitar son los choques al fusionar, y esos solo ocurren dentro de un mismo tipo: una migración nueva no choca con un lockfile. La tabla de abajo ya da un dueño por tipo y tanda.
 
 Un ticket ya fusionado sigue «In Progress» hasta que se despliega, porque cerrado es desplegado. Para la frontera cuenta como hecho: lo que depende de su código se puede tomar, y lo que depende de que esté en producción (el humo, por ejemplo) sigue esperando.
 
@@ -116,6 +118,7 @@ El mismo 22 de noviembre, con dos tickets reales de la frontera lanzados a la ve
 - Un agente que olvide exportar las tres variables prueba contra la base de la carpeta principal. Hasta TWO-43, el encargo de cada agente las lleva escritas, y el orquestador comprueba el seed de la carpeta principal al cerrar la tanda.
 - Un hueco que pierde su `config.toml` reescrito (un `checkout` o un `merge` que traiga el de `main`) vuelve a apuntar a la instancia `twochi`: sus tests escribirían en la base de la carpeta principal y `check-dump` la reconstruiría. Lo encontró la revisión de TWO-43, que añade la comprobación antes de tocar ninguna base; hasta que se fusione, el orquestador comprueba `project_id` en cada hueco antes de lanzar un agente.
 - Un ticket que necesita cambiar `supabase/config.toml` no puede ir en un hueco: va en serie, en la carpeta principal.
+- Cada hueco tiene una sola sesión. Una sesión parada por el límite de uso no ha terminado: sigue sola cuando el límite se restablece. El 28 de noviembre, el orquestador retomó el trabajo de una sesión parada en su mismo hueco. Al volver, la sesión lanzó `just check` a la vez que él, sus `db reset` se pisaron y `check-dump` pareció un fallo intermitente (TWO-85). Quien retoma el trabajo de una sesión la para o la archiva antes de tocar su hueco.
 - `skip-worktree` esconde también un cambio legítimo de ese fichero que llegue de `main`: un `merge` que lo toque falla con un aviso, y el hueco se rehace.
 - Las instancias de los huecos quedan arrancadas hasta que alguien las para. El orquestador las para al cerrar la sesión.
 - La cola de fusión de una persona crece más deprisa: con dos agentes, el tiempo de espera de sus PR pasa a ser lo que más pesa en el plazo.
