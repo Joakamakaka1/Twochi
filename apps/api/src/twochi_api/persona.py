@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field, StrictBool, StringConstraints, model_vali
 from twochi_application.actors import UserActor
 from twochi_application.persona import (
     AddPersonaTrait,
+    AddStyleSample,
     ChangePersonaTrait,
     PersonaSide,
     PersonaView,
@@ -16,8 +17,13 @@ from twochi_application.persona import (
 )
 from twochi_domain.ids import PetId, TraitId
 from twochi_domain.persona import (
+    OWN_TRAITS_RECOMMENDED,
+    STYLE_SAMPLE_MAX_COUNT,
+    STYLE_SAMPLE_MAX_LENGTH,
+    STYLE_SAMPLES_RECOMMENDED,
     TRAIT_MAX_LENGTH,
     Perspective,
+    StyleSample,
     TraitAction,
     TraitCategory,
 )
@@ -34,6 +40,27 @@ type TraitContent = Annotated[
         min_length=1,
         max_length=TRAIT_MAX_LENGTH,
         pattern=r"^[^\x00-\x1f\x7f-\x9f\u200b-\u200f\u2028-\u202e\u2066-\u2069]+$",
+    ),
+]
+
+
+# A real message: the same set as a trait, except the zero-width joiner (U+200D),
+# which joins the parts of many emoji (decided 2026-11-29). It must hold something
+# to read besides joiners and spaces: `allowed* visible allowed*`, since the
+# pattern engine has no lookarounds. The front cleans the same set
+# (cleanSampleText). No line breaks, so in the rendered Ficha a sample never
+# leaves its line.
+_SAMPLE_ALLOWED = (
+    r"[^\x00-\x1f\x7f-\x9f\u200b\u200c\u200e\u200f\u2028-\u202e\u2066-\u2069]"
+)
+_SAMPLE_VISIBLE = r"[^\x00-\x1f\x7f-\x9f\u200b-\u200f\u2028-\u202e\u2066-\u2069\s]"
+type StyleSampleContent = Annotated[
+    str,
+    StringConstraints(
+        strip_whitespace=True,
+        min_length=1,
+        max_length=STYLE_SAMPLE_MAX_LENGTH,
+        pattern=f"^{_SAMPLE_ALLOWED}*{_SAMPLE_VISIBLE}{_SAMPLE_ALLOWED}*$",
     ),
 ]
 
@@ -76,6 +103,22 @@ class TraitOut(BaseModel):
     action: TraitAction
 
 
+class StyleSampleIn(BaseModel):
+    """A style sample to add; the front reuses its key when it retries that same
+    «añadir». No author: it is the caller, on the pet that represents them."""
+
+    content: StyleSampleContent
+    idempotency_key: str = Field(pattern=r"^[A-Za-z0-9_-]{1,64}$")
+
+
+class StyleSampleOut(BaseModel):
+    """A style sample of the caller's own: nobody else ever sees it."""
+
+    id: UUID
+    content: str
+    created_at: datetime
+
+
 class PersonaSideOut(BaseModel):
     """The traits about one person, in the order written; `pet_id` is null and the
     list empty until the pet that represents them is born."""
@@ -95,6 +138,16 @@ class PersonaOut(BaseModel):
     about_partner: PersonaSideOut
     # How long a trait may be, counted in characters once trimmed.
     trait_max_length: int
+    # The caller's own style samples, on the pet that represents them, in the order
+    # pasted; empty before it is born. Nobody else's ever come.
+    style_samples: list[StyleSampleOut]
+    # How long a sample may be (characters once trimmed) and how many fit.
+    style_sample_max_length: int
+    style_sample_max_count: int
+    # What the Ficha asks for before the voice sounds like its person: traits of
+    # one's own that are not sensitive topics, and style samples.
+    own_traits_recommended: int
+    style_samples_recommended: int
 
 
 def trait_out(seen: SeenTrait) -> TraitOut:
@@ -126,6 +179,30 @@ def persona_out(view: PersonaView) -> PersonaOut:
         about_me=_side_out(view.about_me),
         about_partner=_side_out(view.about_partner),
         trait_max_length=TRAIT_MAX_LENGTH,
+        style_samples=[sample_out(sample) for sample in view.style_samples],
+        style_sample_max_length=STYLE_SAMPLE_MAX_LENGTH,
+        style_sample_max_count=STYLE_SAMPLE_MAX_COUNT,
+        own_traits_recommended=OWN_TRAITS_RECOMMENDED,
+        style_samples_recommended=STYLE_SAMPLES_RECOMMENDED,
+    )
+
+
+def sample_out(sample: StyleSample) -> StyleSampleOut:
+    """Map a style sample to the response."""
+    return StyleSampleOut(
+        id=sample.id, content=sample.content, created_at=sample.created_at
+    )
+
+
+def sample_command(
+    actor: UserActor, pet_id: UUID, body: StyleSampleIn
+) -> AddStyleSample:
+    """Map the request to the use case's command."""
+    return AddStyleSample(
+        actor=actor,
+        pet_id=PetId(pet_id),
+        content=body.content,
+        idempotency_key=body.idempotency_key,
     )
 
 

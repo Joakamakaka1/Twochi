@@ -534,6 +534,121 @@
         }
       }
     },
+    "/api/pets/{pet_id}/style-samples": {
+      "post": {
+        "summary": "Add Sample",
+        "operationId": "add_sample_api_pets__pet_id__style_samples_post",
+        "parameters": [
+          {
+            "name": "pet_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Pet Id"
+            }
+          },
+          {
+            "name": "X-Twochi-Auth",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Twochi-Auth"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StyleSampleIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StyleSampleOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/style-samples/{sample_id}": {
+      "delete": {
+        "summary": "Delete Sample",
+        "operationId": "delete_sample_api_style_samples__sample_id__delete",
+        "parameters": [
+          {
+            "name": "sample_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Sample Id"
+            }
+          },
+          {
+            "name": "X-Twochi-Auth",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Twochi-Auth"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/pets/{pet_id}/turns": {
       "post": {
         "summary": "Turn",
@@ -1204,13 +1319,41 @@
           "trait_max_length": {
             "type": "integer",
             "title": "Trait Max Length"
+          },
+          "style_samples": {
+            "items": {
+              "$ref": "#/components/schemas/StyleSampleOut"
+            },
+            "type": "array",
+            "title": "Style Samples"
+          },
+          "style_sample_max_length": {
+            "type": "integer",
+            "title": "Style Sample Max Length"
+          },
+          "style_sample_max_count": {
+            "type": "integer",
+            "title": "Style Sample Max Count"
+          },
+          "own_traits_recommended": {
+            "type": "integer",
+            "title": "Own Traits Recommended"
+          },
+          "style_samples_recommended": {
+            "type": "integer",
+            "title": "Style Samples Recommended"
           }
         },
         "type": "object",
         "required": [
           "about_me",
           "about_partner",
-          "trait_max_length"
+          "trait_max_length",
+          "style_samples",
+          "style_sample_max_length",
+          "style_sample_max_count",
+          "own_traits_recommended",
+          "style_samples_recommended"
         ],
         "title": "PersonaOut",
         "description": "The Ficha's two tabs: «Cómo soy yo» (`about_me`) and «Cómo te veo»\n(`about_partner`). A partner's sensitive topics never come in it."
@@ -1413,6 +1556,57 @@
         ],
         "title": "SicknessChange",
         "description": "An action that left the pet sick, or healed it; the event keeps it."
+      },
+      "StyleSampleContent": {
+        "type": "string",
+        "maxLength": 300,
+        "minLength": 1,
+        "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f\\u200b\\u200c\\u200e\\u200f\\u2028-\\u202e\\u2066-\\u2069]*[^\\x00-\\x1f\\x7f-\\x9f\\u200b-\\u200f\\u2028-\\u202e\\u2066-\\u2069\\s][^\\x00-\\x1f\\x7f-\\x9f\\u200b\\u200c\\u200e\\u200f\\u2028-\\u202e\\u2066-\\u2069]*$"
+      },
+      "StyleSampleIn": {
+        "properties": {
+          "content": {
+            "$ref": "#/components/schemas/StyleSampleContent"
+          },
+          "idempotency_key": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,64}$",
+            "title": "Idempotency Key"
+          }
+        },
+        "type": "object",
+        "required": [
+          "content",
+          "idempotency_key"
+        ],
+        "title": "StyleSampleIn",
+        "description": "A style sample to add; the front reuses its key when it retries that same\n«añadir». No author: it is the caller, on the pet that represents them."
+      },
+      "StyleSampleOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "content": {
+            "type": "string",
+            "title": "Content"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "content",
+          "created_at"
+        ],
+        "title": "StyleSampleOut",
+        "description": "A style sample of the caller's own: nobody else ever sees it."
       },
       "TasteIn": {
         "properties": {

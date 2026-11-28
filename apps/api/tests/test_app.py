@@ -1204,7 +1204,13 @@ def test_the_ficha_contract_names_the_categories_and_perspectives() -> None:
         "about_me",
         "about_partner",
         "trait_max_length",
+        "style_samples",
+        "style_sample_max_length",
+        "style_sample_max_count",
+        "own_traits_recommended",
+        "style_samples_recommended",
     ]
+    assert schemas["StyleSampleOut"]["required"] == ["id", "content", "created_at"]
     assert "action" in schemas["TraitOut"]["required"]
     assert "add_categories" in schemas["PersonaSideOut"]["required"]
 
