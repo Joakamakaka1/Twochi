@@ -677,6 +677,22 @@ async def test_the_caretaker_never_touches_what_the_person_wrote_of_themselves(
         assert await as_authenticated(bruno, query, trait) == 0
 
 
+async def test_only_its_author_reads_a_deleted_trait(couples: Couples) -> None:
+    couple = await couples.create()
+    trait = await add_partner_trait(couples, couple)
+    await as_authenticated(couple.actor(couple.bruno).claims, DELETE_TRAIT, trait)
+
+    by_bruno = await as_authenticated(
+        couple.actor(couple.bruno).claims, READ_TRAIT, trait
+    )
+    by_alice = await as_authenticated(
+        couple.actor(couple.alice).claims, READ_TRAIT, trait
+    )
+
+    # The author still finds it, so deleting it again is a no-op and not a 404.
+    assert (by_bruno, by_alice) == (1, 0)
+
+
 async def test_a_deleted_trait_never_changes_again(couples: Couples) -> None:
     couple = await couples.create()
     trait = await add_partner_trait(couples, couple)
