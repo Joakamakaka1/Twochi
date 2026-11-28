@@ -257,6 +257,26 @@ describe("cleanTraitText", () => {
   it("turns a pasted text into one line, trimmed", () => {
     expect(cleanTraitText("  Ronca\tbajito\r\ncuando\nduerme ")).toBe("Ronca bajito cuando duerme");
   });
+
+  it("turns the Unicode line and paragraph separators, and NEL, into spaces", () => {
+    expect(cleanTraitText("Ronca\u2028bajito\u2029cuando\u0085duerme")).toBe("Ronca bajito cuando duerme");
+  });
+
+  it("drops what the API refuses and nobody would see: controls, zero-width marks and direction controls", () => {
+    const hidden = "\u0000\u0007\u007f\u0080\u009f\u200b\u200c\u200d\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069";
+
+    expect(cleanTraitText(`Ronca${hidden} bajito`)).toBe("Ronca bajito");
+  });
+
+  it("keeps accents, emoji and the rest of the text as they are", () => {
+    expect(cleanTraitText("Dice «¡ostras!» y se ríe 😂")).toBe("Dice «¡ostras!» y se ríe 😂");
+  });
+});
+
+describe("draftProblem with hidden characters", () => {
+  it("counts a text of only invisible characters as empty", () => {
+    expect(draftProblem("\u200b\u202e", 200)).toBe("Escribe el rasgo antes de guardarlo.");
+  });
 });
 
 // The Ficha already read, and a write as the screen sends it: retries as the mutation
