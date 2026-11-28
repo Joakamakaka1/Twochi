@@ -1,0 +1,95 @@
+import { describe, expect, it } from "vitest";
+
+import { ApiError, LeftBehindError, texts } from "../../shared";
+import type { ChatMessage } from "../../shared";
+import { chatFailureText, chatLines, draftOf, retryTurn, turnRequest } from "./chat";
+
+const MAX = 1000;
+
+const message = (over: Partial<ChatMessage>): ChatMessage => ({
+  id: 1,
+  role: "user",
+  text: "Hola",
+  status: "done",
+  emotion: null,
+  animation: null,
+  created_at: "2026-11-28T12:00:00Z",
+  ...over,
+});
+
+describe("a draft to the pet", () => {
+  it("counts characters once trimmed, a whole emoji as one", () => {
+    expect(draftOf("  hola  ", MAX)).toEqual({ count: 4, over: false, canSend: true });
+    expect(draftOf("🦊🦊", MAX).count).toBe(2);
+  });
+
+  it("cannot be sent empty or past the limit, and says when it is too long", () => {
+    expect(draftOf("   ", MAX)).toEqual({ count: 0, over: false, canSend: false });
+    expect(draftOf("a".repeat(MAX), MAX).canSend).toBe(true);
+    expect(draftOf("a".repeat(MAX + 1), MAX)).toEqual({ count: MAX + 1, over: true, canSend: false });
+  });
+});
+
+describe("a turn request", () => {
+  it("sends the trimmed text under a key of its own that fits the API", () => {
+    const first = turnRequest("  ¿Qué tal?  ");
+    const second = turnRequest("¿Qué tal?");
+
+    expect(first.text).toBe("¿Qué tal?");
+    expect(first.client_message_id).toMatch(/^[A-Za-z0-9_-]{1,64}$/);
+    expect(second.client_message_id).not.toBe(first.client_message_id);
+  });
+});
+
+describe("retrying a turn", () => {
+  it("sends it again on a network failure, a 5xx or while the first is still in flight", () => {
+    expect(retryTurn(0, new TypeError("network"))).toBe(true);
+    expect(retryTurn(0, new ApiError(503))).toBe(true);
+    expect(retryTurn(0, new ApiError(409, "turn_in_progress"))).toBe(true);
+  });
+
+  it("never sends it again after a refusal, when its person left, or past the attempts", () => {
+    expect(retryTurn(0, new ApiError(422, "message_too_long"))).toBe(false);
+    expect(retryTurn(0, new ApiError(404, "not_found"))).toBe(false);
+    expect(retryTurn(0, new ApiError(503, "chat_unavailable"))).toBe(false);
+    expect(retryTurn(0, new LeftBehindError())).toBe(false);
+    expect(retryTurn(5, new ApiError(409, "turn_in_progress"))).toBe(false);
+  });
+});
+
+describe("what the chat says when a turn fails", () => {
+  it("names the cases the person can act on, and stays quiet after an auth failure", () => {
+    expect(chatFailureText(null)).toBeNull();
+    expect(chatFailureText(new ApiError(422, "message_too_long"))).toBe(texts.chat.tooLong);
+    expect(chatFailureText(new ApiError(503, "chat_unavailable"))).toBe(texts.chat.unavailable);
+    expect(chatFailureText(new ApiError(500))).toBe(texts.failure);
+    expect(chatFailureText(new ApiError(401))).toBeNull();
+  });
+});
+
+describe("the lines of the chat", () => {
+  it("shows the open conversation in order, a message left unanswered with its note", () => {
+    const lines = chatLines(
+      [
+        message({ id: 1, text: "Hola" }),
+        message({ id: 2, role: "pet", text: "¡Hola!", status: null, animation: "happy" }),
+        message({ id: 3, text: "¿Sigues?", status: "failed" }),
+      ],
+      { pending: null, fallback: null },
+    );
+
+    expect(lines).toEqual([
+      { key: "1", from: "me", text: "Hola", note: null },
+      { key: "2", from: "pet", text: "¡Hola!", note: null },
+      { key: "3", from: "me", text: "¿Sigues?", note: texts.chat.unanswered },
+    ]);
+  });
+
+  it("adds the message on its way and, after a fixed phrase, the phrase as the pet's", () => {
+    const sending = chatLines([], { pending: { client_message_id: "k", text: "Hola" }, fallback: null });
+    const fixed = chatLines([message({ id: 1, status: "failed" })], { pending: null, fallback: "Uy" });
+
+    expect(sending).toEqual([{ key: "pending-k", from: "me", text: "Hola", note: null }]);
+    expect(fixed.at(-1)).toEqual({ key: "fallback", from: "pet", text: "Uy", note: null });
+  });
+});

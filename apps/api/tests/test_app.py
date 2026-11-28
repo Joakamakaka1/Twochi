@@ -1243,6 +1243,7 @@ async def test_the_open_conversation_lists_its_messages(
     response = open_messages(chat, auth, couple.pet_of_alice.id)
 
     assert response.status_code == 200
+    assert response.json()["message_max_length"] == 1000
     listed = response.json()["messages"]
     assert [(m["role"], m["text"], m["status"]) for m in listed] == [
         ("user", "Hola", "done"),
