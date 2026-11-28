@@ -250,7 +250,7 @@ Siete checks cubren las reglas mecánicas. Todos corren en `just check` y en CI,
 | --- | --- |
 | Capas del backend y adaptadores que no se importan entre sí | `import-linter`, contrato `layers` |
 | Dominio sin librerías externas | `import-linter`, contrato `forbidden` sobre `twochi_domain` |
-| Tipos | `pyright` estricto y `tsc` con `strict` |
+| Tipos | `pyright` estricto y `tsc` con `strict`. `tsc` es TypeScript 7; el lint tipado y el generador del cliente usan TypeScript 6 ([ADR 0019](../adr/0019-typescript-7-beside-typescript-6-for-tools.md)) |
 | Estilo, tiempo con zona, SQL sin formatear y `print` | `ruff`, con las familias de la sección de Python |
 | Capas del front e imports internos | ESLint: `no-restricted-imports` por carpeta; `eslint-plugin-boundaries` si se queda corto |
 | Título y cuerpo del PR | Un paso del check `flujo` valida Conventional Commits y el identificador; el identificador no se exige en triviales ni en PR de Dependabot. Con identificador, el cuerpo declara su tamaño, que no puede ser trivial ni normal en zona delicada, y su revisión si no es trivial. Avisa sin fallar si cambia código de `apps/` o `packages/` sin ningún test. En un PR `fix` que cambia ese código, falla si un commit que lo toca no desciende de un commit que solo toca tests; traer `main` con un merge no cuenta, el código escrito dentro del merge sí |

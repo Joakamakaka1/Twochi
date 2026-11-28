@@ -1,0 +1,37 @@
+# Weekly watch over the TypeScript compilers that Dependabot skips (ADR 0019): the front
+# runs TypeScript 7 and @typescript/typescript6 through `npm:` aliases, and Dependabot
+# ignores aliased dependencies. A newer release turns the run red, and GitHub emails
+# whoever last changed the cron line below. GitHub disables scheduled workflows after 60
+# days without activity in a public repository: re-enable it from the Actions tab if
+# that ever happens.
+name: typescript-watch
+
+on:
+  schedule:
+    # Mondays 06:41 UTC, the morning Dependabot's weekly run lands, off the top of the hour.
+    - cron: "41 6 * * 1"
+  workflow_dispatch:
+
+permissions: {}
+
+env:
+  MISE_VERSION: "2026.9.18"
+  # mise only reads configuration from this checkout.
+  MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
+
+jobs:
+  weekly:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@90f833d396d0cc3674b631d2d225e306476c303a # v5.2.10
+        with:
+          version: ${{ env.MISE_VERSION }}
+          install_args: python uv node pnpm just
+      # No `pnpm install`: `pnpm list` reads the versions from the lockfile alone.
+      - run: just typescript-watch
