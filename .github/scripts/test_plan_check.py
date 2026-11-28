@@ -509,3 +509,109 @@ def test_fails_inverted_deny_in_policy_document_with_not_resources() -> None:
         },
     }
     assert len(violations(plan(prior=[document]))) == 1
+
+
+# Bootstrap's reviewed Allow statements on `*`: actions with no resource to scope.
+REVIEWED = {
+    "CreateWithoutResource": frozenset({"acm:RequestCertificate", "route53:GetChange"})
+}
+
+
+def test_passes_reviewed_allow_on_everything_in_json_and_document() -> None:
+    text = policy(
+        {
+            "Sid": "CreateWithoutResource",
+            "Effect": "Allow",
+            "Action": ["route53:GetChange"],
+            "Resource": "*",
+        }
+    )
+    document = {
+        "address": "data.aws_iam_policy_document.apply_stack",
+        "mode": "data",
+        "type": "aws_iam_policy_document",
+        "values": {
+            "statement": [
+                {
+                    "sid": "CreateWithoutResource",
+                    "effect": "Allow",
+                    "actions": ["acm:RequestCertificate", "route53:GetChange"],
+                    "resources": ["*"],
+                }
+            ]
+        },
+    }
+    assert violations(plan(role_policy(text), prior=[document]), REVIEWED) == []
+
+
+def test_fails_reviewed_sid_with_an_action_out_of_the_list() -> None:
+    text = policy(
+        {
+            "Sid": "CreateWithoutResource",
+            "Effect": "Allow",
+            "Action": ["route53:GetChange", "s3:GetObject"],
+            "Resource": "*",
+        }
+    )
+    assert violations(plan(role_policy(text)), REVIEWED) == [
+        "aws_iam_role_policy.api: statement CreateWithoutResource allows `*` as "
+        "resource for actions out of the reviewed list: s3:GetObject."
+    ]
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        {
+            "Sid": "Other",
+            "Effect": "Allow",
+            "Action": "route53:GetChange",
+            "Resource": "*",
+        },
+        {"Effect": "Allow", "Action": "route53:GetChange", "Resource": "*"},
+        {"Sid": "CreateWithoutResource", "NotAction": "s3:*", "Resource": "*"},
+        {
+            "Sid": "CreateWithoutResource",
+            "Action": "route53:GetChange",
+            "NotResource": "arn:aws:s3:::a",
+        },
+    ],
+)
+def test_fails_allow_on_everything_the_list_does_not_cover(statement: Json) -> None:
+    assert len(violations(plan(role_policy(policy(statement))), REVIEWED)) == 1
+
+
+def test_main_reads_the_reviewed_list_and_names_the_root(tmp_path: Path) -> None:
+    text = policy(
+        {
+            "Sid": "CreateWithoutResource",
+            "Effect": "Allow",
+            "Action": "route53:GetChange",
+            "Resource": "*",
+        }
+    )
+    plan_path = tmp_path / "plan.json"
+    plan_path.write_text(json.dumps(plan(role_policy(text))), encoding="utf-8")
+    allow_path = tmp_path / "allow.json"
+    allow_path.write_text(
+        json.dumps({"CreateWithoutResource": ["route53:GetChange"]}), encoding="utf-8"
+    )
+    summary_path = tmp_path / "summary.md"
+    args = [str(plan_path), str(summary_path), "--root", "infra/bootstrap"]
+    assert main(["plan_check.py", *args]) == 1
+    assert main(["plan_check.py", *args, "--allow-star", str(allow_path)]) == 0
+    assert "· infra/bootstrap" in summary_path.read_text(encoding="utf-8")
+
+
+def test_bootstrap_reviewed_list_is_valid() -> None:
+    path = Path(__file__).parents[2] / "infra/bootstrap/plan-guard-allow.json"
+    reviewed = json.loads(path.read_text(encoding="utf-8"))
+    assert set(reviewed) == {
+        "ReadStackServices",
+        "CreateWithoutResource",
+        "ShadowScreening",
+    }
+    assert all(
+        isinstance(actions, list) and actions and all(":" in a for a in actions)
+        for actions in reviewed.values()
+    )
