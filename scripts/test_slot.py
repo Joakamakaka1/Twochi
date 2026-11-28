@@ -554,6 +554,9 @@ def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     git(folder, "update-index", "--skip-worktree", "supabase/config.toml")
     (folder / "node_modules" / ".pnpm").mkdir(parents=True)
     monkeypatch.setattr(slot, "_main_folder", lambda: repo)
+    # `slot-down N` refuses slot N's folder as the current one: from inside slot 2,
+    # `just check` would fail every removal below.
+    monkeypatch.chdir(repo)
     return repo
 
 
@@ -685,7 +688,7 @@ def run_from_slot_2(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 def test_removing_a_throwaway_slot_does_not_depend_on_where_pytest_runs(
     repo: Path, windows_git: list[list[str]]
 ) -> None:
-    # Before the throwaway repository: what it does with the current folder must win.
+    # `run_from_slot_2` goes first: the throwaway repository then sets the folder.
     assert main(["down", "2"], checkout=repo) == 0
 
     assert not slot_2(repo).exists()
