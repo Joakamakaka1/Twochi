@@ -8,10 +8,11 @@ from uuid import UUID
 import pytest
 
 from twochi_domain.catalog import CATALOG, ActivityKey, Affinity, FoodKey, ItemKey
-from twochi_domain.ids import PetId, TraitId, UserId
+from twochi_domain.ids import PetId, StyleSampleId, TraitId, UserId
 from twochi_domain.persona import (
     PersonaTrait,
     Perspective,
+    StyleSample,
     TraitCategory,
     leaks_avoided_topic,
     render_persona,
@@ -186,3 +187,66 @@ def test_every_item_of_the_catalogue_has_its_name_in_the_ficha() -> None:
     loved = render_persona((), every).text.split("Le encanta: ")[1].split("\n")[0]
 
     assert len(loved.split(", ")) == len(CATALOG)
+
+
+def sample(content: str, *, n: int = 1, deleted: bool = False) -> StyleSample:
+    """A message of Alice's, pasted `n` minutes after T0."""
+    return StyleSample(
+        id=StyleSampleId(UUID(int=100 + n)),
+        pet_id=PET,
+        author_user_id=ALICE,
+        content=content,
+        created_at=T0 + timedelta(minutes=n),
+        deleted_at=T0 if deleted else None,
+    )
+
+
+SAMPLES = (
+    sample("jajaja vale, pero tú pagas el café", n=2),
+    sample("me muero de sueño 😴 mañana hablamos", n=1),
+)
+
+
+def test_style_samples_come_in_their_own_section_in_the_order_pasted() -> None:
+    text = render_persona(TRAITS, TASTES, SAMPLES).text
+    section = text.index("## Cómo escribe")
+
+    assert (
+        text.index("## Gustos del catálogo") < section < text.index("Temas que evita")
+    )
+    first, second = text.index("me muero de sueño"), text.index("tú pagas el café")
+    assert section < first < second < text.index("Temas que evita")
+    assert "- me muero de sueño 😴 mañana hablamos\n" in text
+
+
+def test_the_same_samples_render_the_same_text_and_hash() -> None:
+    first = render_persona(TRAITS, TASTES, SAMPLES)
+
+    assert render_persona(TRAITS, TASTES, tuple(reversed(SAMPLES))) == first
+
+
+def test_a_new_sample_changes_the_text_and_the_hash() -> None:
+    first = render_persona(TRAITS, TASTES, SAMPLES)
+
+    more = render_persona(TRAITS, TASTES, (*SAMPLES, sample("buah, qué fuerte", n=3)))
+
+    assert more.content_hash != first.content_hash
+    assert "buah, qué fuerte" in more.text
+
+
+def test_deleted_samples_stay_out_and_no_samples_render_as_before() -> None:
+    gone = sample("esto ya no lo digo", n=4, deleted=True)
+
+    rendered = render_persona(TRAITS, TASTES, (gone,))
+
+    assert "esto ya no lo digo" not in rendered.text
+    assert "Cómo escribe" not in rendered.text
+    assert rendered == render_persona(TRAITS, TASTES)
+
+
+def test_a_sample_is_never_a_topic_the_pet_avoids() -> None:
+    rendered = render_persona((), {}, SAMPLES)
+
+    assert rendered.avoided == ()
+    assert "Temas que evita" not in rendered.text
+    assert "Aún no hay" not in rendered.text
