@@ -3,6 +3,7 @@
 - Estado: aceptada
 - Fecha: 2026-11-26
 - Completa Datos y vectores («Privacidad entre los dos: políticas por persona» y la tabla `item_affinities`)
+- Su exención de la clave de idempotencia la generaliza el [ADR 0017](0017-writes-that-set-a-value-need-no-key.md)
 
 ## Contexto
 
