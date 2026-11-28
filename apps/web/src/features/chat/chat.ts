@@ -11,19 +11,32 @@ export interface Draft {
   canSend: boolean;
 }
 
+// Line breaks of every system become one LF; a tab, a space.
+const BREAKS = /\r\n?/g;
+// What the API refuses and nobody would see, as for the traits (persona.ts), but for the
+// line break: C0 and C1 controls, DEL, zero-width marks, the line and paragraph
+// separators and direction controls (apps/api, MessageText). They are dropped.
+// eslint-disable-next-line no-control-regex -- matching control characters is the point
+const HIDDEN = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2066-\u2069]/g;
+
+/** The message as the API takes it: its lines kept, what it refuses dropped. */
+export function cleanMessageText(text: string): string {
+  return text.replace(BREAKS, "\n").replace(/\t/g, " ").replace(HIDDEN, "");
+}
+
 /**
  * The draft against the API's limit, counted as the API counts: characters (code points,
- * so an emoji is one) once trimmed.
+ * so an emoji is one) once cleaned and trimmed.
  */
 export function draftOf(text: string, max: number): Draft {
-  const count = Array.from(text.trim()).length;
+  const count = Array.from(cleanMessageText(text).trim()).length;
   const over = count > max;
   return { count, over, canSend: count > 0 && !over };
 }
 
 /** A new message, with a key of its own that every retry of it reuses. */
 export function turnRequest(text: string): TurnBody {
-  return { client_message_id: crypto.randomUUID(), text: text.trim() };
+  return { client_message_id: crypto.randomUUID(), text: cleanMessageText(text).trim() };
 }
 
 // Enough to outlast the API's 60 s, after which a message lost on the way gets the fixed
@@ -65,25 +78,30 @@ export interface ChatLine {
 }
 
 /**
- * The open conversation as lines, then the message on its way and, after a turn that was
- * a fixed phrase, that phrase as the pet's: the API keeps neither of those two.
+ * The open conversation as lines, then the message on its way, unless the conversation
+ * already brings it. A message still waiting says so; one the pet never answered too
+ * (a fixed phrase is an answer: the API keeps it as the pet's).
  */
-export function chatLines(
-  messages: readonly ChatMessage[],
-  extra: { pending: TurnBody | null; fallback: string | null },
-): ChatLine[] {
-  const lines: ChatLine[] = messages.map((message) => ({
+export function chatLines(messages: readonly ChatMessage[], sending: TurnBody | null): ChatLine[] {
+  const lines: ChatLine[] = messages.map((message, index) => ({
     key: String(message.id),
     from: message.role === "user" ? "me" : "pet",
     text: message.text,
-    note: message.role === "user" && message.status === "failed" ? texts.chat.unanswered : null,
+    note: message.role === "user" ? userNote(message, messages[index + 1]) : null,
   }));
-  if (extra.pending !== null) {
-    const { client_message_id: key, text } = extra.pending;
-    lines.push({ key: `pending-${key}`, from: "me", text, note: null });
+  const listed = messages.some(
+    (message) => message.role === "user" && message.status === "pending" && message.text === sending?.text,
+  );
+  if (sending !== null && !listed) {
+    lines.push({ key: `pending-${sending.client_message_id}`, from: "me", text: sending.text, note: null });
   }
-  if (extra.fallback !== null) lines.push({ key: "fallback", from: "pet", text: extra.fallback, note: null });
   return lines;
+}
+
+function userNote(message: ChatMessage, next: ChatMessage | undefined): string | null {
+  if (message.status === "pending") return texts.chat.waiting;
+  if (message.status === "failed" && next?.role !== "pet") return texts.chat.unanswered;
+  return null;
 }
 
 // The caller's open conversation with the pet they care for.

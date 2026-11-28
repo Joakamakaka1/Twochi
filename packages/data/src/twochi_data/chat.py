@@ -59,15 +59,17 @@ where p.id = $1
 returning id
 """
 
-# The last answered exchange each way: the person's messages that were answered and the
-# pet's answers, never one still pending or one that got the fixed phrase.
+# The last answered exchange each way: the person's messages that the voice answered
+# and its answers. Never one still pending, nor one that got the fixed phrase, nor that
+# phrase: the voice did not say it.
 _RECENT = """
 select role, content
 from (
   select m.id, m.role, m.content
   from app.messages m
+  left join app.messages asked on asked.id = m.reply_to
   where m.conversation_id = $1
-    and (m.role = 'pet' or m.status = 'done')
+    and coalesce(asked.status, m.status) = 'done'
     and m.forgotten_at is null
   order by m.id desc
   limit $2
@@ -120,9 +122,12 @@ with answered as (
 update app.conversations set last_message_at = $19 where id = $1
 """
 
+# Only a message that still waits and has no answer: one that landed while the claim
+# was being given up keeps it.
 _FAIL = """
-update app.messages set status = 'failed'
-where id = $1 and status = 'pending'
+update app.messages m set status = 'failed'
+where m.id = $1 and m.status = 'pending'
+  and not exists (select 1 from app.messages r where r.reply_to = m.id)
 """
 
 _VERSION_OF = """
@@ -221,7 +226,20 @@ class PostgresChatRepository:
         status = await self._connection.execute(_DONE, claim.message_id)
         if status == "UPDATE 0":
             return False
-        turn, usage = reply.turn, reply.usage
+        await self._answer(claim, user, reply.turn, persona_version, at=at, reply=reply)
+        return True
+
+    async def _answer(
+        self,
+        claim: Claim,
+        user: UserId,
+        turn: Turn,
+        persona_version: PersonaVersionId | None,
+        *,
+        at: datetime,
+        reply: VoiceReply | None = None,
+    ) -> None:
+        usage = None if reply is None else reply.usage
         await self._connection.execute(
             _ANSWER,
             claim.conversation_id,
@@ -232,24 +250,36 @@ class PostgresChatRepository:
             turn.animation.value,
             _actions_json(turn),
             persona_version,
-            reply.prompt_version,
-            reply.model,
-            usage.input_tokens,
-            usage.output_tokens,
-            usage.cache_read_tokens,
-            usage.cache_write_tokens,
-            usage.cost_usd,
-            reply.latency_ms,
-            reply.stop_reason,
-            reply.trace_id,
+            None if reply is None else reply.prompt_version,
+            None if reply is None else reply.model,
+            None if usage is None else usage.input_tokens,
+            None if usage is None else usage.output_tokens,
+            None if usage is None else usage.cache_read_tokens,
+            None if usage is None else usage.cache_write_tokens,
+            None if usage is None else usage.cost_usd,
+            None if reply is None else reply.latency_ms,
+            None if reply is None else reply.stop_reason,
+            None if reply is None else reply.trace_id,
             at,
         )
-        return True
 
-    async def fail(self, message_id: int) -> bool:
-        """Mark a pending message as failed: it got the fixed phrase. False if it no
-        longer waited."""
-        return await self._connection.execute(_FAIL, message_id) != "UPDATE 0"
+    async def fail(
+        self,
+        claim: Claim,
+        user: UserId,
+        turn: Turn,
+        persona_version: PersonaVersionId | None,
+        *,
+        at: datetime,
+    ) -> bool:
+        """Mark a pending message failed and store the fixed phrase as the pet's answer
+        to it; False, and nothing stored, if it no longer waits or already has an
+        answer. No model, cost or reason: why it failed stays out of what the speaker
+        reads (ADR 0018)."""
+        if await self._connection.execute(_FAIL, claim.message_id) == "UPDATE 0":
+            return False
+        await self._answer(claim, user, turn, persona_version, at=at)
+        return True
 
 
 class PostgresPersonaVersionRepository:

@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo } from "react";
 
 import { useApi } from "../../shared";
 import type { Turn } from "../../shared";
@@ -13,30 +13,19 @@ export function useChat(petId: string, onTurn: (turn: Turn) => void) {
   const api = useApi();
   const queryClient = useQueryClient();
   const messages = useQuery(messagesQuery(api, petId));
-  // The last turn, when it was a fixed phrase: the API keeps no message for it.
-  const [fallback, setFallback] = useState<string | null>(null);
-  const heard = useCallback(
-    (turn: Turn) => {
-      setFallback(turn.fallback ? turn.text : null);
-      onTurn(turn);
-    },
-    [onTurn],
-  );
-  const options = useMemo(() => turnMutation(api, petId, queryClient, heard), [api, petId, queryClient, heard]);
+  const options = useMemo(() => turnMutation(api, petId, queryClient, onTurn), [api, petId, queryClient, onTurn]);
   const turn = useMutation(options);
   const { mutate } = turn;
   const send = useCallback(
     (text: string, onSent: () => void) => {
-      setFallback(null);
       mutate(turnRequest(text), { onSuccess: onSent });
     },
     [mutate],
   );
   return {
-    lines: chatLines(messages.data?.messages ?? [], {
-      pending: turn.isPending ? turn.variables : null,
-      fallback,
-    }),
+    lines: chatLines(messages.data?.messages ?? [], turn.isPending ? turn.variables : null),
+    // The conversation is still being read: no «escribe algo» before knowing.
+    loading: messages.isPending,
     // Unknown until the conversation is read: nothing is sent before.
     maxLength: messages.data?.message_max_length ?? null,
     loadFailed: messages.isError,

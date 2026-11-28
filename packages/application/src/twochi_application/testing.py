@@ -38,12 +38,13 @@ class FakePetVoice:
     error: VoiceFailure | None = None
     gate: asyncio.Event | None = None
     requests: list[VoiceRequest] = field(default_factory=list[VoiceRequest])
+    deadlines: list[datetime] = field(default_factory=list[datetime])
     entered: asyncio.Event = field(default_factory=asyncio.Event)
 
     async def reply(self, request: VoiceRequest, *, deadline: datetime) -> VoiceReply:
         """The fixed turn, after the gate opens; PetVoiceError if set to fail."""
-        del deadline
         self.requests.append(request)
+        self.deadlines.append(deadline)
         self.entered.set()
         if self.gate is not None:
             await self.gate.wait()

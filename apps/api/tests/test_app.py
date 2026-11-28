@@ -1336,7 +1336,8 @@ def test_a_message_over_a_thousand_characters_is_its_own_problem(
         say("Hola\u200b"),
         say("Hola\u202e"),
         say("Hola\x1b"),
-        say("Hola\x85"),
+        # Inside: at the end, strip() would take it as space before the pattern looks.
+        say("Ho\x85la"),
         say(key="no spaces"),
         {"text": "Hola"},
         {"client_message_id": "m-1"},

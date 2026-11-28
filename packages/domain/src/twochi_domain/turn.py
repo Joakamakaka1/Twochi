@@ -75,3 +75,10 @@ class Turn:
 
 # A message to the pet, counted in characters once trimmed.
 MESSAGE_MAX_LENGTH = 1000
+# The longest answer the chat keeps (the messages' check); a few lines are far less.
+TURN_TEXT_MAX_LENGTH = 4000
+
+
+def turn_fits(turn: Turn) -> bool:
+    """Whether the chat can keep the turn: something to read, and not past the limit."""
+    return bool(turn.text.strip()) and len(turn.text) <= TURN_TEXT_MAX_LENGTH

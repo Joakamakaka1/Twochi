@@ -98,7 +98,9 @@ export function ChatSheet({ petId, petName, opener, onTurn, onClose }: ChatSheet
         </header>
 
         <ol ref={log} className={styles.lines} role="log" aria-labelledby={titleId}>
-          {chat.lines.length === 0 && <li className={styles.empty}>{texts.chat.empty(petName)}</li>}
+          {chat.lines.length === 0 && (
+            <li className={styles.empty}>{chat.loading ? texts.loading : texts.chat.empty(petName)}</li>
+          )}
           {chat.lines.map((line) => (
             <li key={line.key} className={styles.line} data-from={line.from}>
               <span className={styles.who}>{line.from === "pet" ? petName : texts.chat.you}</span>

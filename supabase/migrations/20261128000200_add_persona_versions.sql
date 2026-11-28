@@ -9,8 +9,9 @@
 -- `persona_traits_for_turn` is security definer: the turn runs with the caretaker's
 -- token (ADR 0009), and RLS (sensitive_author_only) hides the represented person's
 -- sensitive topics from them, which the pet must know to avoid. It answers only the
--- caretaker of that pet, with the second factor, in their couple; anyone else gets
--- nothing. No route reads it: only the turn's render does.
+-- caretaker of that pet, with the second factor, in their couple, and only in a session
+-- the API opened: a token that reached Postgres any other way (the Data API, if `app`
+-- were ever exposed) gets nothing. No route reads it: only the turn's render does.
 
 create table app.persona_versions (
   id            uuid primary key default gen_random_uuid(),
@@ -88,6 +89,8 @@ as $$
     and p.caretaker_user_id = (select auth.uid())
     and p.couple_id = (select app.current_couple_id())
     and (select app.has_second_factor())
+    -- The login, not the role: the API's transactions `set local role authenticated`.
+    and session_user = 'twochi_api'
   order by t.created_at, t.id
 $$;
 

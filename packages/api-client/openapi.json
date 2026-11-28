@@ -1093,7 +1093,7 @@
         "type": "string",
         "maxLength": 1000,
         "minLength": 1,
-        "pattern": "^[^\\x00]+$"
+        "pattern": "^[^\\x00-\\x09\\x0b-\\x1f\\x7f-\\x9f\\u200b-\\u200f\\u2028-\\u202e\\u2066-\\u2069]+$"
       },
       "MessagesOut": {
         "properties": {

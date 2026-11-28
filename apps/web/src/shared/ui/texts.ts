@@ -77,6 +77,7 @@ export const texts = {
     thinking: (petName: string) => `${petName} está pensando…`,
     you: "Tú",
     unanswered: "Sin respuesta",
+    waiting: "Esperando respuesta…",
     tooLong: "Tu mensaje es demasiado largo: acórtalo un poco.",
     unavailable: "El chat no está disponible ahora mismo.",
   },

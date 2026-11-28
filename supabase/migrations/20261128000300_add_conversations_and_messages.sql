@@ -37,10 +37,17 @@ create table app.messages (
   -- Per person, not per couple: under RLS one cannot see the other's messages, so a
   -- shared key space could collide unseen.
   client_message_id   text check (client_message_id ~ '^[A-Za-z0-9_-]{1,64}$'),
-  -- The pet's answer: the message it answers, its turn and what produced it.
+  -- The pet's answer: the message it answers, its turn and what produced it. A fixed
+  -- phrase is an answer too, with no model behind it.
   reply_to            bigint unique references app.messages,
-  emotion             text,
-  animation           text,
+  -- The engine's lists (twochi_domain.turn): a renamed clip is a migration, never an
+  -- answer that the history can no longer read.
+  emotion             text check (emotion in (
+                        'happy', 'sad', 'angry', 'surprised', 'calm', 'sleepy'
+                      )),
+  animation           text check (animation in (
+                        'idle', 'happy', 'sad', 'eat', 'sleep', 'angry', 'surprised'
+                      )),
   proposed_actions    jsonb not null default '[]',
   persona_version_id  uuid references app.persona_versions,
   prompt_version      text,

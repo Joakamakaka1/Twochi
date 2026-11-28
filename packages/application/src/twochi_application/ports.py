@@ -320,9 +320,18 @@ class ChatRepository(Protocol):
         nothing stored, if it no longer waits (given up as lost meanwhile)."""
         ...
 
-    async def fail(self, message_id: int) -> bool:
-        """Mark a pending message as failed: it got the fixed phrase. False if it no
-        longer waited."""
+    async def fail(
+        self,
+        claim: Claim,
+        user: UserId,
+        turn: Turn,
+        persona_version: PersonaVersionId | None,
+        *,
+        at: datetime,
+    ) -> bool:
+        """Mark a pending message failed and store the fixed phrase as the pet's answer
+        to it; False, and nothing stored, if it no longer waits or already has an
+        answer."""
         ...
 
 

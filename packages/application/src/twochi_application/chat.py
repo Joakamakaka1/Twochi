@@ -12,6 +12,7 @@ from twochi_application.care import IdempotencyKeyReusedError, PetNotFoundError
 from twochi_application.fallbacks import FallbackReason, fallback_turn
 from twochi_application.ports import (
     ChatMessage,
+    Claim,
     Clock,
     Database,
     MessageStatus,
@@ -35,7 +36,7 @@ from twochi_domain.errors import TwochiError
 from twochi_domain.ids import PetId
 from twochi_domain.persona import PetPeople, leaks_avoided_topic, render_persona
 from twochi_domain.pet import Pet, read_pet
-from twochi_domain.turn import Turn
+from twochi_domain.turn import Turn, turn_fits
 
 _log = logging.getLogger(__name__)
 
@@ -53,7 +54,7 @@ class TakeTurn:
 @dataclass(frozen=True, slots=True)
 class TurnResult:
     """The pet's turn and the chat's mode. `fallback` says why the turn is a fixed
-    phrase instead of the voice's, when it is."""
+    phrase instead of the voice's, when it is: the response only tells that it is."""
 
     turn: Turn
     mode: ChatMode
@@ -71,8 +72,9 @@ async def take_turn(
 
     The first transaction locks the pet, as care actions do (ADR 0009): a duplicate
     waits there and then finds the claim. The voice answers with no transaction open,
-    and the third transaction stores its turn if the message still waits. The turn
-    never changes the pet, and its proposals are never applied (ADR 0016).
+    and the third transaction stores its turn, or the fixed phrase, if the message still
+    waits. The turn never changes the pet, and its proposals are never applied (ADR
+    0016).
     """
     user = cmd.actor.user_id
     async with db.transaction(cmd.actor) as tx:
@@ -105,10 +107,12 @@ async def take_turn(
         message=cmd.text,
         now=now,
     )
-    answer = await _ask(voice, request, deadline=now + TURN_BUDGET)
+    answer = await _ask(voice, request, deadline=now + TURN_BUDGET, clock=clock)
     async with db.transaction(cmd.actor) as tx:
         if isinstance(answer, FallbackReason):
             reason = answer
+        elif not turn_fits(answer.turn):
+            reason = FallbackReason.VOICE_FAILED
         elif leaks_avoided_topic(
             answer.turn.text,
             persona.avoided,
@@ -125,7 +129,11 @@ async def take_turn(
                 return TurnResult(turn=turn, mode=ChatMode.NORMAL)
             # Given up as lost while the voice answered: its retry got the fixed phrase.
             return _fallback(FallbackReason.VOICE_FAILED)
-        await tx.chat.fail(claim.message_id)
+        # Why is only logged, without content: a column the speaker reads would tell
+        # them they touched a sensitive topic (ADR 0018).
+        _log.info("pet turn fell back: %s", reason.value)
+        fixed = fallback_turn(reason)
+        await tx.chat.fail(claim, user, fixed, version, at=clock.now())
     return _fallback(reason)
 
 
@@ -133,7 +141,7 @@ async def list_open_messages(
     actor: UserActor, pet_id: PetId, *, db: Database, clock: Clock
 ) -> tuple[ChatMessage, ...]:
     """The messages of the caretaker's open conversation with the pet, oldest first;
-    none once it closed."""
+    none once it closed. A message pending past its timeout shows as failed."""
     user = actor.user_id
     async with db.transaction(actor) as tx:
         people = await tx.pets.people(pet_id)
@@ -143,7 +151,14 @@ async def list_open_messages(
         conversation = await tx.chat.open_conversation(
             pet_id, user, ChatMode.NORMAL, since=now - CONVERSATION_IDLE
         )
-        return () if conversation is None else await tx.chat.messages(conversation)
+        found = () if conversation is None else await tx.chat.messages(conversation)
+    return tuple(_as_seen(message, now) for message in found)
+
+
+def _as_seen(message: ChatMessage, now: datetime) -> ChatMessage:
+    if message.status is MessageStatus.PENDING and claim_stale(message.created_at, now):
+        return replace(message, status=MessageStatus.FAILED)
+    return message
 
 
 async def _replay(
@@ -155,21 +170,31 @@ async def _replay(
     if stored.status is MessageStatus.PENDING:
         if not claim_stale(stored.created_at, now):
             raise TurnInProgressError
-        if not await tx.chat.fail(stored.message_id):
-            # Answered meanwhile: the stored answer is this message's.
-            answered = await tx.chat.claim_of(cmd.actor.user_id, cmd.client_message_id)
-            stored = answered or stored
-    if stored.status is MessageStatus.DONE and stored.reply is not None:
-        return TurnResult(turn=stored.reply, mode=ChatMode.NORMAL)
-    return _fallback(FallbackReason.VOICE_FAILED)
+        # Lost: it gets the fixed phrase, unless its answer landed meanwhile.
+        claim = Claim(
+            message_id=stored.message_id, conversation_id=stored.conversation_id
+        )
+        fixed = fallback_turn(FallbackReason.VOICE_FAILED)
+        await tx.chat.fail(claim, cmd.actor.user_id, fixed, None, at=now)
+        stored = (
+            await tx.chat.claim_of(cmd.actor.user_id, cmd.client_message_id) or stored
+        )
+    if stored.reply is None:
+        return _fallback(FallbackReason.VOICE_FAILED)
+    failed = stored.status is MessageStatus.FAILED
+    # The reason is not kept where the speaker reads: a failed one replays as a failure.
+    reason = FallbackReason.VOICE_FAILED if failed else None
+    return TurnResult(turn=stored.reply, mode=ChatMode.NORMAL, fallback=reason)
 
 
 async def _ask(
-    voice: PetVoice, request: VoiceRequest, *, deadline: datetime
+    voice: PetVoice, request: VoiceRequest, *, deadline: datetime, clock: Clock
 ) -> VoiceReply | FallbackReason:
-    # The voice keeps to the deadline itself; the timeout is the use case's own guard.
+    # The voice keeps to the deadline itself; the timeout is the use case's own guard,
+    # with what is left of the turn's budget once the first transaction is done.
+    left = max((deadline - clock.now()).total_seconds(), 0.0)
     try:
-        async with asyncio.timeout(TURN_BUDGET.total_seconds()):
+        async with asyncio.timeout(left):
             return await voice.reply(request, deadline=deadline)
     except PetVoiceError as error:
         if error.reason is VoiceFailure.TIMED_OUT:

@@ -43,7 +43,9 @@ class SystemClock:
 def build_voice(settings: ApiSettings) -> PetVoice | None:
     """The pet's voice: the development one on a local machine, none in production
     until the real one arrives (TWO-65), which leaves the chat answering 503."""
-    if settings.environment == "local":
+    # Two signals, not one: a deployment that sets `local` by mistake still talks to
+    # Supabase over verified TLS, and the development voice stays off.
+    if settings.environment == "local" and not settings.database_require_tls:
         return DevPetVoice(environment=settings.environment)
     return None
 
