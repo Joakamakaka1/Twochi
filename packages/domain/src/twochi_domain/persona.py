@@ -1,10 +1,14 @@
 """The Ficha (GLOSSARY.md, «Ficha»): the traits each person writes about a pet, and who
 sees, edits and switches off each one."""
 
+import hashlib
+import unicodedata
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
 
+from twochi_domain.catalog import CATALOG, ActivityKey, Affinity, FoodKey, ItemKey
 from twochi_domain.ids import PetId, TraitId, UserId
 
 
@@ -120,3 +124,133 @@ def trait_action(trait: PersonaTrait, viewer: UserId) -> TraitAction:
     if may_switch(trait, viewer):
         return TraitAction.SWITCH
     return TraitAction.READ
+
+
+# The Ficha rendered for the pet's voice. The text is for the model, not the interface,
+# so its Spanish lives here and not in the front: the categories and the catalogue's
+# items by the names a person would say.
+_CATEGORY_TITLES: Mapping[TraitCategory, str] = {
+    TraitCategory.LIKES: "Gustos",
+    TraitCategory.DISLIKES: "Disgustos",
+    TraitCategory.QUIRKS: "Manías",
+    TraitCategory.SAYINGS: "Expresiones típicas",
+    TraitCategory.ROUTINES: "Rutinas",
+    TraitCategory.INSIDE_JOKES: "Bromas internas",
+    TraitCategory.REACTIONS: "Reacciones",
+}
+
+_PERSPECTIVE_TITLES: Mapping[Perspective, str] = {
+    Perspective.SELF: "Cómo se ve a sí misma",
+    Perspective.PARTNER: "Cómo la ve su pareja",
+}
+
+_ITEM_NAMES: Mapping[ItemKey, str] = {
+    FoodKey.TORTILLA: "tortilla",
+    FoodKey.PAELLA: "paella",
+    FoodKey.PIZZA: "pizza",
+    FoodKey.BURGER: "hamburguesa",
+    FoodKey.SUSHI: "sushi",
+    FoodKey.PASTA: "pasta",
+    FoodKey.TACOS: "tacos",
+    FoodKey.SALAD: "ensalada",
+    FoodKey.BROCCOLI: "brócoli",
+    FoodKey.STRAWBERRIES: "fresas",
+    FoodKey.ICE_CREAM: "helado",
+    FoodKey.CHOCOLATE: "chocolate",
+    ActivityKey.BALL: "pelota",
+    ActivityKey.VIDEO_GAMES: "videojuegos",
+    ActivityKey.DANCE: "bailar",
+    ActivityKey.READING: "leer",
+    ActivityKey.DRAWING: "dibujar",
+    ActivityKey.PUZZLE: "puzle",
+}
+
+_AFFINITY_LINES: tuple[tuple[Affinity, str], ...] = (
+    (Affinity.LOVES, "Le encanta"),
+    (Affinity.LIKES, "Le gusta"),
+    (Affinity.DISLIKES, "No le gusta"),
+    (Affinity.HATES, "Odia"),
+)
+
+# Sensitive topics enter the Ficha only as what the pet avoids, never as facts it may
+# tell: one person's pet talks to the other (spec TWO-60, TWO-62's security review).
+_AVOID_RULE = (
+    "No los menciones, no los cites ni los parafrasees. Si salen, cambia de tema "
+    "con humor suave."
+)
+
+
+@dataclass(frozen=True, slots=True)
+class RenderedPersona:
+    """The Ficha as the voice reads it, its hash as its version, and the topics the pet
+    avoids, for the code to check its answers against."""
+
+    text: str
+    content_hash: str
+    avoided: tuple[str, ...]
+
+
+def render_persona(
+    traits: Sequence[PersonaTrait], tastes: Mapping[ItemKey, Affinity]
+) -> RenderedPersona:
+    """Render the Ficha the same way byte for byte for the same content.
+
+    `self` comes before `partner`, then the categories in the Ficha's order, then the
+    order written. Switched-off and deleted traits stay out, and so do neutral tastes.
+    """
+    kept = sorted(
+        (t for t in traits if t.is_active and t.deleted_at is None),
+        key=lambda t: (t.created_at, str(t.id)),
+    )
+    sections: list[str] = []
+    for perspective, title in _PERSPECTIVE_TITLES.items():
+        lines = [
+            line
+            for category, heading in _CATEGORY_TITLES.items()
+            for line in _category_lines(kept, perspective, category, heading)
+        ]
+        if lines:
+            sections.append("\n".join([f"## {title}", *lines]))
+    taste_lines = [
+        f"- {label}: {', '.join(names)}"
+        for affinity, label in _AFFINITY_LINES
+        if (names := [_ITEM_NAMES[i] for i in CATALOG if tastes.get(i) is affinity])
+    ]
+    if taste_lines:
+        sections.append("\n".join(["## Gustos del catálogo", *taste_lines]))
+    avoided = tuple(t.content for t in kept if t.category is TraitCategory.SENSITIVE)
+    if avoided:
+        topics = [f"- {topic}" for topic in avoided]
+        sections.append("\n".join(["## Temas que evita", _AVOID_RULE, *topics]))
+    body = "\n\n".join(sections) if sections else "Aún no hay rasgos ni gustos."
+    text = f"# Ficha\n\n{body}\n"
+    digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
+    return RenderedPersona(text=text, content_hash=digest, avoided=avoided)
+
+
+def _category_lines(
+    traits: Sequence[PersonaTrait],
+    perspective: Perspective,
+    category: TraitCategory,
+    heading: str,
+) -> list[str]:
+    contents = [
+        f"- {t.content}"
+        for t in traits
+        if t.perspective is perspective and t.category is category
+    ]
+    return [f"### {heading}", *contents] if contents else []
+
+
+def leaks_avoided_topic(text: str, avoided: Sequence[str]) -> bool:
+    """Whether `text` repeats one of the topics the pet avoids, whatever its case,
+    accents or spacing. A paraphrase is for the evals; a verbatim leak, for the code."""
+    said = _plain(text)
+    return any(topic and topic in said for topic in map(_plain, avoided))
+
+
+def _plain(text: str) -> str:
+    # Accents and case off, runs of space as one, and the topic's own end punctuation.
+    decomposed = unicodedata.normalize("NFKD", text.casefold())
+    bare = "".join(c for c in decomposed if not unicodedata.combining(c))
+    return " ".join(bare.split()).strip(" .,;:!?¡¿«»\"'")

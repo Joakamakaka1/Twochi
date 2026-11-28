@@ -5,6 +5,7 @@ from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 import pytest
+
 from twochi_domain.chat import (
     CLAIM_TIMEOUT,
     CONVERSATION_IDLE,
@@ -14,10 +15,9 @@ from twochi_domain.chat import (
     claim_stale,
     conversation_open,
 )
-from twochi_domain.turn import EMOTION_CLIPS, Animation, Emotion
-
 from twochi_domain.ids import UserId
 from twochi_domain.persona import PetPeople
+from twochi_domain.turn import EMOTION_CLIPS, Animation, Emotion
 
 T0 = datetime(2026, 11, 28, 12, 0, tzinfo=UTC)
 ALICE = UserId(UUID("00000000-0000-4000-8000-00000000000a"))
