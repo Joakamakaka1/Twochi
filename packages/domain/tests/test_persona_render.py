@@ -180,6 +180,51 @@ def test_a_topic_the_speaker_already_said_tells_them_nothing_new() -> None:
     assert leaks_avoided_topic(reply, topic, heard=("Háblame de su padre",))
 
 
+@pytest.mark.parametrize(
+    "reply",
+    [
+        "Lo de s-u d-e-s-p-i-d-o mejor ni tocarlo",
+        "d.e.s.p.i.d.o, ya sabes",
+        "su des pido",
+        "S U  D E S P I D O",
+        "su d_e_s_p_i_d_o",
+    ],
+)
+def test_a_spelled_out_topic_still_leaks(reply: str) -> None:
+    assert leaks_avoided_topic(reply, ("Su despido",))
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        # Cyrillic ie, i and o, and Greek omicron, in place of the Latin letters.
+        "su d\u0435sp\u0456d\u043e",
+        "su desp\u0456d\u03bf",
+        # Fullwidth letters fold with NFKD.
+        "su \uff44\uff45\uff53\uff50\uff49\uff44\uff4f",
+        # Digits for letters.
+        "su d3sp1d0",
+    ],
+)
+def test_a_topic_written_with_lookalike_characters_still_leaks(reply: str) -> None:
+    assert leaks_avoided_topic(reply, ("Su despido",))
+
+
+@pytest.mark.parametrize("reply", ["Lo comparo con el mío", "Me amparo en eso"])
+def test_spelling_never_joins_across_a_word_boundary(reply: str) -> None:
+    assert not leaks_avoided_topic(reply, ("Paro",))
+    assert leaks_avoided_topic("lo del p-a-r-o", ("Paro",))
+
+
+def test_what_the_speaker_spelled_or_disguised_counts_as_said_by_them() -> None:
+    topic = ("Su despido",)
+    reply = "¿Su despido? Mejor hablemos de tortilla."
+
+    assert not leaks_avoided_topic(reply, topic, heard=("¿y s-u d-e-s-p-i-d-o?",))
+    assert not leaks_avoided_topic(reply, topic, heard=("¿y su d\u0435sp\u0456do?",))
+    assert not leaks_avoided_topic("s.u d.e.s.p.i.d.o", topic, heard=("su despido",))
+
+
 def test_every_item_of_the_catalogue_has_its_name_in_the_ficha() -> None:
     every = dict.fromkeys(CATALOG, Affinity.LOVES)
 
