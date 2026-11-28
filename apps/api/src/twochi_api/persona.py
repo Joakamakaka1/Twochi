@@ -22,15 +22,18 @@ from twochi_domain.persona import (
     TraitCategory,
 )
 
-# One sentence: trimmed, on one line and without control characters, which Postgres
-# would refuse (NUL) or the Ficha could not show.
+# One sentence: trimmed, on one line and without characters that Postgres would refuse
+# (NUL) or that would make it look empty, split or reversed in the Ficha: C0 and C1
+# controls, DEL, zero-width marks (U+200B to U+200F), direction controls (U+202A to
+# U+202E, U+2066 to U+2069) and the line and paragraph separators (U+2028, U+2029).
+# The front cleans the same set before sending (cleanTraitText).
 type TraitContent = Annotated[
     str,
     StringConstraints(
         strip_whitespace=True,
         min_length=1,
         max_length=TRAIT_MAX_LENGTH,
-        pattern=r"^[^\x00-\x1f\x7f]+$",
+        pattern=r"^[^\x00-\x1f\x7f-\x9f\u200b-\u200f\u2028-\u202e\u2066-\u2069]+$",
     ),
 ]
 

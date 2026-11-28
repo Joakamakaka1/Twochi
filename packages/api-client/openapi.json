@@ -1303,7 +1303,7 @@
         "type": "string",
         "maxLength": 200,
         "minLength": 1,
-        "pattern": "^[^\\x00-\\x1f\\x7f]+$"
+        "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f\\u200b-\\u200f\\u2028-\\u202e\\u2066-\\u2069]+$"
       },
       "TraitIn": {
         "properties": {
