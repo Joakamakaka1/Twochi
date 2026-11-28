@@ -14,6 +14,7 @@ from twochi_data.sql import (
 )
 from twochi_domain.ids import CoupleId, PetId, UserId
 from twochi_domain.needs import Need, NeedState
+from twochi_domain.persona import PetPeople
 from twochi_domain.pet import Pet
 
 _CARED_BY = """
@@ -28,6 +29,12 @@ _REPRESENTING = """
 select p.id
 from app.pets p
 where p.represents_user_id = $1
+"""
+
+_PEOPLE = """
+select p.represents_user_id, p.caretaker_user_id
+from app.pets p
+where p.id = $1
 """
 
 # Locks the pet's row and its five needs: a second action on the same pet waits here
@@ -68,6 +75,16 @@ class PostgresPetRepository:
         """The pet that represents this person, or None if not born yet or hidden."""
         rows = await self._connection.fetch(_REPRESENTING, user_id)
         return PetId(uuid_at(rows[0], "id")) if rows else None
+
+    async def people(self, pet_id: PetId) -> PetPeople | None:
+        """Who the pet represents and who cares for it; None if hidden."""
+        rows = await self._connection.fetch(_PEOPLE, pet_id)
+        if not rows:
+            return None
+        return PetPeople(
+            represents_user_id=UserId(uuid_at(rows[0], "represents_user_id")),
+            caretaker_user_id=UserId(uuid_at(rows[0], "caretaker_user_id")),
+        )
 
     async def lock(self, pet_id: PetId) -> Pet | None:
         """A pet and its needs, locked until the transaction ends; None if hidden."""

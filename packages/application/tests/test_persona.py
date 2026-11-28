@@ -275,7 +275,13 @@ async def test_a_sensitive_topic_is_read_by_its_author_alone(
         category=TraitCategory.SENSITIVE,
         content="Su abuela",
     )
-    likes = await add(db, alice, couple.pet_of_alice.id, content="Le gusta el mar")
+    likes = await add(
+        db,
+        alice,
+        couple.pet_of_alice.id,
+        content="Le gusta el mar",
+        at=T0 + timedelta(minutes=1),
+    )
 
     assert (await persona(db, alice)).about_me.traits == (sensitive, likes)
     assert (await persona(db, bruno)).about_partner.traits == (likes,)

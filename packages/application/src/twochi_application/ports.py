@@ -1,6 +1,6 @@
 """Ports: what the use cases need across a network, money or chance boundary."""
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 from datetime import datetime
@@ -10,8 +10,14 @@ from twochi_application.actors import UserActor
 from twochi_domain.care import Applied, CareAction, Reaction, SicknessChange
 from twochi_domain.catalog import Affinity, ItemKey
 from twochi_domain.errors import TwochiError
-from twochi_domain.ids import PetId, UserId
+from twochi_domain.ids import PetId, TraitId, UserId
 from twochi_domain.needs import Need
+from twochi_domain.persona import (
+    PersonaTrait,
+    Perspective,
+    PetPeople,
+    TraitCategory,
+)
 from twochi_domain.pet import Pet
 
 
@@ -32,6 +38,10 @@ class PetRepository(Protocol):
 
     async def representing(self, user_id: UserId) -> PetId | None:
         """The pet that represents this person, or None if not born yet or hidden."""
+        ...
+
+    async def people(self, pet_id: PetId) -> PetPeople | None:
+        """Who the pet represents and who cares for it; None if hidden."""
         ...
 
     async def lock(self, pet_id: PetId) -> Pet | None:
@@ -58,6 +68,53 @@ class AffinityRepository(Protocol):
         self, pet_id: PetId, item: ItemKey, affinity: Affinity, *, at: datetime
     ) -> None:
         """Set the pet's affinity with the item, replacing the one it had."""
+        ...
+
+
+@dataclass(frozen=True, slots=True)
+class NewPersonaTrait:
+    """A trait as its author writes it, before it has an id."""
+
+    pet_id: PetId
+    author_user_id: UserId
+    perspective: Perspective
+    category: TraitCategory
+    content: str
+
+
+class PersonaTraitRepository(Protocol):
+    """The Ficha's traits the actor may see under RLS: never a partner's sensitive
+    topic. Each write changes only its own column, so an edit and a switch at once
+    never undo each other."""
+
+    async def about(self, pet_id: PetId) -> Sequence[PersonaTrait]:
+        """The traits on the pet that are not deleted, in the order written."""
+        ...
+
+    async def get(self, trait_id: TraitId) -> PersonaTrait | None:
+        """A trait by its id, deleted or not; None if hidden."""
+        ...
+
+    async def add(
+        self, trait: NewPersonaTrait, *, at: datetime, idempotency_key: str
+    ) -> PersonaTrait | None:
+        """Store a new trait; None if its author already used the key."""
+        ...
+
+    async def by_key(self, author: UserId, idempotency_key: str) -> PersonaTrait | None:
+        """The trait the author added with this key, if any."""
+        ...
+
+    async def edit(self, trait_id: TraitId, content: str) -> bool:
+        """Replace the content of a trait not deleted; False if none changed."""
+        ...
+
+    async def switch(self, trait_id: TraitId, *, active: bool) -> bool:
+        """Switch a trait not deleted off or on; False if none changed."""
+        ...
+
+    async def delete(self, trait_id: TraitId, *, at: datetime) -> bool:
+        """Mark a trait not deleted as deleted; False if none changed."""
         ...
 
 
@@ -119,6 +176,9 @@ class Transaction(Protocol):
 
     @property
     def affinities(self) -> AffinityRepository: ...
+
+    @property
+    def traits(self) -> PersonaTraitRepository: ...
 
 
 class Database(Protocol):
