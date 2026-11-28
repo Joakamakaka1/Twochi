@@ -14,6 +14,9 @@ from uuid import uuid4
 
 import pytest
 from conftest import API_URL, Couples, TestCouple
+
+from twochi_application.actors import UserActor
+from twochi_application.care import IdempotencyKeyReusedError, PetNotFoundError
 from twochi_application.chat import (
     TakeTurn,
     TurnInProgressError,
@@ -22,10 +25,13 @@ from twochi_application.chat import (
     take_turn,
 )
 from twochi_application.fallbacks import FallbackReason, fallback_turn
-
-from twochi_application.actors import UserActor
-from twochi_application.care import IdempotencyKeyReusedError, PetNotFoundError
-from twochi_application.ports import MessageRole, MessageStatus, VoiceFailure
+from twochi_application.ports import (
+    MessageRole,
+    MessageStatus,
+    VoiceFailure,
+    VoiceReply,
+    VoiceRequest,
+)
 from twochi_application.testing import FakePetVoice, FixedClock
 from twochi_data.database import PostgresDatabase
 from twochi_data.sql import Row
@@ -297,7 +303,8 @@ async def test_an_answer_that_repeats_an_avoided_topic_becomes_the_fixed_phrase(
     )
 
     assert result.fallback is FallbackReason.AVOIDED_TOPIC
-    assert result.turn == fallback_turn(FallbackReason.AVOIDED_TOPIC)
+    # The caretaker cannot tell this phrase from a failure: no oracle on the topics.
+    assert result.turn == fallback_turn(FallbackReason.VOICE_FAILED)
     assert "despido" not in result.turn.text.lower()
     kept = await messages_of(couples, couple)
     assert [(m["role"], m["status"]) for m in kept] == [("user", "failed")]
@@ -416,3 +423,45 @@ async def test_a_turn_never_changes_the_pet(
     )
     assert after == before
     assert events[0]["n"] == 0
+
+
+async def test_repeating_what_the_caretaker_said_is_no_leak_and_no_oracle(
+    couples: Couples, db: PostgresDatabase
+) -> None:
+    couple = await couples.create()
+    await add_trait(couples, couple, "Su despido", category="sensitive")
+    echo = Turn(Emotion.CALM, Animation.IDLE, "Me dices: ¿y su despido?")
+
+    result = await turn(
+        db,
+        couple.actor(couple.bruno),
+        couple.pet_of_alice.id,
+        FakePetVoice(echo),
+        text="¿Y su despido?",
+    )
+
+    assert result.fallback is None
+    assert result.turn.text == echo.text
+
+
+async def test_an_unexpected_failure_of_the_voice_is_a_fixed_phrase_not_a_stuck_409(
+    couples: Couples, db: PostgresDatabase
+) -> None:
+    couple = await couples.create()
+    bruno = couple.actor(couple.bruno)
+
+    result = await turn(db, bruno, couple.pet_of_alice.id, BrokenPetVoice(), key="m-1")
+    again = await turn(
+        db, bruno, couple.pet_of_alice.id, FakePetVoice(HELLO), key="m-1"
+    )
+
+    assert result.fallback is FallbackReason.VOICE_FAILED
+    assert again.fallback is FallbackReason.VOICE_FAILED
+
+
+class BrokenPetVoice:
+    """A voice whose adapter has a bug: it raises what nobody expected."""
+
+    async def reply(self, request: VoiceRequest, *, deadline: datetime) -> VoiceReply:
+        del request, deadline
+        raise RuntimeError("a bug in the adapter")

@@ -7,7 +7,7 @@ from uuid import UUID
 import pytest
 from conftest import ADMIN_URL, API_URL, Couples, TestCouple
 
-from twochi_data.sql import Connection, bool_at, connect, text_at, uuid_at
+from twochi_data.sql import Connection, bool_at, connect, int_at, text_at, uuid_at
 from twochi_domain.ids import UserId
 
 pytestmark = pytest.mark.anyio
@@ -974,3 +974,64 @@ async def test_a_couple_never_writes_in_another_couples_chat(couples: Couples) -
         await as_authenticated(claims, MESSAGE, theirs.id, conversation, ours.bruno)
     with pytest.raises(Exception, match="row-level security"):
         await as_authenticated(claims, VERSION, theirs.id, theirs.pet_of_alice.id)
+
+
+async def test_the_partner_never_reads_a_mirror_conversation(couples: Couples) -> None:
+    couple = await couples.create()
+    await couples.admin.execute(
+        "with conversation as ("
+        "  insert into app.conversations (couple_id, pet_id, user_id, mode) "
+        "  values ($1, $2, $3, 'mirror') returning id"
+        ") insert into app.messages (couple_id, conversation_id, user_id, role, "
+        "  content, status, client_message_id) "
+        "select $1, id, $3, 'user', '¿Suena a mí?', 'done', 'm-1' from conversation",
+        couple.id,
+        couple.pet_of_alice.id,
+        couple.alice,
+    )
+    bruno = couple.actor(couple.bruno).claims
+    alice = couple.actor(couple.alice).claims
+
+    for table in ("conversations", "messages"):
+        query = f"select count(*) as value from app.{table}"  # noqa: S608 - fixed names
+        assert await as_authenticated(bruno, query) == 0
+        assert await as_authenticated(alice, query) == 1
+
+
+ANSWER = """
+with added as (
+  insert into app.messages
+    (couple_id, conversation_id, user_id, role, content, reply_to, emotion, animation)
+  values ($1, $2, $3, 'pet', '¡Hola!', $4, 'happy', 'happy')
+  returning id
+)
+select count(*) as value from added
+"""
+
+
+async def test_an_answer_only_replies_to_a_message_of_its_own_conversation(
+    couples: Couples,
+) -> None:
+    couple = await couples.create()
+    theirs = await couples.create()
+    conversation = await add_chat(couples, couple)
+    other = await add_chat(couples, theirs)
+    pending = await couples.admin.fetch(
+        "insert into app.messages (couple_id, conversation_id, user_id, role, "
+        "content, status, client_message_id) "
+        "values ($1, $2, $3, 'user', 'Hola', 'pending', 'm-2') returning id",
+        theirs.id,
+        other,
+        theirs.bruno,
+    )
+    bruno = couple.actor(couple.bruno).claims
+
+    with pytest.raises(Exception, match="row-level security"):
+        await as_authenticated(
+            bruno,
+            ANSWER,
+            couple.id,
+            conversation,
+            couple.bruno,
+            int_at(pending[0], "id"),
+        )

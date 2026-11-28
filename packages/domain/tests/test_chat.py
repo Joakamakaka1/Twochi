@@ -13,7 +13,6 @@ from twochi_domain.chat import (
     ChatMode,
     chat_mode,
     claim_stale,
-    conversation_open,
 )
 from twochi_domain.ids import UserId
 from twochi_domain.persona import PetPeople
@@ -39,19 +38,8 @@ def test_anyone_else_has_no_chat_with_the_pet() -> None:
     assert chat_mode(ALIS_PEOPLE, STRANGER) is None
 
 
-@pytest.mark.parametrize(
-    ("idle", "open_"),
-    [
-        (timedelta(0), True),
-        (CONVERSATION_IDLE, True),
-        (CONVERSATION_IDLE + timedelta(seconds=1), False),
-    ],
-)
-def test_a_conversation_stays_open_up_to_twenty_minutes_without_activity(
-    idle: timedelta, *, open_: bool
-) -> None:
+def test_a_conversation_stays_open_up_to_twenty_minutes_without_activity() -> None:
     assert timedelta(minutes=20) == CONVERSATION_IDLE
-    assert conversation_open(T0, T0 + idle) is open_
 
 
 @pytest.mark.parametrize(

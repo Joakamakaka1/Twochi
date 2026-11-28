@@ -151,6 +151,8 @@ def test_an_empty_ficha_still_renders_deterministically() -> None:
         "¿El trabajo de su padre? Mejor no.",
         "el TRABAJO   de su padre",
         "El trabajo de su pádre, ya sabes",
+        "el trabajo, de su padre",
+        "el trabajo\u200b de su padre",
     ],
 )
 def test_a_reply_that_repeats_an_avoided_topic_leaks_it(reply: str) -> None:
@@ -162,3 +164,19 @@ def test_a_reply_that_repeats_an_avoided_topic_leaks_it(reply: str) -> None:
 )
 def test_a_reply_that_does_not_repeat_the_topic_does_not_leak_it(reply: str) -> None:
     assert not leaks_avoided_topic(reply, ("El trabajo de su padre", "  "))
+
+
+@pytest.mark.parametrize("reply", ["Hasta mañana", "Esta semana gana el Betis"])
+def test_a_short_topic_only_leaks_as_a_whole_word(reply: str) -> None:
+    assert not leaks_avoided_topic(reply, ("Ana",))
+    assert leaks_avoided_topic(f"{reply}, y Ana también", ("Ana",))
+
+
+def test_a_topic_the_speaker_already_said_tells_them_nothing_new() -> None:
+    topic = ("El trabajo de su padre",)
+    reply = "¿El trabajo de su padre? Mejor no."
+
+    assert not leaks_avoided_topic(
+        reply, topic, heard=("Háblame del trabajo de su padre",)
+    )
+    assert leaks_avoided_topic(reply, topic, heard=("Háblame de su padre",))
