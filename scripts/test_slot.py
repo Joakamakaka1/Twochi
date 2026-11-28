@@ -673,6 +673,24 @@ def test_a_hooks_git_variables_do_not_reach_a_slots_git(
     assert not listed(repo)
 
 
+@pytest.fixture
+def run_from_slot_2(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Where pytest runs under `just check` in slot 2: `slot-down 2` refuses it."""
+    inside = tmp_path / "outside" / ".claude" / "worktrees" / "slot-2"
+    inside.mkdir(parents=True)
+    monkeypatch.chdir(inside)
+
+
+@pytest.mark.usefixtures("run_from_slot_2")
+def test_removing_a_throwaway_slot_does_not_depend_on_where_pytest_runs(
+    repo: Path, windows_git: list[list[str]]
+) -> None:
+    # Before the throwaway repository: what it does with the current folder must win.
+    assert main(["down", "2"], checkout=repo) == 0
+
+    assert not slot_2(repo).exists()
+
+
 def test_dependencies_are_copies_and_no_links_to_a_shared_store() -> None:
     # On Windows no link of a loaded .pyd or .node can be deleted: a link would keep a
     # slot's .venv or node_modules while any other checkout has that module loaded.
