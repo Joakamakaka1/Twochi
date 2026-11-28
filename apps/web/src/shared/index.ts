@@ -1,6 +1,7 @@
 export { needValueAt } from "./lib/needs";
 export type { NeedReading } from "./lib/needs";
 export { onForeground } from "./lib/foreground";
+export { dropInvisible, hasSomethingToRead, JOINER, LINE_BREAK } from "./lib/text";
 export type { VisibilitySource } from "./lib/foreground";
 export {
   ApiError,

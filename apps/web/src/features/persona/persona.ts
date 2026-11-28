@@ -1,7 +1,17 @@
 import { mutationOptions, queryOptions } from "@tanstack/react-query";
 import type { MutationKey, QueryClient } from "@tanstack/react-query";
 
-import { apiError, isStillWanted, LeftBehindError, retryApiRead, retryApiWrite, texts } from "../../shared";
+import {
+  apiError,
+  dropInvisible,
+  hasSomethingToRead,
+  isStillWanted,
+  JOINER,
+  LeftBehindError,
+  retryApiRead,
+  retryApiWrite,
+  texts,
+} from "../../shared";
 import type {
   ApiClient,
   NewStyleSampleBody,
@@ -129,24 +139,21 @@ export function personaNotice(persona: Persona): string | null {
 // Every kind of line break: tab, CR, LF, NEL and the Unicode line and paragraph
 // separators. They become a space.
 const LINE_BREAKS = /[\t\r\n\u0085\u2028\u2029]+/g;
-// What the API refuses and nobody would see: C0 and C1 controls, DEL, zero-width marks
-// and direction controls (apps/api, TraitContent). They are dropped.
-// eslint-disable-next-line no-control-regex -- matching control characters is the point
-const HIDDEN = /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069]/g;
 
 /**
  * A text as it is sent: on one line and without invisible characters, so a pasted one
  * never ends in a 422, and trimmed.
  */
 export function cleanTraitText(text: string): string {
-  return text.replace(LINE_BREAKS, " ").replace(HIDDEN, "").trim();
+  return dropInvisible(text.replace(LINE_BREAKS, " ")).trim();
 }
 
 /** Why a draft cannot be saved yet, or null: counted in characters, as the API counts. */
 export function draftProblem(text: string, maxLength: number): string | null {
   // Code points, as Python's len and Postgres's char_length count: not UTF-16 units.
-  const characters = Array.from(cleanTraitText(text)).length;
-  if (characters === 0) return texts.persona.draftProblems.empty;
+  const clean = cleanTraitText(text);
+  if (!hasSomethingToRead(clean)) return texts.persona.draftProblems.empty;
+  const characters = Array.from(clean).length;
   if (characters > maxLength) return texts.persona.draftProblems.too_long(maxLength);
   return null;
 }
@@ -278,22 +285,18 @@ export function styleSamplesSection(persona: Persona): SampleSection {
   };
 }
 
-// As HIDDEN, but keeping the zero-width joiner (U+200D), which joins the parts of many
-// emoji: the API takes it in a sample (apps/api, StyleSampleContent).
-// eslint-disable-next-line no-control-regex -- matching control characters is the point
-const HIDDEN_IN_SAMPLE = /[\u0000-\u001f\u007f-\u009f\u200b\u200c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
-// Something to read besides joiners and spaces.
-const VISIBLE = /[^\s\u200d]/u;
-
-/** A pasted message as it is sent: on one line, without invisible characters, trimmed. */
+/**
+ * A pasted message as it is sent: on one line, without invisible characters but the
+ * joiner inside emoji, which the API takes in a sample, and trimmed.
+ */
 export function cleanSampleText(text: string): string {
-  return text.replace(LINE_BREAKS, " ").replace(HIDDEN_IN_SAMPLE, "").trim();
+  return dropInvisible(text.replace(LINE_BREAKS, " "), JOINER).trim();
 }
 
 /** Why a sample cannot be saved yet, or null: counted in characters, as the API counts. */
 export function sampleDraftProblem(text: string, maxLength: number): string | null {
   const clean = cleanSampleText(text);
-  if (!VISIBLE.test(clean)) return texts.persona.samples.draftProblems.empty;
+  if (!hasSomethingToRead(clean)) return texts.persona.samples.draftProblems.empty;
   if (Array.from(clean).length > maxLength) return texts.persona.samples.draftProblems.too_long(maxLength);
   return null;
 }

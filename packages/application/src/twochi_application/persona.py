@@ -310,5 +310,6 @@ async def delete_style_sample(
             raise StyleSampleNotFoundError
         if sample.deleted_at is not None:
             return
-        if not await tx.style_samples.delete(sample.id, at=clock.now()):
-            raise StyleSampleNotFoundError
+        # Nothing changed only if another delete of the author's got there first, on a
+        # double tap or a retry in flight: deleted all the same.
+        await tx.style_samples.delete(sample.id, at=clock.now())

@@ -1207,8 +1207,7 @@
       "MessageText": {
         "type": "string",
         "maxLength": 1000,
-        "minLength": 1,
-        "pattern": "^[^\\x00-\\x09\\x0b-\\x1f\\x7f-\\x9f\\u200b-\\u200f\\u2028-\\u202e\\u2066-\\u2069]+$"
+        "minLength": 1
       },
       "MessagesOut": {
         "properties": {
@@ -1560,8 +1559,7 @@
       "StyleSampleContent": {
         "type": "string",
         "maxLength": 300,
-        "minLength": 1,
-        "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f\\u200b\\u200c\\u200e\\u200f\\u2028-\\u202e\\u2066-\\u2069]*[^\\x00-\\x1f\\x7f-\\x9f\\u200b-\\u200f\\u2028-\\u202e\\u2066-\\u2069\\s][^\\x00-\\x1f\\x7f-\\x9f\\u200b\\u200c\\u200e\\u200f\\u2028-\\u202e\\u2066-\\u2069]*$"
+        "minLength": 1
       },
       "StyleSampleIn": {
         "properties": {
@@ -1796,8 +1794,7 @@
       "TraitContent": {
         "type": "string",
         "maxLength": 200,
-        "minLength": 1,
-        "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f\\u200b-\\u200f\\u2028-\\u202e\\u2066-\\u2069]+$"
+        "minLength": 1
       },
       "TraitIn": {
         "properties": {

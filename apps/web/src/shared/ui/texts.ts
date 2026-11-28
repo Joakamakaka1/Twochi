@@ -69,8 +69,8 @@ export const texts = {
       hint: "Pega mensajes reales y cortos tuyos, tal como los escribes. Solo los ves tú.",
       empty: "Aún no has pegado ningún mensaje.",
       label: "Mensaje",
-      count: (count: number, max: number) => `${String(count)} de ${String(max)}`,
-      full: (max: number) => `Ya tienes ${String(max)}, el máximo. Borra una para añadir otra.`,
+      count: (count: number, max: number) => `${String(count)} de ${String(max)} mensajes`,
+      full: (max: number) => `Ya tienes ${String(max)}, el máximo. Borra uno para añadir otro.`,
       deleting: (content: string) => `Borrar el mensaje «${content}»`,
       draftProblems: {
         empty: "Pega el mensaje antes de guardarlo.",

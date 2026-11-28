@@ -6,6 +6,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field, StrictBool, StringConstraints, model_validator
 
+from twochi_api.text import Readable, ReadableWithJoiners
 from twochi_application.actors import UserActor
 from twochi_application.persona import (
     AddPersonaTrait,
@@ -28,40 +29,26 @@ from twochi_domain.persona import (
     TraitCategory,
 )
 
-# One sentence: trimmed, on one line and without characters that Postgres would refuse
-# (NUL) or that would make it look empty, split or reversed in the Ficha: C0 and C1
-# controls, DEL, zero-width marks (U+200B to U+200F), direction controls (U+202A to
-# U+202E, U+2066 to U+2069) and the line and paragraph separators (U+2028, U+2029).
-# The front cleans the same set before sending (cleanTraitText).
+# One sentence, under the one rule for written text (text.py): trimmed, on one line,
+# nothing invisible and something to read.
 type TraitContent = Annotated[
     str,
-    StringConstraints(
-        strip_whitespace=True,
-        min_length=1,
-        max_length=TRAIT_MAX_LENGTH,
-        pattern=r"^[^\x00-\x1f\x7f-\x9f\u200b-\u200f\u2028-\u202e\u2066-\u2069]+$",
-    ),
+    StringConstraints(strip_whitespace=True, min_length=1, max_length=TRAIT_MAX_LENGTH),
+    Readable,
 ]
 
 
-# A real message: the same set as a trait, except the zero-width joiner (U+200D),
-# which joins the parts of many emoji (decided 2026-11-29). It must hold something
-# to read besides joiners and spaces: `allowed* visible allowed*`, since the
-# pattern engine has no lookarounds. The front cleans the same set
-# (cleanSampleText). No line breaks, so in the rendered Ficha a sample never
+# A real message, under the same rule as a trait but for the zero-width joiner inside
+# emoji (decided 2026-11-29). No line breaks, so in the rendered Ficha a sample never
 # leaves its line.
-_SAMPLE_ALLOWED = (
-    r"[^\x00-\x1f\x7f-\x9f\u200b\u200c\u200e\u200f\u2028-\u202e\u2066-\u2069]"
-)
-_SAMPLE_VISIBLE = r"[^\x00-\x1f\x7f-\x9f\u200b-\u200f\u2028-\u202e\u2066-\u2069\s]"
 type StyleSampleContent = Annotated[
     str,
     StringConstraints(
         strip_whitespace=True,
         min_length=1,
         max_length=STYLE_SAMPLE_MAX_LENGTH,
-        pattern=f"^{_SAMPLE_ALLOWED}*{_SAMPLE_VISIBLE}{_SAMPLE_ALLOWED}*$",
     ),
+    ReadableWithJoiners,
 ]
 
 
