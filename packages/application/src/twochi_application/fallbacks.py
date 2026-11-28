@@ -12,6 +12,8 @@ class FallbackReason(StrEnum):
 
     VOICE_FAILED = "voice_failed"
     TIMED_OUT = "timed_out"
+    # The provider declined to answer: out of character, as the pet did not choose it.
+    REFUSED = "refused"
     # Its answer repeated a topic it avoids: the code drops it, whatever the model said.
     AVOIDED_TOPIC = "avoided_topic"
 
@@ -26,6 +28,11 @@ _FALLBACKS: dict[FallbackReason, Turn] = {
         Emotion.SLEEPY,
         Animation.SLEEP,
         "Me he quedado pensando tanto que casi me duermo. ¿Me lo dices otra vez?",
+    ),
+    FallbackReason.REFUSED: Turn(
+        Emotion.CALM,
+        Animation.IDLE,
+        "(La mascota no puede contestar a eso. Prueba con otra cosa.)",
     ),
 }
 # The same as a failure, on purpose: a phrase of its own would tell the caretaker they

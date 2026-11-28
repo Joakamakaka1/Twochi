@@ -661,14 +661,24 @@ async def test_the_pets_message_keeps_what_produced_it_and_what_it_cost(
 
     await turn(db, couple.actor(couple.bruno), couple.pet_of_alice.id, voice)
 
+    columns = (
+        "model",
+        "prompt_version",
+        "input_tokens",
+        "output_tokens",
+        "cache_read_tokens",
+        "cache_write_tokens",
+        "cost_usd",
+        "latency_ms",
+        "stop_reason",
+    )
     kept = await rows(
         couples,
-        "select model, prompt_version, input_tokens, output_tokens, cache_read_tokens, "
-        "cache_write_tokens, cost_usd, latency_ms, stop_reason "
-        "from app.messages where couple_id = $1 and role = 'pet'",
+        f"select {', '.join(columns)} from app.messages "  # noqa: S608 - fixed names
+        "where couple_id = $1 and role = 'pet'",
         couple.id,
     )
-    assert [dict(row) for row in kept] == [
+    assert [{column: row[column] for column in columns} for row in kept] == [
         {
             "model": "claude-sonnet-5-5",
             "prompt_version": "0123456789abcdef",

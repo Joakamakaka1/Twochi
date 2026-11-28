@@ -204,6 +204,8 @@ class VoiceFailure(StrEnum):
 
     FAILED = "failed"
     TIMED_OUT = "timed_out"
+    # The provider's safety classifier declined: sending it again gives the same.
+    REFUSED = "refused"
 
 
 class PetVoiceError(TwochiError):
@@ -212,6 +214,16 @@ class PetVoiceError(TwochiError):
     def __init__(self, reason: VoiceFailure) -> None:
         super().__init__(reason.value)
         self.reason = reason
+
+
+@dataclass(frozen=True, slots=True)
+class ChatSetting:
+    """Where and between whom the chat happens: the couple's time zone, the person the
+    pet represents and the person who talks to it."""
+
+    timezone: str
+    person_name: str
+    speaker_name: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -226,6 +238,7 @@ class VoiceRequest:
     history: tuple[HistoryLine, ...]
     message: str
     now: datetime
+    setting: ChatSetting
 
 
 @dataclass(frozen=True, slots=True)
@@ -281,6 +294,11 @@ class ChatRepository(Protocol):
         self, pet_id: PetId, user: UserId, mode: ChatMode, *, at: datetime
     ) -> ConversationId:
         """A new conversation of the person with the pet."""
+        ...
+
+    async def setting(self, pet_id: PetId) -> ChatSetting | None:
+        """The couple's time zone and the names of the pet's two people; None if
+        hidden."""
         ...
 
     async def recent(

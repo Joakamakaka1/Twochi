@@ -7,7 +7,12 @@ from uuid import UUID
 import pytest
 
 from twochi_agent.dev_voice import DevPetVoice
-from twochi_application.ports import HistoryLine, MessageRole, VoiceRequest
+from twochi_application.ports import (
+    ChatSetting,
+    HistoryLine,
+    MessageRole,
+    VoiceRequest,
+)
 from twochi_domain.ids import CoupleId, PetId, UserId
 from twochi_domain.needs import Need, NeedState
 from twochi_domain.persona import render_persona
@@ -37,6 +42,7 @@ def request(message: str) -> VoiceRequest:
         history=(HistoryLine(MessageRole.USER, "Antes"),),
         message=message,
         now=T0,
+        setting=ChatSetting("Europe/Madrid", "Alice", "Bruno"),
     )
 
 
