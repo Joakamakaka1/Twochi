@@ -797,6 +797,19 @@ def delete_trait(client: TestClient, auth: str | None, trait_id: object) -> Any:
     return client.delete(f"/api/persona-traits/{trait_id}", headers=headers)
 
 
+ALL_CATEGORIES = [
+    "likes",
+    "dislikes",
+    "quirks",
+    "sayings",
+    "routines",
+    "inside_jokes",
+    "reactions",
+    "sensitive",
+]
+PARTNER_CATEGORIES = [c for c in ALL_CATEGORIES if c != "sensitive"]
+
+
 def trait_body(
     content: str = "Odia el cilantro", category: str = "likes", key: str | None = None
 ) -> dict[str, str]:
@@ -827,18 +840,39 @@ async def test_a_trait_added_shows_in_both_peoples_ficha(
         "content",
         "is_active",
         "created_at",
+        "action",
     }
     assert trait["content"] == "Canta en la ducha"
     assert trait["perspective"] == "self"
     assert trait["is_active"] is True
     assert trait["created_at"] == "2026-11-22T12:00:00Z"
+    # What each person may do with it is the server's call: Alice wrote it, Bruno reads.
+    assert trait["action"] == "edit"
     assert my_persona(game, alice).json() == {
-        "about_me": {"pet_id": str(couple.pet_of_alice.id), "traits": [trait]},
-        "about_partner": {"pet_id": str(couple.pet_of_bruno.id), "traits": []},
+        "about_me": {
+            "pet_id": str(couple.pet_of_alice.id),
+            "traits": [trait],
+            "add_categories": ALL_CATEGORIES,
+        },
+        "about_partner": {
+            "pet_id": str(couple.pet_of_bruno.id),
+            "traits": [],
+            "add_categories": PARTNER_CATEGORIES,
+        },
+        "trait_max_length": 200,
     }
     assert my_persona(game, bruno).json() == {
-        "about_me": {"pet_id": str(couple.pet_of_bruno.id), "traits": []},
-        "about_partner": {"pet_id": str(couple.pet_of_alice.id), "traits": [trait]},
+        "about_me": {
+            "pet_id": str(couple.pet_of_bruno.id),
+            "traits": [],
+            "add_categories": ALL_CATEGORIES,
+        },
+        "about_partner": {
+            "pet_id": str(couple.pet_of_alice.id),
+            "traits": [trait | {"action": "read"}],
+            "add_categories": PARTNER_CATEGORIES,
+        },
+        "trait_max_length": 200,
     }
 
 
@@ -881,6 +915,8 @@ async def test_the_author_edits_and_deletes_and_the_represented_person_switches(
     assert edited.json()["content"] == "Ama el cilantro"
     assert switched.status_code == 200
     assert switched.json()["is_active"] is False
+    assert edited.json()["action"] == "edit"
+    assert switched.json()["action"] == "switch"
     seen_by_bruno = my_persona(game, bruno).json()["about_partner"]["traits"]
     assert [each["is_active"] for each in seen_by_bruno] == [False]
 
@@ -976,8 +1012,9 @@ async def test_the_ficha_has_no_pets_until_both_people_arrive(
     response = my_persona(game, token_of(couple, couple.alice))
 
     assert response.json() == {
-        "about_me": {"pet_id": None, "traits": []},
-        "about_partner": {"pet_id": None, "traits": []},
+        "about_me": {"pet_id": None, "traits": [], "add_categories": None},
+        "about_partner": {"pet_id": None, "traits": [], "add_categories": None},
+        "trait_max_length": 200,
     }
 
 
@@ -1089,4 +1126,11 @@ def test_the_ficha_contract_names_the_categories_and_perspectives() -> None:
         "sensitive",
     ]
     assert schemas["Perspective"]["enum"] == ["self", "partner"]
-    assert schemas["PersonaOut"]["required"] == ["about_me", "about_partner"]
+    assert schemas["TraitAction"]["enum"] == ["edit", "switch", "read"]
+    assert schemas["PersonaOut"]["required"] == [
+        "about_me",
+        "about_partner",
+        "trait_max_length",
+    ]
+    assert "action" in schemas["TraitOut"]["required"]
+    assert "add_categories" in schemas["PersonaSideOut"]["required"]
