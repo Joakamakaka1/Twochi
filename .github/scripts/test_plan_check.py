@@ -3,7 +3,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from plan_check import main, summary, violations
+from plan_check import ReviewedAllow, main, read_reviewed, summary, violations
 
 type Json = dict[str, Any]
 
@@ -399,3 +399,251 @@ def test_fails_aws_managed_policy_in_exclusive_attachments() -> None:
         after={"policy_arns": ["arn:aws:iam::aws:policy/AdministratorAccess"]},
     )
     assert len(violations(plan(exclusive))) == 1
+
+
+# LeaveDetectionAlone as it was before PR #10: it denied every action but the GuardDuty
+# reads, on every resource, and broke the first deploy (TWO-25).
+OLD_DETECTION_DENY = {
+    "Sid": "LeaveDetectionAlone",
+    "Effect": "Deny",
+    "NotAction": ["guardduty:Get*", "guardduty:List*", "guardduty:Describe*"],
+    "Resource": "*",
+}
+# As infra/bootstrap/role_apply.tf has it since PR #10: every GuardDuty write, by verb.
+CURRENT_DETECTION_DENY = {
+    "Sid": "LeaveDetectionAlone",
+    "Effect": "Deny",
+    "Action": [
+        f"guardduty:{verb}*"
+        for verb in (
+            "Accept",
+            "Archive",
+            "Associate",
+            "Create",
+            "Decline",
+            "Delete",
+            "Disable",
+            "Disassociate",
+            "Enable",
+            "Invite",
+            "Send",
+            "Start",
+            "Stop",
+            "Tag",
+            "Unarchive",
+            "Untag",
+            "Update",
+        )
+    ],
+    "Resource": "*",
+}
+
+
+def detection_document(statement: Json) -> Json:
+    return {
+        "address": "data.aws_iam_policy_document.apply_stack",
+        "mode": "data",
+        "type": "aws_iam_policy_document",
+        "values": {
+            "statement": [
+                {
+                    "sid": statement["Sid"],
+                    "effect": statement["Effect"],
+                    "actions": statement.get("Action"),
+                    "not_actions": statement.get("NotAction"),
+                    "resources": [statement["Resource"]],
+                }
+            ]
+        },
+    }
+
+
+def test_fails_the_old_detection_deny_in_policy_json() -> None:
+    assert violations(plan(role_policy(policy(OLD_DETECTION_DENY)))) == [
+        "aws_iam_role_policy.api: statement LeaveDetectionAlone denies every action "
+        "but its NotAction on every resource."
+    ]
+
+
+def test_fails_the_old_detection_deny_in_policy_document() -> None:
+    assert violations(plan(prior=[detection_document(OLD_DETECTION_DENY)])) == [
+        "data.aws_iam_policy_document.apply_stack: statement LeaveDetectionAlone "
+        "denies every action but its NotAction on every resource."
+    ]
+
+
+def test_passes_the_current_detection_deny() -> None:
+    assert violations(plan(role_policy(policy(CURRENT_DETECTION_DENY)))) == []
+    assert violations(plan(prior=[detection_document(CURRENT_DETECTION_DENY)])) == []
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        {"Effect": "Deny", "NotAction": "s3:Get*", "NotResource": "arn:aws:s3:::a"},
+        {"Effect": "Deny", "NotAction": "s3:Get*", "Resource": ["arn:aws:s3:::a", "*"]},
+        {
+            "Effect": "Deny",
+            "NotAction": "s3:Get*",
+            "Resource": "*",
+            "Condition": {"StringNotEquals": {"aws:RequestedRegion": "eu-west-1"}},
+        },
+    ],
+)
+def test_fails_inverted_deny_on_every_resource_even_with_a_condition(
+    statement: Json,
+) -> None:
+    found = violations(plan(role_policy(policy(statement))))
+    assert len(found) == 1
+    assert "denies every action but its NotAction" in found[0]
+
+
+def test_passes_inverted_deny_on_exact_arns_and_deny_with_not_resource() -> None:
+    text = policy(
+        {
+            "Effect": "Deny",
+            "NotAction": "iam:Get*",
+            "Resource": "arn:aws:iam::1:role/x",
+        },
+        {
+            "Effect": "Deny",
+            "Action": "s3:GetObject",
+            "NotResource": "arn:aws:s3:::state/*",
+        },
+    )
+    assert violations(plan(role_policy(text))) == []
+
+
+def test_fails_inverted_deny_in_policy_document_with_not_resources() -> None:
+    document = {
+        "address": "data.aws_iam_policy_document.x",
+        "mode": "data",
+        "type": "aws_iam_policy_document",
+        "values": {
+            "statement": [
+                {
+                    "sid": "Inverted",
+                    "effect": "Deny",
+                    "not_actions": ["s3:Get*"],
+                    "not_resources": ["arn:aws:s3:::a"],
+                }
+            ]
+        },
+    }
+    assert len(violations(plan(prior=[document]))) == 1
+
+
+# Bootstrap's reviewed Allow statements on `*`: actions with no resource to scope.
+REVIEWED = {
+    "CreateWithoutResource": ReviewedAllow(
+        frozenset(
+            {"data.aws_iam_policy_document.apply_stack", "aws_iam_role_policy.api"}
+        ),
+        frozenset({"acm:RequestCertificate", "route53:GetChange"}),
+    )
+}
+REVIEWED_STATEMENT = {
+    "Sid": "CreateWithoutResource",
+    "Effect": "Allow",
+    "Action": ["route53:GetChange"],
+    "Resource": "*",
+}
+
+
+def test_passes_reviewed_allow_on_everything_in_json_and_document() -> None:
+    document = {
+        "address": "data.aws_iam_policy_document.apply_stack",
+        "mode": "data",
+        "type": "aws_iam_policy_document",
+        "values": {
+            "statement": [
+                {
+                    "sid": "CreateWithoutResource",
+                    "effect": "Allow",
+                    "actions": ["acm:RequestCertificate", "route53:GetChange"],
+                    "resources": ["*"],
+                }
+            ]
+        },
+    }
+    reviewed_plan = plan(role_policy(policy(REVIEWED_STATEMENT)), prior=[document])
+    assert violations(reviewed_plan, REVIEWED) == []
+
+
+def test_fails_reviewed_statement_copied_into_another_policy() -> None:
+    other = change(
+        "aws_iam_role_policy.plan",
+        "aws_iam_role_policy",
+        ["create"],
+        after={"policy": policy(REVIEWED_STATEMENT)},
+    )
+    assert violations(plan(other), REVIEWED) == [
+        "aws_iam_role_policy.plan: statement CreateWithoutResource allows `*` as "
+        "resource."
+    ]
+
+
+def test_fails_reviewed_sid_with_an_action_out_of_the_list() -> None:
+    text = policy(
+        {**REVIEWED_STATEMENT, "Action": ["route53:GetChange", "s3:GetObject"]}
+    )
+    assert violations(plan(role_policy(text)), REVIEWED) == [
+        "aws_iam_role_policy.api: statement CreateWithoutResource allows `*` as "
+        "resource for actions out of the reviewed list: s3:GetObject."
+    ]
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        {**REVIEWED_STATEMENT, "Sid": "Other"},
+        {"Effect": "Allow", "Action": "route53:GetChange", "Resource": "*"},
+        {"Sid": "CreateWithoutResource", "NotAction": "s3:*", "Resource": "*"},
+        {
+            "Sid": "CreateWithoutResource",
+            "Action": "route53:GetChange",
+            "NotResource": "arn:aws:s3:::a",
+        },
+    ],
+)
+def test_fails_allow_on_everything_the_list_does_not_cover(statement: Json) -> None:
+    assert len(violations(plan(role_policy(policy(statement))), REVIEWED)) == 1
+
+
+def test_main_reads_the_reviewed_list(tmp_path: Path) -> None:
+    plan_path = tmp_path / "plan.json"
+    plan_path.write_text(
+        json.dumps(plan(role_policy(policy(REVIEWED_STATEMENT)))), encoding="utf-8"
+    )
+    allow_path = tmp_path / "allow.json"
+    allow_path.write_text(
+        json.dumps(
+            {
+                "CreateWithoutResource": {
+                    "policies": ["aws_iam_role_policy.api"],
+                    "actions": ["route53:GetChange"],
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    assert main(["plan_check.py", str(plan_path)]) == 1
+    assert main(["plan_check.py", str(plan_path), "--allow-star", str(allow_path)]) == 0
+
+
+def test_bootstrap_reviewed_list_is_valid() -> None:
+    path = Path(__file__).parents[2] / "infra/bootstrap/plan-guard-allow.json"
+    reviewed = read_reviewed(path)
+    assert set(reviewed) == {
+        "ReadStackServices",
+        "CreateWithoutResource",
+        "ShadowScreening",
+    }
+    for entry in reviewed.values():
+        assert entry.policies
+        assert all(
+            address.split(".")[0] in {"data", "aws_iam_policy", "aws_iam_role_policy"}
+            for address in entry.policies
+        )
+        assert entry.actions
+        assert all(":" in action for action in entry.actions)
