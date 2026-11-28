@@ -1,0 +1,135 @@
+# The agent team's configuration for this project (ADR 0020). It is a control: changing
+# it needs the owner's approval (CODEOWNERS), and the gate reads the base branch's copy,
+# so a PR cannot loosen the rules that judge it.
+#
+# Paths are globs on repository paths: `**` crosses folders, `*` and `?` stay inside
+# one, and the whole path must match. Patterns are Python regular expressions.
+
+# --- [gate]: .github/scripts/agent_gate.py, run by .github/workflows/gate.yml ----------
+#
+# What a PR declares in its body against what its diff does. Every check compares the
+# head with the merge base of the base branch. Bots skip the declarations (size, marks,
+# dependencies); the owner's approval and the existing tests still apply to them.
+
+[gate]
+# PR authors that write no declarations in the body.
+bots = ["dependabot[bot]"]
+
+[gate.size]
+# The body section that declares the size and, next to it, the marks.
+section = "Tamaño"
+# Sizes from smallest to largest. The first one named in the section is the declared
+# size; a body that names none claims the first.
+order = ["trivial", "normal", "complejo"]
+# Other words that declare a size. `delicado` was a size before ADR 0020, and `flujo`
+# still asks sensitive PRs to put it (or `complejo`) first.
+aliases = { delicado = "complejo" }
+# The largest diff each size allows, in lines (added plus deleted) and files; the last
+# size has no limit. Lockfiles and these generated files do not count.
+limits = { trivial = { lines = 30, files = 3 }, normal = { lines = 600 } }
+generated = [
+  "packages/api-client/openapi.json",
+  "packages/api-client/src/schema.d.ts",
+]
+
+# Marks: a changed path, or a changed line (added or removed) matching a content rule,
+# raises the mark, and the size section must name it.
+[[gate.marks]]
+name = "delicado"
+# The sensitive zones of `flujo` (ADR 0014), so both checks agree on what is sensitive.
+paths = [
+  ".github/**",
+  ".claude/**",
+  "infra/**",
+  "supabase/**",
+  "AGENTS.md",
+  "CLAUDE.md",
+  "CODING_STANDARDS.md",
+  "justfile",
+  "mise.toml",
+  "pyproject.toml",
+  ".pre-commit-config.yaml",
+  "apps/web/eslint.config.js",
+  "apps/api/src/twochi_api/auth.py",
+]
+
+[[gate.marks]]
+name = "control"
+# The list of controls (ADR 0020). Keep it in step with .github/CODEOWNERS, which makes
+# GitHub ask for the owner's review on the same paths.
+paths = [
+  ".github/**",
+  ".claude/**",
+  "CLAUDE.md",
+  "AGENTS.md",
+  "justfile",
+  "mise.toml",
+  ".pre-commit-config.yaml",
+  "pyproject.toml",
+  "pnpm-workspace.yaml",
+  "**/eslint.config.*",
+  "**/vitest.config.*",
+  "**/tsconfig*.json",
+  "scripts/push_guard.py",
+  "scripts/check_pr_body.py",
+  "scripts/bitwarden_wizard.sh",
+  "infra/bootstrap/**",
+  # Oracle tests: the isolation between couples and the read-only backup role.
+  "packages/data/tests/test_rls.py",
+  "packages/data/tests/test_backup_role.py",
+]
+
+# Widening a database role's rights (ADR 0014).
+[[gate.marks.content]]
+paths = ["supabase/migrations/**"]
+pattern = '(?i)\b(grant|revoke|alter\s+role|create\s+role|alter\s+default\s+privileges|security\s+definer|bypassrls|disable\s+row\s+level\s+security)\b'
+
+# IAM anywhere in the infrastructure.
+[[gate.marks.content]]
+paths = ["infra/**"]
+pattern = '\baws_iam_|"iam:'
+
+[gate.approval]
+# With this mark the PR needs a review APPROVED on its head commit by one of these
+# logins. The gate reads them from the base branch.
+mark = "control"
+owners = ["Joakamakaka1"]
+
+[gate.tests]
+# The body section that lists, by path, the existing tests and snapshots that change.
+# Weaker than the ticket declaring them: CI has no Linear key, so the reviewer checks
+# the list against the ticket (ADR 0020).
+section = "Tests existentes cambiados"
+paths = [
+  "**/tests/**",
+  "**/test_*.py",
+  "**/*_test.py",
+  "**/conftest.py",
+  "**/*.test.*",
+  "**/*.spec.*",
+]
+snapshots = [
+  "**/__snapshots__/**",
+  "**/*.snap",
+  "**/testdata/**",
+]
+# Added lines in a test file that skip or focus a test.
+skip_patterns = [
+  '@pytest\.mark\.(skip|skipif|xfail)\b',
+  '\bpytest\.(skip|xfail|importorskip)\(',
+  '@unittest\.(skip|skipIf|skipUnless|expectedFailure)\b',
+  '\b(it|test|describe|suite|bench)\.(skip|only|todo|fails|skipIf|runIf)\b',
+  '\b(xit|xtest|xdescribe|fit|fdescribe)\(',
+]
+
+[gate.dependencies]
+# The body section that names each new package.
+section = "Dependencias nuevas"
+# A new or updated package that runs code on install (an sdist or git build, an
+# install script) raises this mark. pnpm runs no install script that
+# pnpm-workspace.yaml does not allow, and that file is a control.
+install_script_mark = "control"
+lockfiles = [
+  { path = "uv.lock", format = "uv" },
+  { path = "pnpm-lock.yaml", format = "pnpm" },
+]

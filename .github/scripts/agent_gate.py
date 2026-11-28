@@ -1,0 +1,905 @@
+"""The merge gate: what a PR declares in its body against what its diff does (ADR 0020).
+
+Generic: every project-specific value (sizes, marks, paths, patterns, owners, section
+names) comes from the `[gate]` table of a TOML file, documented where it lives. The
+workflow runs this script and that file from the base branch, copied out of the tree,
+with the PR's head present only as git objects: nothing from the PR runs, and the PR
+cannot change the rules that judge it.
+
+Checks, each against the merge base of base and head:
+
+- Size: lines and files changed, lockfiles and generated files aside, give the
+  smallest size whose limits hold; it fails when that exceeds the declared size.
+- Marks: paths and changed lines raise marks (for example «sensitive» and «control»);
+  each raised mark must be declared next to the size.
+- Approval: with the approval mark, a review APPROVED on the head commit by an owner,
+  whose list comes from the base's config.
+- Existing tests: modifying or deleting an existing test or snapshot, or adding a skip
+  or a focus, fails unless the body lists that file.
+- Dependencies: a package new to a lockfile fails unless the body names it, and one
+  that runs code on install raises the install-script mark.
+
+Bots skip the declarations (size, marks, dependencies): they write no such body. The
+approval and the existing tests still apply to them.
+
+Runs on the CI runner's Python (3.12 and later) with `-I`, so it imports nothing but
+the standard library and nothing from its own folder: the section parser it shares in
+spirit with flujo.py is repeated here on purpose.
+
+Usage: python -I agent_gate.py CONFIG
+  Reads GITHUB_EVENT_PATH; runs git in the current directory, which must hold the base
+  and head commits. Reads the PR's reviews, only when the approval mark is raised,
+  with GITHUB_TOKEN on GITHUB_API_URL and GITHUB_REPOSITORY. The workflow publishes
+  the verdict; this script only prints it and exits 1 when the PR fails.
+"""
+
+import argparse
+import io
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tomllib
+import unicodedata
+import urllib.error
+import urllib.request
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, cast
+
+HEADING = re.compile(r"^(#{1,3})[ \t]+(.*?)[ \t]*$", re.MULTILINE)
+FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
+HTML_COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
+WORD = re.compile(r"[^\W\d_]+")
+# A package as a body names it: `name`, `@scope/name` or either with `@version`.
+PACKAGE_TOKEN = re.compile(r"@?[A-Za-z0-9][A-Za-z0-9._-]*(?:/[A-Za-z0-9._-]+)?")
+PEP503 = re.compile(r"[-_.]+")
+REVIEW_STATES = ("APPROVED", "CHANGES_REQUESTED", "DISMISSED")
+LOCK_FORMATS = ("uv", "pnpm")
+SHOWN = 5
+HTTP_TIMEOUT = 30
+PAGE_SIZE = 100
+
+
+class GateError(Exception):
+    """The gate cannot judge the PR; the message says why, and the gate fails."""
+
+
+class ConfigError(GateError):
+    """The `[gate]` table is missing a value or has one of the wrong shape."""
+
+
+class GitError(GateError):
+    """A git command failed; its message says which and why."""
+
+
+class ApiError(GateError):
+    """The GitHub API did not answer as expected."""
+
+
+# --- Configuration --------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class ContentRule:
+    """Changed lines in `paths` that match `pattern` raise the mark."""
+
+    paths: tuple[str, ...]
+    pattern: re.Pattern[str]
+
+
+@dataclass(frozen=True, slots=True)
+class Mark:
+    name: str
+    paths: tuple[str, ...]
+    content: tuple[ContentRule, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class Limit:
+    lines: int | None
+    files: int | None
+
+
+@dataclass(frozen=True, slots=True)
+class Lockfile:
+    path: str
+    format: str
+
+
+@dataclass(frozen=True, slots=True)
+class Config:
+    size_section: str
+    sizes: tuple[str, ...]
+    aliases: Mapping[str, str]
+    limits: Mapping[str, Limit]
+    generated: tuple[str, ...]
+    marks: tuple[Mark, ...]
+    approval_mark: str
+    owners: frozenset[str]
+    bots: frozenset[str]
+    tests_section: str
+    tests: tuple[str, ...]
+    snapshots: tuple[str, ...]
+    skip_patterns: tuple[re.Pattern[str], ...]
+    deps_section: str
+    install_script_mark: str
+    lockfiles: tuple[Lockfile, ...]
+
+
+def _table(data: Mapping[str, Any], key: str, where: str) -> Mapping[str, Any]:
+    value = data.get(key)
+    if not isinstance(value, dict):
+        raise ConfigError(f"{where}.{key} must be a table.")
+    return cast("Mapping[str, Any]", value)
+
+
+def _text(data: Mapping[str, Any], key: str, where: str) -> str:
+    value = data.get(key)
+    if not isinstance(value, str) or not value.strip():
+        raise ConfigError(f"{where}.{key} must be a non-empty string.")
+    return value
+
+
+def _texts(data: Mapping[str, Any], key: str, where: str) -> tuple[str, ...]:
+    value = data.get(key, [])
+    if not isinstance(value, list) or not all(
+        isinstance(item, str) and item for item in cast("list[object]", value)
+    ):
+        raise ConfigError(f"{where}.{key} must be a list of non-empty strings.")
+    return tuple(cast("list[str]", value))
+
+
+def _regex(source: str, where: str) -> re.Pattern[str]:
+    try:
+        return re.compile(source)
+    except re.error as error:
+        raise ConfigError(f"{where}: invalid regular expression ({error}).") from error
+
+
+def _limit(data: object, where: str) -> Limit:
+    if not isinstance(data, dict):
+        raise ConfigError(f"{where} must be a table with lines and/or files.")
+    table = cast("Mapping[str, object]", data)
+    values: dict[str, int | None] = {}
+    for key in ("lines", "files"):
+        value = table.get(key)
+        if value is not None and (not isinstance(value, int) or value < 0):
+            raise ConfigError(f"{where}.{key} must be a non-negative integer.")
+        values[key] = value
+    return Limit(lines=values["lines"], files=values["files"])
+
+
+def _marks(gate: Mapping[str, Any]) -> tuple[Mark, ...]:
+    raw = gate.get("marks")
+    if not isinstance(raw, list) or not raw:
+        raise ConfigError("gate.marks must be a non-empty array of tables.")
+    marks: list[Mark] = []
+    for index, item in enumerate(cast("list[object]", raw)):
+        where = f"gate.marks[{index}]"
+        if not isinstance(item, dict):
+            raise ConfigError(f"{where} must be a table.")
+        table = cast("Mapping[str, Any]", item)
+        rules: list[ContentRule] = []
+        content = table.get("content", [])
+        if not isinstance(content, list):
+            raise ConfigError(f"{where}.content must be an array of tables.")
+        for number, rule in enumerate(cast("list[object]", content)):
+            rule_where = f"{where}.content[{number}]"
+            if not isinstance(rule, dict):
+                raise ConfigError(f"{rule_where} must be a table.")
+            rule_table = cast("Mapping[str, Any]", rule)
+            rules.append(
+                ContentRule(
+                    paths=_texts(rule_table, "paths", rule_where),
+                    pattern=_regex(
+                        _text(rule_table, "pattern", rule_where), rule_where
+                    ),
+                )
+            )
+        marks.append(
+            Mark(
+                name=_text(table, "name", where).casefold(),
+                paths=_texts(table, "paths", where),
+                content=tuple(rules),
+            )
+        )
+    return tuple(marks)
+
+
+def load_config(text: str) -> Config:
+    """Read and validate the `[gate]` table of a TOML document."""
+    try:
+        document = tomllib.loads(text)
+    except tomllib.TOMLDecodeError as error:
+        raise ConfigError(f"invalid TOML ({error}).") from error
+    gate = _table(document, "gate", "")
+    size = _table(gate, "size", "gate")
+    sizes = tuple(word.casefold() for word in _texts(size, "order", "gate.size"))
+    if not sizes:
+        raise ConfigError("gate.size.order must name at least one size.")
+    aliases_raw = size.get("aliases", {})
+    if not isinstance(aliases_raw, dict):
+        raise ConfigError("gate.size.aliases must be a table.")
+    aliases: dict[str, str] = {}
+    for word, target in cast("dict[str, object]", aliases_raw).items():
+        if not isinstance(target, str) or target.casefold() not in sizes:
+            raise ConfigError(f"gate.size.aliases.{word} must name a size in order.")
+        aliases[word.casefold()] = target.casefold()
+    limits_raw = _table(size, "limits", "gate.size")
+    limits = {
+        word.casefold(): _limit(value, f"gate.size.limits.{word}")
+        for word, value in limits_raw.items()
+    }
+    unknown = sorted(set(limits) - set(sizes[:-1]))
+    if unknown:
+        raise ConfigError(
+            f"gate.size.limits has {', '.join(unknown)}: only sizes before the last "
+            "one have limits."
+        )
+    marks = _marks(gate)
+    names = {mark.name for mark in marks}
+    approval = _table(gate, "approval", "gate")
+    tests = _table(gate, "tests", "gate")
+    deps = _table(gate, "dependencies", "gate")
+    approval_mark = _text(approval, "mark", "gate.approval").casefold()
+    install_mark = _text(deps, "install_script_mark", "gate.dependencies").casefold()
+    for name, where in (
+        (approval_mark, "gate.approval.mark"),
+        (install_mark, "gate.dependencies.install_script_mark"),
+    ):
+        if name not in names:
+            raise ConfigError(f"{where} must be one of gate.marks.")
+    owners = frozenset(o.casefold() for o in _texts(approval, "owners", "gate"))
+    if not owners:
+        raise ConfigError("gate.approval.owners must name at least one login.")
+    lockfiles: list[Lockfile] = []
+    for index, item in enumerate(cast("list[object]", deps.get("lockfiles", []))):
+        where = f"gate.dependencies.lockfiles[{index}]"
+        if not isinstance(item, dict):
+            raise ConfigError(f"{where} must be a table.")
+        table = cast("Mapping[str, Any]", item)
+        lock_format = _text(table, "format", where)
+        if lock_format not in LOCK_FORMATS:
+            raise ConfigError(
+                f"{where}.format must be one of {', '.join(LOCK_FORMATS)}."
+            )
+        lockfiles.append(Lockfile(path=_text(table, "path", where), format=lock_format))
+    return Config(
+        size_section=_text(size, "section", "gate.size"),
+        sizes=sizes,
+        aliases=aliases,
+        limits=limits,
+        generated=_texts(size, "generated", "gate.size"),
+        marks=marks,
+        approval_mark=approval_mark,
+        owners=owners,
+        bots=frozenset(b.casefold() for b in _texts(gate, "bots", "gate")),
+        tests_section=_text(tests, "section", "gate.tests"),
+        tests=_texts(tests, "paths", "gate.tests"),
+        snapshots=_texts(tests, "snapshots", "gate.tests"),
+        skip_patterns=tuple(
+            _regex(source, "gate.tests.skip_patterns")
+            for source in _texts(tests, "skip_patterns", "gate.tests")
+        ),
+        deps_section=_text(deps, "section", "gate.dependencies"),
+        install_script_mark=install_mark,
+        lockfiles=tuple(lockfiles),
+    )
+
+
+# --- Paths ----------------------------------------------------------------------------
+
+
+def _glob_regex(pattern: str) -> re.Pattern[str]:
+    """`**` crosses folders, `*` and `?` stay inside one; the whole path must match."""
+    out: list[str] = []
+    index = 0
+    while index < len(pattern):
+        if pattern.startswith("**/", index):
+            out.append("(?:.*/)?")
+            index += 3
+        elif pattern.startswith("**", index):
+            out.append(".*")
+            index += 2
+        elif pattern[index] == "*":
+            out.append("[^/]*")
+            index += 1
+        elif pattern[index] == "?":
+            out.append("[^/]")
+            index += 1
+        else:
+            out.append(re.escape(pattern[index]))
+            index += 1
+    return re.compile("".join(out) + r"\Z")
+
+
+def matches(path: str, patterns: Iterable[str]) -> bool:
+    """Tell whether a repository path matches any of the globs."""
+    return any(_glob_regex(pattern).match(path) for pattern in patterns)
+
+
+# --- PR body --------------------------------------------------------------------------
+
+
+def _folded(text: str) -> str:
+    """Compare words without case or accents: «Tamano» is «Tamaño»."""
+    decomposed = unicodedata.normalize("NFD", text)
+    bare = "".join(char for char in decomposed if not unicodedata.combining(char))
+    return bare.casefold().strip()
+
+
+def _without_fences(body: str) -> str:
+    """Drop fenced code blocks, so the headings inside them do not count."""
+    lines: list[str] = []
+    fence = ""
+    for line in body.split("\n"):
+        match = FENCE.match(line)
+        if fence:
+            if (
+                match
+                and match.group(1).startswith(fence)
+                and not line[match.end() :].strip()
+            ):
+                fence = ""
+            continue
+        if match:
+            fence = match.group(1)
+            continue
+        lines.append(line)
+    return "\n".join(lines)
+
+
+def section_text(body: str, name: str) -> str:
+    """The content of the first level 1 to 3 heading with that name, or "".
+
+    It runs until the next heading of its level or above; text after a colon in the
+    heading is content, and HTML comments (template hints) are not.
+    """
+    text = _without_fences(HTML_COMMENT.sub("", unicodedata.normalize("NFC", body)))
+    headings = list(HEADING.finditer(text))
+    for index, heading in enumerate(headings):
+        title, _, inline = heading.group(2).partition(":")
+        if _folded(title) != _folded(name):
+            continue
+        level = len(heading.group(1))
+        end = next(
+            (h.start() for h in headings[index + 1 :] if len(h.group(1)) <= level),
+            len(text),
+        )
+        content = f"{inline}\n{text[heading.end() : end]}".strip()
+        if content:
+            return content
+    return ""
+
+
+@dataclass(frozen=True, slots=True)
+class Declared:
+    size: str | None
+    marks: frozenset[str]
+
+
+def declared(body: str, config: Config) -> Declared:
+    """The size and marks the size section names; the first size word is the size."""
+    words = [
+        _folded(word) for word in WORD.findall(section_text(body, config.size_section))
+    ]
+    sizes = {_folded(size): size for size in config.sizes}
+    aliases = {_folded(word): target for word, target in config.aliases.items()}
+    size = next(
+        (
+            sizes.get(word) or aliases[word]
+            for word in words
+            if word in sizes or word in aliases
+        ),
+        None,
+    )
+    marks = frozenset(m.name for m in config.marks if _folded(m.name) in words)
+    return Declared(size=size, marks=marks)
+
+
+def normalized_package(name: str) -> str:
+    """One spelling per package, for npm and Python names alike."""
+    return PEP503.sub("-", name).casefold()
+
+
+def declared_packages(body: str, config: Config) -> frozenset[str]:
+    """The packages the dependencies section names, without versions."""
+    names: set[str] = set()
+    for token in PACKAGE_TOKEN.findall(section_text(body, config.deps_section)):
+        bare = token
+        at = token.rfind("@")
+        if at > 0:
+            bare = token[:at]
+        names.add(normalized_package(bare))
+    return frozenset(names)
+
+
+# --- Diff facts -----------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class FileChange:
+    path: str
+    # git's status letter: A added, M modified, D deleted, T type changed.
+    status: str
+    added: int
+    deleted: int
+    # Added and removed lines, for the content rules and the skip patterns.
+    added_lines: tuple[str, ...] = ()
+    removed_lines: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class Review:
+    login: str
+    state: str
+    commit: str
+
+
+@dataclass(frozen=True, slots=True)
+class PullRequest:
+    body: str
+    author: str
+    head: str
+    changes: tuple[FileChange, ...]
+    # Lockfile path → (text at the merge base or None, text at the head or None).
+    lockfiles: Mapping[str, tuple[str | None, str | None]] = field(
+        default_factory=lambda: {}
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class Verdict:
+    errors: tuple[str, ...]
+    size: str
+    lines: int
+    files: int
+    marks: frozenset[str]
+
+
+# --- Lockfiles ------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class Package:
+    version: str
+    # Whether installing it runs the package's own code (a build or install script).
+    runs_code: bool
+
+
+def _uv_packages(text: str) -> dict[str, Package]:
+    """Registry, git and URL packages of a uv.lock; workspace members are own code.
+
+    A registry package with no wheel is built from its sdist, and git and URL sources
+    are built too: building runs the package's code.
+    """
+    packages: dict[str, Package] = {}
+    raw = cast("list[object]", tomllib.loads(text).get("package", []))
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        entry = cast("Mapping[str, Any]", item)
+        source = cast("Mapping[str, object]", entry.get("source") or {})
+        if not any(key in source for key in ("registry", "git", "url")):
+            continue
+        builds = "registry" not in source or not entry.get("wheels")
+        packages[normalized_package(str(entry.get("name", "")))] = Package(
+            version=str(entry.get("version", "")), runs_code=builds
+        )
+    return packages
+
+
+_PNPM_KEY = re.compile(r"^  '?(?P<key>[^'\s][^']*?)'?:\s*$")
+
+
+def _pnpm_packages(text: str) -> dict[str, Package]:
+    """Entries of the `packages:` section of a pnpm lockfile (v9), read line by line.
+
+    `requiresBuild: true` marks an install script where the lockfile records it; pnpm
+    v10 and later run none unless the workspace allows it, a file the config should
+    list among the paths of the install-script mark.
+    """
+    packages: dict[str, Package] = {}
+    current: str | None = None
+    inside = False
+    for line in text.splitlines():
+        if line and not line[0].isspace():
+            inside = line.rstrip() == "packages:"
+            current = None
+            continue
+        if not inside:
+            continue
+        key = _PNPM_KEY.match(line)
+        if key:
+            spec = key.group("key")
+            at = spec.rfind("@")
+            name, version = (spec[:at], spec[at + 1 :]) if at > 0 else (spec, "")
+            current = normalized_package(name)
+            packages[current] = Package(version=version, runs_code=False)
+        elif current and line.strip() == "requiresBuild: true":
+            packages[current] = Package(packages[current].version, runs_code=True)
+    return packages
+
+
+def _lock_packages(text: str | None, lock_format: str) -> dict[str, Package]:
+    if text is None:
+        return {}
+    if lock_format == "uv":
+        return _uv_packages(text)
+    return _pnpm_packages(text)
+
+
+@dataclass(frozen=True, slots=True)
+class DependencyFacts:
+    new: tuple[str, ...]
+    runs_code: tuple[str, ...]
+
+
+def dependency_facts(pr: PullRequest, config: Config) -> DependencyFacts:
+    """Packages new to a lockfile, and new or changed ones that run code on install."""
+    new: set[str] = set()
+    runs_code: set[str] = set()
+    for lockfile in config.lockfiles:
+        before_text, after_text = pr.lockfiles.get(lockfile.path, (None, None))
+        if before_text == after_text:
+            continue
+        before = _lock_packages(before_text, lockfile.format)
+        after = _lock_packages(after_text, lockfile.format)
+        for name, package in after.items():
+            old = before.get(name)
+            if old is None:
+                new.add(name)
+            if package.runs_code and (old is None or old.version != package.version):
+                runs_code.add(name)
+    return DependencyFacts(new=tuple(sorted(new)), runs_code=tuple(sorted(runs_code)))
+
+
+# --- Rules ----------------------------------------------------------------------------
+
+
+def _listing(items: Sequence[str]) -> str:
+    return ", ".join(items[:SHOWN]) + (" …" if len(items) > SHOWN else "")
+
+
+def measured_size(pr: PullRequest, config: Config) -> tuple[str, int, int]:
+    """The smallest size whose limits hold, with the lines and files it counted."""
+    excluded = (*config.generated, *(lock.path for lock in config.lockfiles))
+    counted = [change for change in pr.changes if not matches(change.path, excluded)]
+    lines = sum(change.added + change.deleted for change in counted)
+    files = len(counted)
+    for size in config.sizes[:-1]:
+        limit = config.limits.get(size)
+        if limit is None:
+            continue
+        if (limit.lines is None or lines <= limit.lines) and (
+            limit.files is None or files <= limit.files
+        ):
+            return size, lines, files
+    return config.sizes[-1], lines, files
+
+
+def raised_marks(
+    pr: PullRequest, config: Config, deps: DependencyFacts
+) -> dict[str, list[str]]:
+    """Each mark the diff raises, with what raised it (paths or packages)."""
+    raised: dict[str, list[str]] = {}
+    for mark in config.marks:
+        reasons: list[str] = []
+        for change in pr.changes:
+            if matches(change.path, mark.paths):
+                reasons.append(change.path)
+                continue
+            lines = (*change.added_lines, *change.removed_lines)
+            if any(
+                matches(change.path, rule.paths)
+                and any(rule.pattern.search(line) for line in lines)
+                for rule in mark.content
+            ):
+                reasons.append(f"{change.path} (content)")
+        if mark.name == config.install_script_mark:
+            reasons.extend(f"{name} (install script)" for name in deps.runs_code)
+        if reasons:
+            raised[mark.name] = reasons
+    return raised
+
+
+def approved_by_owner(reviews: Sequence[Review], head: str, config: Config) -> bool:
+    """Whether an owner's last decisive review on the head commit approves it."""
+    last: dict[str, str] = {}
+    for review in reviews:
+        login = review.login.casefold()
+        if (
+            login in config.owners
+            and review.commit == head
+            and review.state in REVIEW_STATES
+        ):
+            last[login] = review.state
+    return any(state == "APPROVED" for state in last.values())
+
+
+def test_errors(pr: PullRequest, config: Config) -> list[str]:
+    """Existing tests changed or deleted, and skips or focuses added, not listed."""
+    listed = section_text(pr.body, config.tests_section).replace("`", "")
+    changed: list[str] = []
+    skipped: list[str] = []
+    for change in pr.changes:
+        if change.path in listed:
+            continue
+        is_test = matches(change.path, config.tests)
+        if change.status != "A" and (is_test or matches(change.path, config.snapshots)):
+            changed.append(change.path)
+        elif is_test and any(
+            pattern.search(line)
+            for line in change.added_lines
+            for pattern in config.skip_patterns
+        ):
+            skipped.append(change.path)
+    errors: list[str] = []
+    if changed:
+        errors.append(
+            f"Existing tests or snapshots changed or deleted ({_listing(changed)}): "
+            f"list each one in «{config.tests_section}», with why its behaviour "
+            "changes."
+        )
+    if skipped:
+        errors.append(
+            f"A test is skipped or focused ({_listing(skipped)}): list the file in "
+            f"«{config.tests_section}», with why."
+        )
+    return errors
+
+
+def check(
+    pr: PullRequest, config: Config, reviews: Callable[[], Sequence[Review]]
+) -> Verdict:
+    """Judge the PR; `reviews` is called only when the approval mark is raised."""
+    errors: list[str] = []
+    deps = dependency_facts(pr, config)
+    size, lines, files = measured_size(pr, config)
+    raised = raised_marks(pr, config, deps)
+    is_bot = pr.author.casefold() in config.bots
+
+    if not is_bot:
+        stated = declared(pr.body, config)
+        # No declared size claims the smallest one, as a PR with no size section does.
+        claimed = stated.size or config.sizes[0]
+        if config.sizes.index(size) > config.sizes.index(claimed):
+            errors.append(
+                f"The diff is {size} ({lines} lines in {files} files, lockfiles and "
+                f"generated files aside) but «{config.size_section}» declares "
+                f"{stated.size or 'nothing'}: declare {size} or split the PR."
+            )
+        for name, reasons in raised.items():
+            if name not in stated.marks:
+                errors.append(
+                    f"{_listing(reasons)} make the PR «{name}»: declare it in "
+                    f"«{config.size_section}»."
+                )
+        missing = sorted(set(deps.new) - declared_packages(pr.body, config))
+        if missing:
+            errors.append(
+                f"New dependencies ({_listing(missing)}): name each one in "
+                f"«{config.deps_section}»."
+            )
+
+    errors.extend(test_errors(pr, config))
+
+    owners = ", ".join(sorted(config.owners))
+    if config.approval_mark in raised and not approved_by_owner(
+        reviews(), pr.head, config
+    ):
+        errors.append(
+            f"The PR is «{config.approval_mark}»: it needs a review APPROVED on its "
+            f"head commit {pr.head[:12]} by an owner ({owners}). "
+            "A push after the approval needs a new one; after approving, add any label "
+            "to run the gate again."
+        )
+    return Verdict(
+        errors=tuple(errors),
+        size=size,
+        lines=lines,
+        files=files,
+        marks=frozenset(raised),
+    )
+
+
+# --- Git and GitHub -------------------------------------------------------------------
+
+
+def _git(*args: str) -> bytes:
+    """Run git in the current directory without external diff or text conversion."""
+    executable = shutil.which("git")
+    if executable is None:
+        raise GitError("git is not on PATH.")
+    result = subprocess.run(  # noqa: S603 - git resolved on PATH, arguments built here
+        [executable, "-c", "core.quotePath=false", "--no-pager", *args],
+        capture_output=True,
+        check=False,
+    )
+    if result.returncode != 0:
+        error = result.stderr.decode("utf-8", "replace").strip()
+        raise GitError(f"git {args[0]}: {error}")
+    return result.stdout
+
+
+def _blob(commit: str, path: str) -> str | None:
+    try:
+        return _git("cat-file", "blob", f"{commit}:{path}").decode("utf-8", "replace")
+    except GitError:
+        return None
+
+
+def _changed_lines(
+    base: str, head: str, path: str
+) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    diff = _git(
+        "diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--no-color", "-U0",
+        base, head, "--", f":(literal){path}",
+    ).decode("utf-8", "replace")  # fmt: skip
+    added: list[str] = []
+    removed: list[str] = []
+    for line in diff.splitlines():
+        if line.startswith(("+++", "---")):
+            continue
+        if line.startswith("+"):
+            added.append(line[1:])
+        elif line.startswith("-"):
+            removed.append(line[1:])
+    return tuple(added), tuple(removed)
+
+
+def read_changes(base: str, head: str, config: Config) -> tuple[FileChange, ...]:
+    """Every file the PR changes against the merge base, both ends of a move apart."""
+    common = ("--no-ext-diff", "--no-textconv", "--no-renames", "-z", base, head)
+    status = _git("diff", "--name-status", *common).decode("utf-8").split("\0")
+    letters = {status[i + 1]: status[i][:1] for i in range(0, len(status) - 1, 2)}
+    numstat = _git("diff", "--numstat", *common).decode("utf-8").split("\0")
+    content_paths = [
+        pattern
+        for mark in config.marks
+        for rule in mark.content
+        for pattern in rule.paths
+    ]
+    changes: list[FileChange] = []
+    for entry in numstat:
+        if not entry:
+            continue
+        added, deleted, path = entry.split("\t", 2)
+        lines: tuple[tuple[str, ...], tuple[str, ...]] = ((), ())
+        if matches(path, (*config.tests, *content_paths)):
+            lines = _changed_lines(base, head, path)
+        changes.append(
+            FileChange(
+                path=path,
+                status=letters.get(path, "M"),
+                # A binary file counts as a file, not as lines.
+                added=int(added) if added.isdigit() else 0,
+                deleted=int(deleted) if deleted.isdigit() else 0,
+                added_lines=lines[0],
+                removed_lines=lines[1],
+            )
+        )
+    return tuple(changes)
+
+
+def _get(url: str, token: str) -> object:
+    request = urllib.request.Request(  # noqa: S310 - the URL is GitHub's API, https
+        url,
+        headers={
+            "Accept": "application/vnd.github+json",
+            "Authorization": f"Bearer {token}",
+            "X-GitHub-Api-Version": "2022-11-28",
+        },
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=HTTP_TIMEOUT) as response:  # noqa: S310
+            return json.loads(response.read().decode("utf-8"))
+    except urllib.error.URLError as error:
+        raise ApiError(f"GET {url}: {error}") from error
+
+
+def fetch_reviews(api: str, repo: str, number: int, token: str) -> list[Review]:
+    """Every review of the PR, oldest first, through all the pages."""
+    reviews: list[Review] = []
+    page = 1
+    while True:
+        query = f"per_page={PAGE_SIZE}&page={page}"
+        url = f"{api}/repos/{repo}/pulls/{number}/reviews?{query}"
+        items = _get(url, token)
+        if not isinstance(items, list):
+            raise ApiError(f"GET {url}: not a list.")
+        for item in cast("list[Mapping[str, Any]]", items):
+            user = cast("Mapping[str, Any]", item.get("user") or {})
+            reviews.append(
+                Review(
+                    login=str(user.get("login", "")),
+                    state=str(item.get("state", "")),
+                    commit=str(item.get("commit_id", "")),
+                )
+            )
+        if len(items) < PAGE_SIZE:
+            return reviews
+        page += 1
+
+
+def summary(verdict: Verdict) -> str:
+    """The verdict in Markdown, for the log and the step summary."""
+    marks = ", ".join(sorted(verdict.marks)) or "none"
+    lines = [
+        f"Measured size: **{verdict.size}** ({verdict.lines} lines in "
+        f"{verdict.files} files, lockfiles and generated files aside). Marks: {marks}.",
+        "",
+    ]
+    if verdict.errors:
+        lines += [f"- ❌ {error}" for error in verdict.errors]
+    else:
+        lines.append("✅ The PR's body declares what its diff does.")
+    return "\n".join(lines) + "\n"
+
+
+def escaped(message: str) -> str:
+    """Escape a workflow command message: a path may hold a newline."""
+    return message.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+
+
+def main(argv: Sequence[str]) -> int:
+    parser = argparse.ArgumentParser(prog="agent_gate.py")
+    parser.add_argument("config", type=Path, help="the base branch's TOML with [gate]")
+    args = parser.parse_args(argv[1:])
+    event = cast(
+        "Mapping[str, Any]",
+        json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8")),
+    )
+    pull = cast("Mapping[str, Any]", event["pull_request"])
+    head = str(pull["head"]["sha"])
+    base_tip = str(pull["base"]["sha"])
+    token = os.environ.get("GITHUB_TOKEN", "")
+    api = os.environ.get("GITHUB_API_URL", "https://api.github.com")
+    repo = os.environ.get("GITHUB_REPOSITORY", "")
+    try:
+        config = load_config(Path(args.config).read_text(encoding="utf-8"))
+        base = _git("merge-base", base_tip, head).decode().strip()
+        changes = read_changes(base, head, config)
+        locks = {
+            lock.path: (_blob(base, lock.path), _blob(head, lock.path))
+            for lock in config.lockfiles
+            if any(change.path == lock.path for change in changes)
+        }
+        pr = PullRequest(
+            body=str(pull.get("body") or ""),
+            author=str(pull["user"]["login"]),
+            head=head,
+            changes=changes,
+            lockfiles=locks,
+        )
+        verdict = check(
+            pr, config, lambda: fetch_reviews(api, repo, int(pull["number"]), token)
+        )
+    except GateError as error:
+        verdict = Verdict(
+            errors=(f"The gate could not judge the PR: {error}",),
+            size="unknown",
+            lines=0,
+            files=0,
+            marks=frozenset(),
+        )
+    text = summary(verdict)
+    # `-I` ignores PYTHONUTF8, and the summary holds non-ASCII marks.
+    if isinstance(sys.stdout, io.TextIOWrapper):
+        sys.stdout.reconfigure(encoding="utf-8")
+    sys.stdout.write(text)
+    for error in verdict.errors:
+        sys.stdout.write(f"::error title=gate::{escaped(error)}\n")
+    step_summary = os.environ.get("GITHUB_STEP_SUMMARY")
+    if step_summary:
+        with Path(step_summary).open("a", encoding="utf-8") as handle:
+            handle.write(f"### gate\n\n{text}")
+    return 1 if verdict.errors else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))
