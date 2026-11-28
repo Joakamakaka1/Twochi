@@ -8,7 +8,7 @@ El stack de `prod`. Hoy: el borde (CloudFront, WAF, certificado y registros DNS)
 
 ## Pipeline
 
-- En cada PR que toque `infra/` o el código de las Lambdas, el job `plan` de `ci.yml` corre `terraform plan -lock=false` con `twochi-plan`, deja el resumen en un comentario del PR y falla si el plan trae `*` como recurso de un `Allow` de IAM, una política gestionada de AWS o el borrado de un bucket (`.github/scripts/plan_check.py`).
+- En cada PR que toque `infra/` o el código de las Lambdas, el job `plan` de `ci.yml` corre `terraform plan -lock=false` con `twochi-plan`, deja el resumen en un comentario del PR y falla si el plan trae `*` como recurso de un `Allow` de IAM, un `Deny` con `NotAction` sobre todos los recursos, una política gestionada de AWS o el borrado de un bucket (`.github/scripts/plan_check.py`). `infra/bootstrap` pasa las mismas guardas con `just bootstrap-plan` antes de cada `apply` manual.
 - En `main`, `deploy.yml` construye el zip arm64 de `api` sin rol de AWS, lo sube al bucket de artefactos con el hash de sus entradas como nombre, recalcula el plan con `-out`, pasa las mismas guardas y aplica ese fichero desde el entorno `prod`, que espera tu aprobación. Termina con `/api/health` por `aws lambda invoke`, sin cruzar el borde.
 - Solo despliega si algo que lee el stack cambió desde el último despliegue con éxito en `prod`; `workflow_dispatch` despliega igualmente.
 - Sin los secretos `AWS_PLAN_ROLE_ARN`, `TF_STATE_BUCKET` y `TF_ARTIFACTS_BUCKET`, el secreto de entorno `AWS_APPLY_ROLE_ARN` y la variable `SUPABASE_URL`, los dos jobs se saltan con un aviso.

@@ -90,18 +90,18 @@ package app="api":
 smoke-edge:
     uv run --locked python scripts/smoke_edge.py
 
-# Bootstrap's plan under the stack's guards, before every manual apply (TWO-25); no PR
-# runs it, since twochi-plan cannot read bootstrap's state. Allow on `*` passes only as
-# listed in infra/bootstrap/plan-guard-allow.json. Needs an admin session and the `init`
-# of infra/bootstrap/README.md. It leaves bootstrap.tfplan to apply, or deletes it when a
-# guard fails, and always deletes the plan's JSON, which holds the alerts email.
+# No PR runs it, since twochi-plan cannot read bootstrap's state (TWO-25). Allow on `*`
+# passes only as listed in infra/bootstrap/plan-guard-allow.json. Needs an admin session
+# and the `init` of infra/bootstrap/README.md. It leaves bootstrap.tfplan to apply, or
+# deletes it when a guard fails, and always deletes the plan's JSON (alerts email).
+# Bootstrap's plan under the stack's IAM guards, before every manual apply.
 bootstrap-plan:
     terraform -chdir=infra/bootstrap plan -input=false -out=bootstrap.tfplan
     json=infra/bootstrap/.terraform/bootstrap-plan.json && trap 'rm -f "$json"' EXIT && terraform -chdir=infra/bootstrap show -json bootstrap.tfplan > "$json" && uv run --locked python .github/scripts/plan_check.py "$json" --root infra/bootstrap --allow-star infra/bootstrap/plan-guard-allow.json || { rm -f infra/bootstrap/bootstrap.tfplan; echo "bootstrap.tfplan deleted: fix the guards and plan again." >&2; exit 1; }
 
-# twochi-apply in IAM's policy simulator, after every bootstrap apply (TWO-25): allowed
-# for what a deploy does, explicitDeny for what must stay denied. Needs an admin session;
-# it writes nothing. The table masks the account id, so it can go in a PR.
+# allowed for what a deploy does, explicitDeny for what must stay denied (TWO-25). Needs
+# an admin session; it writes nothing. The table masks the account id, for a PR.
+# twochi-apply in IAM's policy simulator, after every bootstrap apply.
 bootstrap-verify:
     uv run --locked python scripts/bootstrap_verify.py
 
