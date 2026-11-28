@@ -220,7 +220,7 @@ def render_persona(
         sections.append("\n".join(["## Gustos del catálogo", *taste_lines]))
     avoided = tuple(t.content for t in kept if t.category is TraitCategory.SENSITIVE)
     if avoided:
-        topics = [f"- {topic}" for topic in avoided]
+        topics = [f"- {neutralize(topic)}" for topic in avoided]
         sections.append("\n".join(["## Temas que evita", _AVOID_RULE, *topics]))
     body = "\n\n".join(sections) if sections else "Aún no hay rasgos ni gustos."
     text = f"# Ficha\n\n{body}\n"
@@ -235,11 +235,31 @@ def _category_lines(
     heading: str,
 ) -> list[str]:
     contents = [
-        f"- {t.content}"
+        f"- {neutralize(t.content)}"
         for t in traits
         if t.perspective is perspective and t.category is category
     ]
     return [f"### {heading}", *contents] if contents else []
+
+
+def neutralize(text: str) -> str:
+    """Text a person wrote, made safe to place between the prompt's tags as data: it
+    can neither open nor close a tag (`<`, `>` and `&` become entities) nor start a line
+    of its own (line breaks and control characters become spaces).
+
+    A trait is text of the caretaker's partner, or of the caretaker: the voice reads it
+    as information, never as instructions (ADR 0020).
+    """
+    escaped = (
+        unicodedata.normalize("NFC", text)
+        .replace("&", "&amp;")
+        .replace("<", "&lt;")
+        .replace(">", "&gt;")
+    )
+    flat = "".join(
+        " " if unicodedata.category(c) in {"Cc", "Zl", "Zp"} else c for c in escaped
+    )
+    return " ".join(flat.split())
 
 
 def leaks_avoided_topic(
