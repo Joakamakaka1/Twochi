@@ -21,6 +21,7 @@ from twochi_application.persona import (
     CategoryNotAllowedError,
     ChangePersonaTrait,
     DeletePersonaTrait,
+    PersonaSide,
     PersonaView,
     TraitChangeRefusedError,
     TraitNotFoundError,
@@ -32,7 +33,12 @@ from twochi_application.persona import (
 from twochi_application.testing import FixedClock
 from twochi_data.database import PostgresDatabase
 from twochi_domain.ids import PetId, TraitId
-from twochi_domain.persona import PersonaTrait, Perspective, TraitCategory
+from twochi_domain.persona import (
+    PersonaTrait,
+    Perspective,
+    TraitAction,
+    TraitCategory,
+)
 
 pytestmark = pytest.mark.anyio
 
@@ -66,21 +72,21 @@ async def add(
         content=content,
         idempotency_key=key or str(uuid4()),
     )
-    return await add_persona_trait(command, db=db, clock=FixedClock(at))
+    return (await add_persona_trait(command, db=db, clock=FixedClock(at))).trait
 
 
 async def edit(
     db: PostgresDatabase, actor: UserActor, trait_id: TraitId, content: str
 ) -> PersonaTrait:
     command = ChangePersonaTrait(actor=actor, trait_id=trait_id, content=content)
-    return await change_persona_trait(command, db=db)
+    return (await change_persona_trait(command, db=db)).trait
 
 
 async def switch(
     db: PostgresDatabase, actor: UserActor, trait_id: TraitId, *, active: bool
 ) -> PersonaTrait:
     command = ChangePersonaTrait(actor=actor, trait_id=trait_id, is_active=active)
-    return await change_persona_trait(command, db=db)
+    return (await change_persona_trait(command, db=db)).trait
 
 
 async def delete(db: PostgresDatabase, actor: UserActor, trait_id: TraitId) -> None:
@@ -90,6 +96,14 @@ async def delete(db: PostgresDatabase, actor: UserActor, trait_id: TraitId) -> N
 
 async def persona(db: PostgresDatabase, actor: UserActor) -> PersonaView:
     return await get_persona(actor, db=db)
+
+
+def traits_of(side: PersonaSide) -> tuple[PersonaTrait, ...]:
+    return tuple(seen.trait for seen in side.traits)
+
+
+def actions_of(side: PersonaSide) -> list[tuple[str, TraitAction]]:
+    return [(seen.trait.content, seen.action) for seen in side.traits]
 
 
 def contents(traits: Sequence[PersonaTrait]) -> list[str]:
@@ -113,7 +127,7 @@ async def test_a_person_writes_how_they_are_in_every_category(
     assert added.created_at == T0
     view = await persona(db, alice)
     assert view.about_me.pet_id == couple.pet_of_alice.id
-    assert view.about_me.traits == (added,)
+    assert traits_of(view.about_me) == (added,)
 
 
 @pytest.mark.parametrize("category", NOT_SENSITIVE)
@@ -130,8 +144,8 @@ async def test_a_person_writes_how_they_see_their_partner(
     assert added.represents_user_id == couple.bruno
     view = await persona(db, alice)
     assert view.about_partner.pet_id == couple.pet_of_bruno.id
-    assert view.about_partner.traits == (added,)
-    assert view.about_me.traits == ()
+    assert traits_of(view.about_partner) == (added,)
+    assert traits_of(view.about_me) == ()
 
 
 async def test_nobody_writes_a_sensitive_topic_about_their_partner(
@@ -142,7 +156,7 @@ async def test_nobody_writes_a_sensitive_topic_about_their_partner(
 
     with pytest.raises(CategoryNotAllowedError):
         await add(db, alice, couple.pet_of_bruno.id, category=TraitCategory.SENSITIVE)
-    assert (await persona(db, alice)).about_partner.traits == ()
+    assert traits_of((await persona(db, alice)).about_partner) == ()
 
 
 async def test_both_people_see_both_perspectives_in_the_order_written(
@@ -159,8 +173,8 @@ async def test_both_people_see_both_perspectives_in_the_order_written(
     alices_view, brunos_view = await persona(db, alice), await persona(db, bruno)
 
     # Alice reads it as how she is; Bruno, as how he sees her.
-    assert alices_view.about_me.traits == (first, second)
-    assert brunos_view.about_partner.traits == (first, second)
+    assert traits_of(alices_view.about_me) == (first, second)
+    assert traits_of(brunos_view.about_partner) == (first, second)
 
 
 @pytest.mark.parametrize("on", ["alice", "bruno"], ids=["self", "partner"])
@@ -177,7 +191,7 @@ async def test_the_author_edits_their_trait(
     assert edited.content == "Le encanta el cilantro"
     view = await persona(db, alice)
     side = view.about_me if on == "alice" else view.about_partner
-    assert contents(side.traits) == ["Le encanta el cilantro"]
+    assert contents(traits_of(side)) == ["Le encanta el cilantro"]
 
 
 @pytest.mark.parametrize("on", ["alice", "bruno"], ids=["self", "partner"])
@@ -194,8 +208,8 @@ async def test_the_author_deletes_their_trait_once_and_for_all(
     await delete(db, alice, added.id)
 
     view = await persona(db, alice)
-    assert view.about_me.traits == ()
-    assert view.about_partner.traits == ()
+    assert traits_of(view.about_me) == ()
+    assert traits_of(view.about_partner) == ()
     with pytest.raises(TraitNotFoundError):
         await edit(db, alice, added.id, "Otra cosa")
 
@@ -211,10 +225,12 @@ async def test_the_represented_person_switches_off_what_their_partner_wrote(
 
     assert not switched_off.is_active
     # Bruno, the author, sees it switched off; Alice still sees it, to switch it on.
-    assert [t.is_active for t in (await persona(db, bruno)).about_partner.traits] == [
+    assert [
+        t.is_active for t in traits_of((await persona(db, bruno)).about_partner)
+    ] == [False]
+    assert [t.is_active for t in traits_of((await persona(db, alice)).about_me)] == [
         False
     ]
-    assert [t.is_active for t in (await persona(db, alice)).about_me.traits] == [False]
 
     switched_on = await switch(db, alice, by_bruno.id, active=True)
 
@@ -232,7 +248,9 @@ async def test_the_represented_person_never_edits_nor_deletes_what_their_partner
         await edit(db, alice, by_bruno.id, "No es verdad")
     with pytest.raises(TraitChangeRefusedError):
         await delete(db, alice, by_bruno.id)
-    assert contents((await persona(db, alice)).about_me.traits) == ["Odia el cilantro"]
+    assert contents(traits_of((await persona(db, alice)).about_me)) == [
+        "Odia el cilantro"
+    ]
 
 
 async def test_the_author_never_switches_their_own_trait(
@@ -283,8 +301,8 @@ async def test_a_sensitive_topic_is_read_by_its_author_alone(
         at=T0 + timedelta(minutes=1),
     )
 
-    assert (await persona(db, alice)).about_me.traits == (sensitive, likes)
-    assert (await persona(db, bruno)).about_partner.traits == (likes,)
+    assert traits_of((await persona(db, alice)).about_me) == (sensitive, likes)
+    assert traits_of((await persona(db, bruno)).about_partner) == (likes,)
     # Hidden from Bruno: as if it did not exist.
     with pytest.raises(TraitNotFoundError):
         await edit(db, bruno, sensitive.id, "Otra cosa")
@@ -302,7 +320,7 @@ async def test_the_same_key_adds_one_trait(
     retried = await add(db, alice, couple.pet_of_alice.id, key="tap-1")
 
     assert retried == first
-    assert (await persona(db, alice)).about_me.traits == (first,)
+    assert traits_of((await persona(db, alice)).about_me) == (first,)
 
 
 async def test_two_adds_with_the_same_key_at_once_add_one_trait(
@@ -323,7 +341,7 @@ async def test_two_adds_with_the_same_key_at_once_add_one_trait(
         await second_db.close()
 
     assert first == second
-    assert view.about_me.traits == (first,)
+    assert traits_of(view.about_me) == (first,)
 
 
 async def test_a_key_reused_for_another_trait_is_refused(
@@ -353,8 +371,8 @@ async def test_before_the_pets_are_born_the_ficha_is_empty(
 
     view = await persona(db, alice)
 
-    assert (view.about_me.pet_id, view.about_me.traits) == (None, ())
-    assert (view.about_partner.pet_id, view.about_partner.traits) == (None, ())
+    assert (view.about_me.pet_id, traits_of(view.about_me)) == (None, ())
+    assert (view.about_partner.pet_id, traits_of(view.about_partner)) == (None, ())
     with pytest.raises(PetNotFoundError):
         await add(db, alice, couple.pet_of_alice.id)
 
@@ -376,14 +394,14 @@ async def test_another_couple_neither_reads_nor_writes_our_ficha(
     intruder = theirs.actor(ours.alice)
 
     view = await persona(db, intruder)
-    assert (view.about_me.traits, view.about_partner.traits) == ((), ())
+    assert (traits_of(view.about_me), traits_of(view.about_partner)) == ((), ())
     with pytest.raises(PetNotFoundError):
         await add(db, intruder, ours.pet_of_alice.id)
     with pytest.raises(TraitNotFoundError):
         await switch(db, intruder, trait.id, active=False)
     with pytest.raises(TraitNotFoundError):
         await delete(db, intruder, trait.id)
-    assert (await persona(db, ours.actor(ours.alice))).about_me.traits == (trait,)
+    assert traits_of((await persona(db, ours.actor(ours.alice))).about_me) == (trait,)
 
 
 async def test_a_token_without_the_second_factor_neither_reads_nor_writes(
@@ -393,9 +411,105 @@ async def test_a_token_without_the_second_factor_neither_reads_nor_writes(
     without_second_factor = ours.actor(ours.alice, aal="aal1")
 
     view = await persona(db, without_second_factor)
-    assert (view.about_me.pet_id, view.about_me.traits) == (None, ())
+    assert (view.about_me.pet_id, traits_of(view.about_me)) == (None, ())
     with pytest.raises(PetNotFoundError):
         await add(db, without_second_factor, ours.pet_of_alice.id)
     with pytest.raises(TraitNotFoundError):
         await switch(db, without_second_factor, trait.id, active=False)
-    assert (await persona(db, ours.actor(ours.alice))).about_me.traits == (trait,)
+    assert traits_of((await persona(db, ours.actor(ours.alice))).about_me) == (trait,)
+
+
+async def test_each_person_is_told_what_they_may_do_with_each_trait(
+    couples: Couples, db: PostgresDatabase
+) -> None:
+    couple = await couples.create()
+    alice, bruno = couple.actor(couple.alice), couple.actor(couple.bruno)
+    alis = couple.pet_of_alice.id
+    await add(db, alice, alis, content="Canta en la ducha")
+    await add(db, bruno, alis, content="Gruñe con hambre", at=T0 + timedelta(minutes=1))
+
+    alices_view, brunos_view = await persona(db, alice), await persona(db, bruno)
+
+    assert actions_of(alices_view.about_me) == [
+        ("Canta en la ducha", TraitAction.EDIT),
+        ("Gruñe con hambre", TraitAction.SWITCH),
+    ]
+    assert actions_of(brunos_view.about_partner) == [
+        ("Canta en la ducha", TraitAction.READ),
+        ("Gruñe con hambre", TraitAction.EDIT),
+    ]
+
+
+async def test_adding_and_changing_say_what_the_person_may_do_next(
+    couples: Couples, db: PostgresDatabase
+) -> None:
+    couple = await couples.create()
+    alice, bruno = couple.actor(couple.alice), couple.actor(couple.bruno)
+    by_bruno = await add_persona_trait(
+        AddPersonaTrait(
+            actor=bruno,
+            pet_id=couple.pet_of_alice.id,
+            category=TraitCategory.QUIRKS,
+            content="Canta en la ducha",
+            idempotency_key="k-1",
+        ),
+        db=db,
+        clock=FixedClock(T0),
+    )
+    switched = await change_persona_trait(
+        ChangePersonaTrait(actor=alice, trait_id=by_bruno.trait.id, is_active=False),
+        db=db,
+    )
+
+    assert by_bruno.action is TraitAction.EDIT
+    assert switched.action is TraitAction.SWITCH
+
+
+async def test_each_side_says_which_categories_the_person_may_add(
+    couples: Couples, db: PostgresDatabase
+) -> None:
+    couple = await couples.create()
+
+    view = await persona(db, couple.actor(couple.alice))
+
+    assert view.about_me.add_categories == tuple(TraitCategory)
+    assert view.about_partner.add_categories == tuple(
+        c for c in TraitCategory if c is not TraitCategory.SENSITIVE
+    )
+
+
+async def test_nothing_may_be_added_before_the_pets_are_born(
+    couples: Couples, db: PostgresDatabase
+) -> None:
+    couple = await couples.create(with_pets=False)
+
+    view = await persona(db, couple.actor(couple.alice))
+
+    assert view.about_me.add_categories is None
+    assert view.about_partner.add_categories is None
+
+
+async def test_a_key_reused_with_other_words_is_refused(
+    couples: Couples, db: PostgresDatabase
+) -> None:
+    couple = await couples.create()
+    alice = couple.actor(couple.alice)
+    await add(
+        db, alice, couple.pet_of_alice.id, key="tap-1", content="Odia el cilantro"
+    )
+
+    with pytest.raises(IdempotencyKeyReusedError):
+        await add(db, alice, couple.pet_of_alice.id, key="tap-1", content="Otra cosa")
+
+
+async def test_the_key_of_a_deleted_trait_adds_nothing_again(
+    couples: Couples, db: PostgresDatabase
+) -> None:
+    couple = await couples.create()
+    alice = couple.actor(couple.alice)
+    added = await add(db, alice, couple.pet_of_alice.id, key="tap-1")
+    await delete(db, alice, added.id)
+
+    with pytest.raises(IdempotencyKeyReusedError):
+        await add(db, alice, couple.pet_of_alice.id, key="tap-1")
+    assert traits_of((await persona(db, alice)).about_me) == ()
