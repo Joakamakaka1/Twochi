@@ -3,6 +3,8 @@
 CI/CD e IaC, «Plan y apply»: the plan fails if it brings `*` as the resource of an
 IAM policy or deletes a bucket. Deny statements may use `*`: they only narrow. An
 Allow on `*` is also what most AWS managed policies grant, so attaching one fails too.
+The exception is a Deny with NotAction on every resource (`*` or NotResource), which
+denies every other action of every service: that broke the first deploy (TWO-25).
 Two more holes of the same kind fail as well: an Allow to any principal without a
 condition (trust or resource policy) and a service invoke permission on a Lambda
 without `source_arn` or `source_account`, which any account's resource could use.
@@ -11,17 +13,45 @@ A policy the plan cannot know until apply (it depends on an ARN still to be crea
 passes only when it comes from an `aws_iam_policy_document`, whose statements the plan
 does show and this script checks.
 
-Usage: python plan_check.py PLAN_JSON [SUMMARY_MD]
+Bootstrap legitimately allows a few actions on `*`, those with no resource to scope.
+`--allow-star FILE` takes them as a reviewed list, keyed by Sid, with the policies the
+statement may live in (document and the resource holding its JSON) and its actions:
+an Allow on `*` passes only in a listed policy, under a listed Sid, with listed actions.
+Keyed by Sid alone, a reviewed statement copied into another role's policy would pass.
+
+Usage: python plan_check.py PLAN_JSON [SUMMARY_MD] [--allow-star FILE]
 """
 
+import argparse
 import json
 import re
 import sys
 from collections.abc import Iterator, Mapping
 from pathlib import Path
-from typing import Any, cast
+from types import MappingProxyType
+from typing import Any, NamedTuple, cast
 
 type Json = dict[str, Any]
+
+
+class ReviewedAllow(NamedTuple):
+    policies: frozenset[str]
+    actions: frozenset[str]
+
+
+class Statement(NamedTuple):
+    """The fields the `*` guards read, the same for policy JSON and documents."""
+
+    effect: object
+    actions: object
+    not_actions: object
+    resources: object
+    not_resources: object
+
+
+type Reviewed = Mapping[str, ReviewedAllow]
+
+NOTHING_REVIEWED: Reviewed = MappingProxyType({})
 
 POLICY_DOCUMENT = "aws_iam_policy_document"
 AWS_MANAGED_POLICY = "arn:aws:iam::aws:policy/"
@@ -52,6 +82,51 @@ def _allows_everything(
     return "*" in _as_list(resources) or bool(_as_list(not_resources))
 
 
+def _wide_allow_violation(
+    address: str, name: object, statement: Statement, reviewed: Reviewed
+) -> str | None:
+    if not _allows_everything(
+        statement.effect, statement.resources, statement.not_resources
+    ):
+        return None
+    listed = reviewed.get(name) if isinstance(name, str) else None
+    named = {str(action) for action in _as_list(statement.actions)}
+    if (
+        listed is None
+        or INDEX.sub("", address) not in listed.policies
+        or not named
+        or _as_list(statement.not_resources)
+    ):
+        return f"{address}: statement {name} allows `*` as resource."
+    extra = sorted(named - listed.actions)
+    if not extra:
+        return None
+    return (
+        f"{address}: statement {name} allows `*` as resource for actions out of the "
+        f"reviewed list: {', '.join(extra)}."
+    )
+
+
+def _statement_violations(
+    address: str, name: object, statement: Statement, reviewed: Reviewed
+) -> Iterator[str]:
+    wide = _wide_allow_violation(address, name, statement, reviewed)
+    if wide:
+        yield wide
+    # A Deny that inverts its actions over every resource denies almost everything. A
+    # condition does not save it: one nearly always true breaks every deploy the same,
+    # as the old LeaveDetectionAlone did (TWO-25).
+    every_resource = "*" in _as_list(statement.resources) or bool(
+        _as_list(statement.not_resources)
+    )
+    inverted = bool(_as_list(statement.not_actions))
+    if not _is_allow(statement.effect) and inverted and every_resource:
+        yield (
+            f"{address}: statement {name} denies every action but its NotAction "
+            "on every resource."
+        )
+
+
 def _json_principal_is_open(principal: object) -> bool:
     if principal == "*":
         return True
@@ -61,7 +136,9 @@ def _json_principal_is_open(principal: object) -> bool:
     return False
 
 
-def json_policy_violations(address: str, text: str) -> list[str]:
+def json_policy_violations(
+    address: str, text: str, reviewed: Reviewed = NOTHING_REVIEWED
+) -> list[str]:
     """Allow on `*` or on any principal without a condition, in a policy JSON."""
     try:
         document = cast("Json", json.loads(text))
@@ -71,12 +148,14 @@ def json_policy_violations(address: str, text: str) -> list[str]:
     statements = cast("list[Json]", _as_list(document.get("Statement")))
     for index, statement in enumerate(statements):
         name = statement.get("Sid") or index
-        if _allows_everything(
+        fields = Statement(
             statement.get("Effect"),
+            statement.get("Action"),
+            statement.get("NotAction"),
             statement.get("Resource"),
             statement.get("NotResource"),
-        ):
-            found.append(f"{address}: statement {name} allows `*` as resource.")
+        )
+        found.extend(_statement_violations(address, name, fields, reviewed))
         open_principal = _json_principal_is_open(statement.get("Principal"))
         if (
             _is_allow(statement.get("Effect"))
@@ -87,18 +166,22 @@ def json_policy_violations(address: str, text: str) -> list[str]:
     return found
 
 
-def document_violations(address: str, values: Mapping[str, Any]) -> list[str]:
+def document_violations(
+    address: str, values: Mapping[str, Any], reviewed: Reviewed = NOTHING_REVIEWED
+) -> list[str]:
     """Allow statements on `*` in an `aws_iam_policy_document` data source."""
     statements = cast("list[Json]", _as_list(values.get("statement")))
     found: list[str] = []
     for index, statement in enumerate(statements):
         name = statement.get("sid") or index
-        if _allows_everything(
+        fields = Statement(
             statement.get("effect"),
+            statement.get("actions"),
+            statement.get("not_actions"),
             statement.get("resources"),
             statement.get("not_resources"),
-        ):
-            found.append(f"{address}: statement {name} allows `*` as resource.")
+        )
+        found.extend(_statement_violations(address, name, fields, reviewed))
         principals = cast("list[Json]", _as_list(statement.get("principals")))
         open_principal = any(
             principal.get("type") == "*"
@@ -115,7 +198,7 @@ def document_violations(address: str, values: Mapping[str, Any]) -> list[str]:
     for field in MERGED_DOCUMENTS:
         for text in _as_list(values.get(field)):
             if isinstance(text, str):
-                found.extend(json_policy_violations(address, text))
+                found.extend(json_policy_violations(address, text, reviewed))
     return found
 
 
@@ -153,14 +236,16 @@ def _unknown_policy_is_checked(
     return bool(references) and all(DOCUMENT_REFERENCE.match(ref) for ref in references)
 
 
-def _policy_violations(change: Json, config: Mapping[str, Json]) -> Iterator[str]:
+def _policy_violations(
+    change: Json, config: Mapping[str, Json], reviewed: Reviewed
+) -> Iterator[str]:
     address = str(change["address"])
     after = cast("Json", change["change"].get("after") or {})
     unknown = cast("Json", change["change"].get("after_unknown") or {})
     config_address = _config_address(change)
     for attribute in POLICY_ATTRIBUTES:
         if isinstance(after.get(attribute), str):
-            yield from json_policy_violations(address, after[attribute])
+            yield from json_policy_violations(address, after[attribute], reviewed)
         elif unknown.get(attribute) is True and not _unknown_policy_is_checked(
             config_address, attribute, config
         ):
@@ -171,7 +256,7 @@ def _policy_violations(change: Json, config: Mapping[str, Json]) -> Iterator[str
     # Deprecated in the provider and unused here: an unknown one simply fails.
     for inline in cast("list[Json]", _as_list(after.get("inline_policy"))):
         if isinstance(inline.get("policy"), str):
-            yield from json_policy_violations(address, inline["policy"])
+            yield from json_policy_violations(address, inline["policy"], reviewed)
         else:
             yield (
                 f"{address}: an inline_policy is only known at apply, "
@@ -208,12 +293,12 @@ def _invoke_permission_violations(
 
 
 def _deferred_document_violations(
-    change: Json, config: Mapping[str, Json]
+    change: Json, config: Mapping[str, Json], reviewed: Reviewed
 ) -> Iterator[str]:
     """A document read at apply: its statements, and merged JSON it cannot show yet."""
     address = str(change["address"])
     after = cast("Json", change["change"].get("after") or {})
-    yield from document_violations(address, after)
+    yield from document_violations(address, after, reviewed)
     for field in MERGED_DOCUMENTS:
         pending = any(not isinstance(text, str) for text in _as_list(after.get(field)))
         if pending and not _unknown_policy_is_checked(
@@ -225,7 +310,7 @@ def _deferred_document_violations(
             )
 
 
-def violations(plan: Json) -> list[str]:
+def violations(plan: Json, reviewed: Reviewed = NOTHING_REVIEWED) -> list[str]:
     """Every broken guard in the plan, one message each; empty when it passes."""
     config = dict(
         _config_resources(plan.get("configuration", {}).get("root_module", {}))
@@ -236,18 +321,19 @@ def violations(plan: Json) -> list[str]:
         kind = str(change["type"])
         if change["mode"] == "data":
             if kind == POLICY_DOCUMENT:
-                found.extend(_deferred_document_violations(change, config))
+                found.extend(_deferred_document_violations(change, config, reviewed))
             continue
         if kind in BUCKET_TYPES and "delete" in actions:
             found.append(f"{change['address']}: the plan deletes a bucket.")
         if "create" in actions or "update" in actions:
-            found.extend(_policy_violations(change, config))
+            found.extend(_policy_violations(change, config, reviewed))
     # Documents read during the plan are in the prior state, not among the changes.
     prior = plan.get("prior_state", {}).get("values", {}).get("root_module", {})
     for resource in _state_resources(prior):
         if resource.get("mode") == "data" and resource.get("type") == POLICY_DOCUMENT:
             values = cast("Json", resource.get("values") or {})
-            found.extend(document_violations(str(resource["address"]), values))
+            address = str(resource["address"])
+            found.extend(document_violations(address, values, reviewed))
     return sorted(set(found))
 
 
@@ -283,18 +369,37 @@ def summary(plan: Json, broken: list[str]) -> str:
     if broken:
         lines += [f"- ❌ {message}" for message in broken]
     else:
-        lines.append("- ✅ No `*` allowed as an IAM resource and no bucket deleted.")
+        lines.append(
+            "- ✅ No `*` allowed as an IAM resource, no deny on every action and no "
+            "bucket deleted."
+        )
     return "\n".join(lines) + "\n"
 
 
+def read_reviewed(path: Path) -> Reviewed:
+    raw = cast("dict[str, Json]", json.loads(path.read_text(encoding="utf-8")))
+    return {
+        sid: ReviewedAllow(
+            frozenset(cast("list[str]", entry["policies"])),
+            frozenset(cast("list[str]", entry["actions"])),
+        )
+        for sid, entry in raw.items()
+    }
+
+
 def main(argv: list[str]) -> int:
-    if len(argv) not in (2, 3):
-        sys.stderr.write("usage: plan_check.py PLAN_JSON [SUMMARY_MD]\n")
-        return 2
-    plan = cast("Json", json.loads(Path(argv[1]).read_text(encoding="utf-8")))
-    broken = violations(plan)
-    if len(argv) == 3:
-        Path(argv[2]).write_text(summary(plan, broken), encoding="utf-8")
+    parser = argparse.ArgumentParser(prog="plan_check.py")
+    parser.add_argument("plan", type=Path)
+    parser.add_argument("summary", type=Path, nargs="?")
+    parser.add_argument("--allow-star", type=Path)
+    args = parser.parse_args(argv[1:])
+    plan = cast("Json", json.loads(cast("Path", args.plan).read_text(encoding="utf-8")))
+    allow_star = cast("Path | None", args.allow_star)
+    reviewed = read_reviewed(allow_star) if allow_star else NOTHING_REVIEWED
+    broken = violations(plan, reviewed)
+    summary_path = cast("Path | None", args.summary)
+    if summary_path:
+        summary_path.write_text(summary(plan, broken), encoding="utf-8")
     for message in broken:
         sys.stdout.write(f"::error title=plan guard::{message}\n")
     if not broken:
