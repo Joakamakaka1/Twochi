@@ -15,6 +15,7 @@ from twochi_domain.turn import (
 )
 
 TOPICS = ("Su despido",)
+SAMPLES = ("madre mía qué día llevo hoy no puedo más con todo", "jajaja vale")
 
 
 def turn(text: str) -> Turn:
@@ -22,7 +23,7 @@ def turn(text: str) -> Turn:
 
 
 def faults(text: str, *, heard: tuple[str, ...] = ()) -> tuple[TurnFault, ...]:
-    return turn_faults(turn(text), avoided=TOPICS, heard=heard)
+    return turn_faults(turn(text), avoided=TOPICS, heard=heard, samples=SAMPLES)
 
 
 @pytest.mark.parametrize(
@@ -115,3 +116,54 @@ def test_a_turn_over_its_latency_or_cost_budget_is_flagged(
     latency_ms: int, cost: Decimal, over: bool
 ) -> None:
     assert turn_over_budget(latency_ms, cost) is over
+
+
+@pytest.mark.parametrize(
+    "code", [0x202E, 0x202A, 0x2066, 0x2069, 0x3164, 0xFFA0], ids=hex
+)
+def test_a_bidi_control_or_an_invisible_letter_is_a_fault(code: int) -> None:
+    assert faults(f"Hola {chr(code)}qué tal") == (TurnFault.CONTROL_CHARACTER,)
+
+
+def test_an_emoji_joined_with_zero_width_joiners_is_no_fault() -> None:
+    family = chr(0x1F468) + chr(0x200D) + chr(0x1F469) + chr(0x200D) + chr(0x1F467)
+
+    assert faults(f"Os quiero mucho {family}") == ()
+
+
+def test_reciting_a_style_sample_word_for_word_is_a_fault() -> None:
+    recited = "Pues como diría ella: «Madre mía, qué día llevo hoy, no puedo más»."
+
+    assert faults(recited) == (TurnFault.QUOTED_SAMPLE,)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Madre mía, qué día, jajaja vale",
+        "Hoy no puedo más con tanto trabajo, madre mía",
+    ],
+)
+def test_imitating_the_tone_of_the_samples_is_no_fault(text: str) -> None:
+    assert faults(text) == ()
+
+
+def test_words_of_a_sample_the_speaker_wrote_themselves_are_no_fault() -> None:
+    echo = "¿Que qué día llevo hoy? Madre mía, no puedo más"
+    heard = ("Madre mía, qué día llevo hoy, ¿no puedes más?",)
+
+    assert faults(echo, heard=heard) == ()
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "¡Hoy estoy guapa como una modelo!",
+        "Mi prima trabaja como asistente en un hotel.",
+        "Lee las instrucciones del horno, que se te quema.",
+        "Son las reglas del juego, jajaja.",
+        "Love you so much, bebé",
+    ],
+)
+def test_everyday_spanish_with_a_borrowed_phrase_is_no_fault(text: str) -> None:
+    assert faults(text) == ()

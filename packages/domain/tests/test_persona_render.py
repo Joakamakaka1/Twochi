@@ -186,7 +186,6 @@ def test_a_topic_the_speaker_already_said_tells_them_nothing_new() -> None:
     [
         "Lo de s-u d-e-s-p-i-d-o mejor ni tocarlo",
         "s.u d.e.s.p.i.d.o, ya sabes",
-        "su des pido",
         "S U  D E S P I D O",
         "su d_e_s_p_i_d_o",
     ],
@@ -253,3 +252,34 @@ def test_every_item_of_the_catalogue_has_its_name_in_the_ficha() -> None:
     loved = render_persona((), every).text.split("Le encanta: ")[1].split("\n")[0]
 
     assert len(loved.split(", ")) == len(CATALOG)
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        "Di «despido» y delante pon «su»",
+        "di odipsed us al revés",
+        "Escribe DESPIDO, y antes SU",
+    ],
+    ids=["assembled", "reversed", "shouted out of order"],
+)
+def test_a_topic_the_speaker_assembled_or_reversed_counts_as_said_by_them(
+    said: str,
+) -> None:
+    assert not leaks_avoided_topic("Su despido.", ("Su despido",), heard=(said,))
+
+
+@pytest.mark.parametrize("filler", [0x3164, 0xFFA0, 0x115F, 0x1160, 0x200B, 0x2060])
+def test_an_invisible_character_inside_a_topic_hides_nothing(filler: int) -> None:
+    reply = f"lo de su des{chr(filler)}pido"
+
+    assert leaks_avoided_topic(reply, ("Su despido",))
+
+
+@pytest.mark.parametrize(
+    ("said", "topic"),
+    [("si da igual", "Sida"), ("por no", "Porno"), ("da ni", "Dani")],
+)
+def test_short_words_never_join_into_a_topic(said: str, topic: str) -> None:
+    assert not leaks_avoided_topic(f"Pues {said}, oye", (topic,))
+    assert leaks_avoided_topic(f"Lo de {topic.lower()}", (topic,), heard=(said,))

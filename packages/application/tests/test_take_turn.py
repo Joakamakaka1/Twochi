@@ -8,6 +8,7 @@ reaches the voice only as a topic the pet avoids.
 """
 
 import asyncio
+import logging
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -704,3 +705,23 @@ async def test_the_voice_hears_the_couples_local_zone_and_who_talks(
     assert voice.requests[0].setting == ChatSetting(
         timezone="Europe/Madrid", person_name="Alice", speaker_name="Bruno"
     )
+
+
+async def test_a_turn_over_its_latency_budget_is_kept_and_logged(
+    couples: Couples, db: PostgresDatabase, caplog: pytest.LogCaptureFixture
+) -> None:
+    couple = await couples.create()
+    slow = FakePetVoice(HELLO, latency_ms=13_000)
+
+    with caplog.at_level(logging.WARNING, logger="twochi_application.chat"):
+        result = await turn(
+            db, couple.actor(couple.bruno), couple.pet_of_alice.id, slow
+        )
+
+    assert result.fallback is None
+    assert result.turn.text == HELLO.text
+    assert [r.getMessage().split(":")[0] for r in caplog.records] == [
+        "pet turn over budget"
+    ]
+    # The log tells the numbers, never what was said.
+    assert HELLO.text not in caplog.text

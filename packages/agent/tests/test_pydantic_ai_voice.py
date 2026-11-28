@@ -16,8 +16,8 @@ from uuid import UUID
 
 import httpx2
 import pytest
-from twochi_agent.pydantic_ai_voice import PROMPT_VERSION, PydanticAiPetVoice
 
+from twochi_agent.pydantic_ai_voice import PROMPT_VERSION, PydanticAiPetVoice
 from twochi_application.ports import (
     ChatSetting,
     HistoryLine,
@@ -212,8 +212,9 @@ async def test_the_request_carries_the_prompt_in_layers_with_two_cache_points() 
     assert ficha["text"].endswith("</ficha>")
     assert ficha["cache_control"] == ONE_HOUR
     # Layer 3: the open conversation, text only; its first message joins the Ficha's
-    # user turn, as two user turns in a row are one for the API.
-    assert first["content"][-1]["text"] == "Hola"
+    # user turn, as two user turns in a row are one for the API. What the speaker
+    # said is data too.
+    assert first["content"][-1]["text"] == "<mensaje>Hola</mensaje>"
     assert body["messages"][1]["role"] == "assistant"
     assert text_of(body["messages"][1]) == "¡Hola, Bruno!"
     # Layers 4 and 5: the turn's context, then the message, last and from the user.
@@ -326,6 +327,35 @@ async def test_a_refusal_is_given_up_at_once() -> None:
     assert len(api.bodies) == 1
 
 
+async def test_a_refusal_with_partial_text_is_still_a_refusal() -> None:
+    refused = answer(
+        '{"emotion": "sad", "anim',
+        stop="refusal",
+        details={"type": "refusal", "category": "cyber", "explanation": "x"},
+    )
+    api = FakeAnthropic(refused, answer())
+
+    with pytest.raises(PetVoiceError) as failed:
+        await voice_on(api).reply(request(), deadline=DEADLINE)
+
+    assert failed.value.reason is VoiceFailure.REFUSED
+    assert len(api.bodies) == 1
+
+
+async def test_the_cost_of_an_unusable_answer_counts_when_the_next_one_is_kept() -> (
+    None
+):
+    unusable = answer("no soy json", usage={"input_tokens": 10, "output_tokens": 1500})
+    kept = answer(usage={"input_tokens": 10, "output_tokens": 20})
+
+    reply = await voice_on(FakeAnthropic(unusable, kept)).reply(
+        request(), deadline=DEADLINE
+    )
+
+    assert reply.usage.output_tokens == 1520
+    assert reply.usage.cost_usd == Decimal("0.01524")
+
+
 @pytest.mark.parametrize(
     "busy",
     [error(429, "rate_limit_error"), error(529, "overloaded_error")],
@@ -413,6 +443,26 @@ async def test_an_answer_with_a_fault_is_generated_again(bad_text: str) -> None:
         await voice_on(stubborn).reply(request(), deadline=DEADLINE)
     assert failed.value.reason is VoiceFailure.FAILED
     assert len(stubborn.bodies) == 2
+
+
+async def test_what_the_pet_said_before_does_not_count_as_said_by_the_speaker() -> None:
+    earlier = VoiceRequest(
+        pet=read_pet(PET, now=T0),
+        persona=PERSONA,
+        history=(
+            HistoryLine(MessageRole.USER, "¿Qué tal?"),
+            HistoryLine(MessageRole.PET, "Bien, aunque lo de su despido…"),
+        ),
+        message="¿Y eso?",
+        now=T0,
+        setting=ChatSetting("Europe/Madrid", "Alice", "Bruno"),
+    )
+    leaky = FakeAnthropic(answer({**GOOD, "text": "Pues su despido, ya sabes"}))
+
+    with pytest.raises(PetVoiceError):
+        await voice_on(leaky).reply(earlier, deadline=DEADLINE)
+
+    assert len(leaky.bodies) == 2
 
 
 async def test_what_the_speaker_said_themselves_is_no_fault() -> None:
