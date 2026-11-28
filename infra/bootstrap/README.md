@@ -70,7 +70,7 @@ Con tu usuario de administración, en otra terminal, fuera del alcance de la IA:
 ## Después del apply
 
 - En Cloudflare, los registros `NS` de `twochi` con los valores de `terraform output zone_name_servers` (TWO-14).
-- En GitHub, como secretos, para que los logs públicos los enmascaren (llevan el ID de la cuenta): `AWS_PLAN_ROLE_ARN`, `TF_STATE_BUCKET` y `TF_ARTIFACTS_BUCKET` en el repositorio, `AWS_APPLY_ROLE_ARN` en el entorno `prod`, y `AWS_BACKUP_ROLE_ARN` y `BACKUPS_BUCKET` en el entorno `backup`. Ese entorno lleva además `BACKUP_DB_PASSWORD`, que no sale de Terraform ([volcados de la base](../../docs/operaciones/restaurar-un-volcado.md)). Con ellos y la variable `SUPABASE_URL` (ver `infra/stack`), el `plan` de los PR y el despliegue en `main` dejan de saltarse.
+- En GitHub, como secretos, para que los logs públicos los enmascaren (llevan el ID de la cuenta): `AWS_PLAN_ROLE_ARN`, `TF_STATE_BUCKET` y `TF_ARTIFACTS_BUCKET` en el repositorio, `AWS_APPLY_ROLE_ARN` en el entorno `prod`, y `AWS_BACKUP_ROLE_ARN` y `BACKUPS_BUCKET` en el entorno `backup`. Ese entorno lleva además `BACKUP_DB_PASSWORD`, que no sale de Terraform ([volcados de la base](../../docs/operaciones/restaurar-un-volcado.md)). Los secretos del entorno `backup` y los tokens de Bitwarden los guarda el asistente de [secretos de despliegue](../../docs/operaciones/secretos-de-despliegue.md), que lee el ARN y el bucket de AWS sin mostrarlos. Con ellos y la variable `SUPABASE_URL` (ver `infra/stack`), el `plan` de los PR y el despliegue en `main` dejan de saltarse.
 
 ## Cambios posteriores
 
