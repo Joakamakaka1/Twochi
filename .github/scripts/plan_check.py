@@ -14,11 +14,12 @@ passes only when it comes from an `aws_iam_policy_document`, whose statements th
 does show and this script checks.
 
 Bootstrap legitimately allows a few actions on `*`, those with no resource to scope.
-`--allow-star FILE` takes them as a reviewed list, `{"Sid": ["service:Action", ...]}`:
-an Allow on `*` passes only if its Sid is listed and every action it names is listed
-under that Sid. `--root` names the Terraform root in the summary.
+`--allow-star FILE` takes them as a reviewed list, keyed by Sid, with the policies the
+statement may live in (document and the resource holding its JSON) and its actions:
+an Allow on `*` passes only in a listed policy, under a listed Sid, with listed actions.
+Keyed by Sid alone, a reviewed statement copied into another role's policy would pass.
 
-Usage: python plan_check.py PLAN_JSON [SUMMARY_MD] [--root DIR] [--allow-star FILE]
+Usage: python plan_check.py PLAN_JSON [SUMMARY_MD] [--allow-star FILE]
 """
 
 import argparse
@@ -28,10 +29,27 @@ import sys
 from collections.abc import Iterator, Mapping
 from pathlib import Path
 from types import MappingProxyType
-from typing import Any, cast
+from typing import Any, NamedTuple, cast
 
 type Json = dict[str, Any]
-type Reviewed = Mapping[str, frozenset[str]]
+
+
+class ReviewedAllow(NamedTuple):
+    policies: frozenset[str]
+    actions: frozenset[str]
+
+
+class Statement(NamedTuple):
+    """The fields the `*` guards read, the same for policy JSON and documents."""
+
+    effect: object
+    actions: object
+    not_actions: object
+    resources: object
+    not_resources: object
+
+
+type Reviewed = Mapping[str, ReviewedAllow]
 
 NOTHING_REVIEWED: Reviewed = MappingProxyType({})
 
@@ -64,21 +82,23 @@ def _allows_everything(
     return "*" in _as_list(resources) or bool(_as_list(not_resources))
 
 
-def _wide_allow_message(
-    address: str,
-    name: object,
-    statement: tuple[object, object, object, object],
-    reviewed: Reviewed,
+def _wide_allow_violation(
+    address: str, name: object, statement: Statement, reviewed: Reviewed
 ) -> str | None:
-    """Why an Allow on `*` fails, or None when it is narrow or on the reviewed list."""
-    effect, actions, resources, not_resources = statement
-    if not _allows_everything(effect, resources, not_resources):
+    if not _allows_everything(
+        statement.effect, statement.resources, statement.not_resources
+    ):
         return None
     listed = reviewed.get(name) if isinstance(name, str) else None
-    named = {str(action) for action in _as_list(actions)}
-    if listed is None or not named or _as_list(not_resources):
+    named = {str(action) for action in _as_list(statement.actions)}
+    if (
+        listed is None
+        or INDEX.sub("", address) not in listed.policies
+        or not named
+        or _as_list(statement.not_resources)
+    ):
         return f"{address}: statement {name} allows `*` as resource."
-    extra = sorted(named - listed)
+    extra = sorted(named - listed.actions)
     if not extra:
         return None
     return (
@@ -87,24 +107,24 @@ def _wide_allow_message(
     )
 
 
-def _denies_everything(
-    effect: object, not_actions: object, resources: object, not_resources: object
-) -> bool:
-    """A Deny that inverts its actions over every resource denies almost everything.
-
-    A condition does not save it: a condition that is nearly always true would break
-    every deploy just the same, as the old LeaveDetectionAlone did (TWO-25).
-    """
-    if _is_allow(effect) or not _as_list(not_actions):
-        return False
-    return "*" in _as_list(resources) or bool(_as_list(not_resources))
-
-
-def _deny_message(address: str, name: object) -> str:
-    return (
-        f"{address}: statement {name} denies every action but its NotAction "
-        "on every resource."
+def _statement_violations(
+    address: str, name: object, statement: Statement, reviewed: Reviewed
+) -> Iterator[str]:
+    wide = _wide_allow_violation(address, name, statement, reviewed)
+    if wide:
+        yield wide
+    # A Deny that inverts its actions over every resource denies almost everything. A
+    # condition does not save it: one nearly always true breaks every deploy the same,
+    # as the old LeaveDetectionAlone did (TWO-25).
+    every_resource = "*" in _as_list(statement.resources) or bool(
+        _as_list(statement.not_resources)
     )
+    inverted = bool(_as_list(statement.not_actions))
+    if not _is_allow(statement.effect) and inverted and every_resource:
+        yield (
+            f"{address}: statement {name} denies every action but its NotAction "
+            "on every resource."
+        )
 
 
 def _json_principal_is_open(principal: object) -> bool:
@@ -128,26 +148,14 @@ def json_policy_violations(
     statements = cast("list[Json]", _as_list(document.get("Statement")))
     for index, statement in enumerate(statements):
         name = statement.get("Sid") or index
-        wide = _wide_allow_message(
-            address,
-            name,
-            (
-                statement.get("Effect"),
-                statement.get("Action"),
-                statement.get("Resource"),
-                statement.get("NotResource"),
-            ),
-            reviewed,
-        )
-        if wide:
-            found.append(wide)
-        if _denies_everything(
+        fields = Statement(
             statement.get("Effect"),
+            statement.get("Action"),
             statement.get("NotAction"),
             statement.get("Resource"),
             statement.get("NotResource"),
-        ):
-            found.append(_deny_message(address, name))
+        )
+        found.extend(_statement_violations(address, name, fields, reviewed))
         open_principal = _json_principal_is_open(statement.get("Principal"))
         if (
             _is_allow(statement.get("Effect"))
@@ -166,26 +174,14 @@ def document_violations(
     found: list[str] = []
     for index, statement in enumerate(statements):
         name = statement.get("sid") or index
-        wide = _wide_allow_message(
-            address,
-            name,
-            (
-                statement.get("effect"),
-                statement.get("actions"),
-                statement.get("resources"),
-                statement.get("not_resources"),
-            ),
-            reviewed,
-        )
-        if wide:
-            found.append(wide)
-        if _denies_everything(
+        fields = Statement(
             statement.get("effect"),
+            statement.get("actions"),
             statement.get("not_actions"),
             statement.get("resources"),
             statement.get("not_resources"),
-        ):
-            found.append(_deny_message(address, name))
+        )
+        found.extend(_statement_violations(address, name, fields, reviewed))
         principals = cast("list[Json]", _as_list(statement.get("principals")))
         open_principal = any(
             principal.get("type") == "*"
@@ -350,7 +346,7 @@ SYMBOLS = {
 }
 
 
-def summary(plan: Json, broken: list[str], root: str = "infra/stack") -> str:
+def summary(plan: Json, broken: list[str]) -> str:
     """Markdown for the PR: totals, each change with its symbol and the guards."""
     rows: list[tuple[str, str]] = []
     add = change = destroy = 0
@@ -362,7 +358,7 @@ def summary(plan: Json, broken: list[str], root: str = "infra/stack") -> str:
         change += actions == ("update",)
         destroy += "delete" in actions
         rows.append((SYMBOLS[actions], str(entry["address"])))
-    lines = [f"### `terraform plan` · {root}", ""]
+    lines = ["### `terraform plan` · infra/stack", ""]
     if rows:
         lines += [f"**{add} to add, {change} to change, {destroy} to destroy.**", ""]
         lines += ["| | Resource |", "| --- | --- |"]
@@ -381,16 +377,20 @@ def summary(plan: Json, broken: list[str], root: str = "infra/stack") -> str:
 
 
 def read_reviewed(path: Path) -> Reviewed:
-    """The reviewed list of Allow statements on `*`: Sid to its allowed actions."""
-    raw = cast("dict[str, list[str]]", json.loads(path.read_text(encoding="utf-8")))
-    return {sid: frozenset(actions) for sid, actions in raw.items()}
+    raw = cast("dict[str, Json]", json.loads(path.read_text(encoding="utf-8")))
+    return {
+        sid: ReviewedAllow(
+            frozenset(cast("list[str]", entry["policies"])),
+            frozenset(cast("list[str]", entry["actions"])),
+        )
+        for sid, entry in raw.items()
+    }
 
 
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(prog="plan_check.py")
     parser.add_argument("plan", type=Path)
     parser.add_argument("summary", type=Path, nargs="?")
-    parser.add_argument("--root", default="infra/stack")
     parser.add_argument("--allow-star", type=Path)
     args = parser.parse_args(argv[1:])
     plan = cast("Json", json.loads(cast("Path", args.plan).read_text(encoding="utf-8")))
@@ -399,7 +399,7 @@ def main(argv: list[str]) -> int:
     broken = violations(plan, reviewed)
     summary_path = cast("Path | None", args.summary)
     if summary_path:
-        summary_path.write_text(summary(plan, broken, str(args.root)), encoding="utf-8")
+        summary_path.write_text(summary(plan, broken), encoding="utf-8")
     for message in broken:
         sys.stdout.write(f"::error title=plan guard::{message}\n")
     if not broken:

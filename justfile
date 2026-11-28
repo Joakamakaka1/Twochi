@@ -92,12 +92,13 @@ smoke-edge:
 
 # No PR runs it, since twochi-plan cannot read bootstrap's state (TWO-25). Allow on `*`
 # passes only as listed in infra/bootstrap/plan-guard-allow.json. Needs an admin session
-# and the `init` of infra/bootstrap/README.md. It leaves bootstrap.tfplan to apply, or
-# deletes it when a guard fails, and always deletes the plan's JSON (alerts email).
+# and the `init` of infra/bootstrap/README.md. It leaves bootstrap.tfplan to apply only
+# when the plan passes the guards, and always deletes the plan's JSON (alerts email).
 # Bootstrap's plan under the stack's IAM guards, before every manual apply.
 bootstrap-plan:
+    rm -f infra/bootstrap/bootstrap.tfplan
     terraform -chdir=infra/bootstrap plan -input=false -out=bootstrap.tfplan
-    json=infra/bootstrap/.terraform/bootstrap-plan.json && trap 'rm -f "$json"' EXIT && terraform -chdir=infra/bootstrap show -json bootstrap.tfplan > "$json" && uv run --locked python .github/scripts/plan_check.py "$json" --root infra/bootstrap --allow-star infra/bootstrap/plan-guard-allow.json || { rm -f infra/bootstrap/bootstrap.tfplan; echo "bootstrap.tfplan deleted: fix the guards and plan again." >&2; exit 1; }
+    json=infra/bootstrap/.terraform/bootstrap-plan.json && trap 'rm -f "$json"' EXIT && terraform -chdir=infra/bootstrap show -json bootstrap.tfplan > "$json" && uv run --locked python .github/scripts/plan_check.py "$json" --allow-star infra/bootstrap/plan-guard-allow.json || { rm -f infra/bootstrap/bootstrap.tfplan; echo "bootstrap.tfplan deleted: fix the guards and plan again." >&2; exit 1; }
 
 # allowed for what a deploy does, explicitDeny for what must stay denied (TWO-25). Needs
 # an admin session; it writes nothing. The table masks the account id, for a PR.

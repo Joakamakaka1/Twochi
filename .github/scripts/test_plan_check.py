@@ -3,7 +3,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from plan_check import main, summary, violations
+from plan_check import ReviewedAllow, main, read_reviewed, summary, violations
 
 type Json = dict[str, Any]
 
@@ -409,10 +409,32 @@ OLD_DETECTION_DENY = {
     "NotAction": ["guardduty:Get*", "guardduty:List*", "guardduty:Describe*"],
     "Resource": "*",
 }
+# As infra/bootstrap/role_apply.tf has it since PR #10: every GuardDuty write, by verb.
 CURRENT_DETECTION_DENY = {
     "Sid": "LeaveDetectionAlone",
     "Effect": "Deny",
-    "Action": ["guardduty:Disable*", "guardduty:Delete*", "guardduty:Update*"],
+    "Action": [
+        f"guardduty:{verb}*"
+        for verb in (
+            "Accept",
+            "Archive",
+            "Associate",
+            "Create",
+            "Decline",
+            "Delete",
+            "Disable",
+            "Disassociate",
+            "Enable",
+            "Invite",
+            "Send",
+            "Start",
+            "Stop",
+            "Tag",
+            "Unarchive",
+            "Untag",
+            "Update",
+        )
+    ],
     "Resource": "*",
 }
 
@@ -513,19 +535,22 @@ def test_fails_inverted_deny_in_policy_document_with_not_resources() -> None:
 
 # Bootstrap's reviewed Allow statements on `*`: actions with no resource to scope.
 REVIEWED = {
-    "CreateWithoutResource": frozenset({"acm:RequestCertificate", "route53:GetChange"})
+    "CreateWithoutResource": ReviewedAllow(
+        frozenset(
+            {"data.aws_iam_policy_document.apply_stack", "aws_iam_role_policy.api"}
+        ),
+        frozenset({"acm:RequestCertificate", "route53:GetChange"}),
+    )
+}
+REVIEWED_STATEMENT = {
+    "Sid": "CreateWithoutResource",
+    "Effect": "Allow",
+    "Action": ["route53:GetChange"],
+    "Resource": "*",
 }
 
 
 def test_passes_reviewed_allow_on_everything_in_json_and_document() -> None:
-    text = policy(
-        {
-            "Sid": "CreateWithoutResource",
-            "Effect": "Allow",
-            "Action": ["route53:GetChange"],
-            "Resource": "*",
-        }
-    )
     document = {
         "address": "data.aws_iam_policy_document.apply_stack",
         "mode": "data",
@@ -541,17 +566,26 @@ def test_passes_reviewed_allow_on_everything_in_json_and_document() -> None:
             ]
         },
     }
-    assert violations(plan(role_policy(text), prior=[document]), REVIEWED) == []
+    reviewed_plan = plan(role_policy(policy(REVIEWED_STATEMENT)), prior=[document])
+    assert violations(reviewed_plan, REVIEWED) == []
+
+
+def test_fails_reviewed_statement_copied_into_another_policy() -> None:
+    other = change(
+        "aws_iam_role_policy.plan",
+        "aws_iam_role_policy",
+        ["create"],
+        after={"policy": policy(REVIEWED_STATEMENT)},
+    )
+    assert violations(plan(other), REVIEWED) == [
+        "aws_iam_role_policy.plan: statement CreateWithoutResource allows `*` as "
+        "resource."
+    ]
 
 
 def test_fails_reviewed_sid_with_an_action_out_of_the_list() -> None:
     text = policy(
-        {
-            "Sid": "CreateWithoutResource",
-            "Effect": "Allow",
-            "Action": ["route53:GetChange", "s3:GetObject"],
-            "Resource": "*",
-        }
+        {**REVIEWED_STATEMENT, "Action": ["route53:GetChange", "s3:GetObject"]}
     )
     assert violations(plan(role_policy(text)), REVIEWED) == [
         "aws_iam_role_policy.api: statement CreateWithoutResource allows `*` as "
@@ -562,12 +596,7 @@ def test_fails_reviewed_sid_with_an_action_out_of_the_list() -> None:
 @pytest.mark.parametrize(
     "statement",
     [
-        {
-            "Sid": "Other",
-            "Effect": "Allow",
-            "Action": "route53:GetChange",
-            "Resource": "*",
-        },
+        {**REVIEWED_STATEMENT, "Sid": "Other"},
         {"Effect": "Allow", "Action": "route53:GetChange", "Resource": "*"},
         {"Sid": "CreateWithoutResource", "NotAction": "s3:*", "Resource": "*"},
         {
@@ -581,37 +610,40 @@ def test_fails_allow_on_everything_the_list_does_not_cover(statement: Json) -> N
     assert len(violations(plan(role_policy(policy(statement))), REVIEWED)) == 1
 
 
-def test_main_reads_the_reviewed_list_and_names_the_root(tmp_path: Path) -> None:
-    text = policy(
-        {
-            "Sid": "CreateWithoutResource",
-            "Effect": "Allow",
-            "Action": "route53:GetChange",
-            "Resource": "*",
-        }
-    )
+def test_main_reads_the_reviewed_list(tmp_path: Path) -> None:
     plan_path = tmp_path / "plan.json"
-    plan_path.write_text(json.dumps(plan(role_policy(text))), encoding="utf-8")
+    plan_path.write_text(
+        json.dumps(plan(role_policy(policy(REVIEWED_STATEMENT)))), encoding="utf-8"
+    )
     allow_path = tmp_path / "allow.json"
     allow_path.write_text(
-        json.dumps({"CreateWithoutResource": ["route53:GetChange"]}), encoding="utf-8"
+        json.dumps(
+            {
+                "CreateWithoutResource": {
+                    "policies": ["aws_iam_role_policy.api"],
+                    "actions": ["route53:GetChange"],
+                }
+            }
+        ),
+        encoding="utf-8",
     )
-    summary_path = tmp_path / "summary.md"
-    args = [str(plan_path), str(summary_path), "--root", "infra/bootstrap"]
-    assert main(["plan_check.py", *args]) == 1
-    assert main(["plan_check.py", *args, "--allow-star", str(allow_path)]) == 0
-    assert "· infra/bootstrap" in summary_path.read_text(encoding="utf-8")
+    assert main(["plan_check.py", str(plan_path)]) == 1
+    assert main(["plan_check.py", str(plan_path), "--allow-star", str(allow_path)]) == 0
 
 
 def test_bootstrap_reviewed_list_is_valid() -> None:
     path = Path(__file__).parents[2] / "infra/bootstrap/plan-guard-allow.json"
-    reviewed = json.loads(path.read_text(encoding="utf-8"))
+    reviewed = read_reviewed(path)
     assert set(reviewed) == {
         "ReadStackServices",
         "CreateWithoutResource",
         "ShadowScreening",
     }
-    assert all(
-        isinstance(actions, list) and actions and all(":" in a for a in actions)
-        for actions in reviewed.values()
-    )
+    for entry in reviewed.values():
+        assert entry.policies
+        assert all(
+            address.split(".")[0] in {"data", "aws_iam_policy", "aws_iam_role_policy"}
+            for address in entry.policies
+        )
+        assert entry.actions
+        assert all(":" in action for action in entry.actions)

@@ -1,52 +1,70 @@
 {
-  "ReadStackServices": [
-    "access-analyzer:Get*",
-    "access-analyzer:List*",
-    "acm:Describe*",
-    "acm:Get*",
-    "acm:List*",
-    "apigateway:GET",
-    "budgets:Describe*",
-    "budgets:ListTagsForResource",
-    "budgets:ViewBudget",
-    "cloudfront:Describe*",
-    "cloudfront:Get*",
-    "cloudfront:List*",
-    "cloudwatch:Describe*",
-    "cloudwatch:Get*",
-    "cloudwatch:List*",
-    "events:Describe*",
-    "events:List*",
-    "iam:Get*",
-    "iam:List*",
-    "lambda:Get*",
-    "lambda:List*",
-    "logs:Describe*",
-    "logs:ListTagsForResource",
-    "logs:ListTagsLogGroup",
-    "route53:Get*",
-    "route53:List*",
-    "s3:Get*",
-    "s3:List*",
-    "scheduler:Get*",
-    "scheduler:List*",
-    "sns:Get*",
-    "sns:List*",
-    "sqs:Get*",
-    "sqs:List*",
-    "ssm:DescribeParameters",
-    "ssm:ListTagsForResource",
-    "tag:GetResources",
-    "wafv2:Describe*",
-    "wafv2:Get*",
-    "wafv2:List*"
-  ],
-  "CreateWithoutResource": [
-    "acm:RequestCertificate",
-    "lambda:CreateEventSourceMapping",
-    "route53:GetChange"
-  ],
-  "ShadowScreening": [
-    "bedrock:InvokeGuardrailChecks"
-  ]
+  "ReadStackServices": {
+    "policies": [
+      "data.aws_iam_policy_document.ci_read",
+      "aws_iam_policy.ci_read"
+    ],
+    "actions": [
+      "access-analyzer:Get*",
+      "access-analyzer:List*",
+      "acm:Describe*",
+      "acm:Get*",
+      "acm:List*",
+      "apigateway:GET",
+      "budgets:Describe*",
+      "budgets:ListTagsForResource",
+      "budgets:ViewBudget",
+      "cloudfront:Describe*",
+      "cloudfront:Get*",
+      "cloudfront:List*",
+      "cloudwatch:Describe*",
+      "cloudwatch:Get*",
+      "cloudwatch:List*",
+      "events:Describe*",
+      "events:List*",
+      "iam:Get*",
+      "iam:List*",
+      "lambda:Get*",
+      "lambda:List*",
+      "logs:Describe*",
+      "logs:ListTagsForResource",
+      "logs:ListTagsLogGroup",
+      "route53:Get*",
+      "route53:List*",
+      "s3:Get*",
+      "s3:List*",
+      "scheduler:Get*",
+      "scheduler:List*",
+      "sns:Get*",
+      "sns:List*",
+      "sqs:Get*",
+      "sqs:List*",
+      "ssm:DescribeParameters",
+      "ssm:ListTagsForResource",
+      "tag:GetResources",
+      "wafv2:Describe*",
+      "wafv2:Get*",
+      "wafv2:List*"
+    ]
+  },
+  "CreateWithoutResource": {
+    "policies": [
+      "data.aws_iam_policy_document.apply_stack",
+      "aws_iam_role_policy.apply_stack"
+    ],
+    "actions": [
+      "acm:RequestCertificate",
+      "lambda:CreateEventSourceMapping",
+      "route53:GetChange"
+    ]
+  },
+  "ShadowScreening": {
+    "policies": [
+      "data.aws_iam_policy_document.workload_boundary",
+      "aws_iam_policy.workload_boundary"
+    ],
+    "actions": [
+      "bedrock:InvokeGuardrailChecks"
+    ]
+  }
 }

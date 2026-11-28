@@ -3,8 +3,8 @@
 The first deploy failed on an explicit deny that no plan showed (TWO-25), so after
 every bootstrap apply this asks the simulator, for the role as it is in the account,
 the actions a deploy needs and a few that must stay denied. It prints a Markdown
-table, with the account id masked so the table can go in a PR, and exits 1 when any
-answer is not the expected one.
+table and exits 1 when any answer is not the expected one. Every account id in its
+output is masked, policy ARNs and AWS errors included, so it can go in a PR.
 
 It runs with an admin session (`aws login`): it reads the account with STS and calls
 `iam:SimulatePrincipalPolicy`, which writes nothing. The simulator weighs the role's
@@ -14,6 +14,7 @@ with the real shape, since the policies match them by pattern.
 """
 
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -25,6 +26,7 @@ type Json = dict[str, Any]
 type Aws = Callable[[Sequence[str]], Json]
 
 ROLE = "twochi-apply"
+ACCOUNT_ID = re.compile(r"\b\d{12}\b")
 ALLOWED, DENIED = "allowed", "explicitDeny"
 ACCOUNT = "{account}"
 STATE = f"arn:aws:s3:::twochi-tfstate-{ACCOUNT}"
@@ -39,7 +41,8 @@ class Case:
     action: str
     resource: str
     expected: str
-    # IAM and CloudFront are global: their requests go to us-east-1.
+    # IAM's and CloudFront's own APIs are global, in us-east-1; PassRole is checked
+    # in the request of the service that takes the role.
     region: str = "eu-west-1"
     context: tuple[tuple[str, str], ...] = ()
 
@@ -49,6 +52,7 @@ CASES = (
     Case("s3:PutObject", f"{ARTIFACTS}/api/verify.zip", ALLOWED),
     Case("s3:GetObject", f"{ARTIFACTS}/api/verify.zip", ALLOWED),
     Case("s3:ListBucket", ARTIFACTS, ALLOWED),
+    Case("s3:ListBucket", STATE, ALLOWED),
     Case("s3:GetObject", f"{STATE}/stack/terraform.tfstate", ALLOWED),
     Case("s3:PutObject", f"{STATE}/stack/terraform.tfstate", ALLOWED),
     Case("s3:PutObject", f"{STATE}/stack/terraform.tfstate.tflock", ALLOWED),
@@ -67,7 +71,6 @@ CASES = (
         "iam:PassRole",
         WORKLOAD_ROLE,
         ALLOWED,
-        region="us-east-1",
         context=(("iam:PassedToService", "lambda.amazonaws.com"),),
     ),
     Case(
@@ -89,7 +92,6 @@ CASES = (
 
 
 def aws_cli(args: Sequence[str]) -> Json:
-    """Run `aws ARGS` and parse its JSON output."""
     executable = shutil.which("aws")
     if executable is None:
         raise subprocess.CalledProcessError(127, "aws", stderr="aws CLI not on PATH.")
@@ -131,15 +133,18 @@ def _row(case: Case, account: str, aws: Aws) -> tuple[str, ...]:
     if missing:
         notes += f" (missing context: {', '.join(missing)})"
     verdict = "OK" if decision == case.expected else "FAIL"
-    resource = case.resource.format(account="<account>")
     return (
         f"`{case.action}`",
-        f"`{resource}`",
+        f"`{case.resource.format(account=account)}`",
         case.expected,
         decision,
         notes,
         verdict,
     )
+
+
+def _masked(text: str) -> str:
+    return ACCOUNT_ID.sub("<account>", text)
 
 
 def _table(rows: Sequence[tuple[str, ...]]) -> str:
@@ -157,10 +162,12 @@ def main(*, aws: Aws = aws_cli) -> int:
         account = str(aws(["sts", "get-caller-identity"])["Account"])
         rows = [_row(case, account, aws) for case in CASES]
     except subprocess.CalledProcessError as error:
-        detail = str(error.stderr or "").strip() or str(error)
-        sys.stderr.write(f"aws failed: {detail}\n")
+        # Never the command line: it carries the role ARN, and so the account id.
+        detail = str(error.stderr or "").strip() or f"exit status {error.returncode}"
+        sys.stderr.write(f"aws failed: {_masked(detail)}\n")
         return 1
-    sys.stdout.write(f"`{ROLE}` in IAM's policy simulator.\n\n{_table(rows)}\n")
+    table = _masked(_table(rows))
+    sys.stdout.write(f"`{ROLE}` in IAM's policy simulator.\n\n{table}\n")
     return 1 if any(row[-1] == "FAIL" for row in rows) else 0
 
 

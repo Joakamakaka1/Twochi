@@ -16,6 +16,7 @@ from bootstrap_verify import CASES, main
 type Json = dict[str, Any]
 
 ACCOUNT = "123456789012"
+CI_READ_ARN = f"arn:aws:iam::{ACCOUNT}:policy/twochi-ci-read"
 DENIED_BY_TODAY = {
     "guardduty:DisableDetector",
     "s3:PutBucketPolicy",
@@ -52,7 +53,11 @@ def simulator(
                     "EvalActionName": action,
                     "EvalResourceName": resource,
                     "EvalDecision": decision,
-                    "MatchedStatements": [{"SourcePolicyId": "twochi-apply-stack"}],
+                    "MatchedStatements": [
+                        {"SourcePolicyId": "twochi-apply-stack"},
+                        # A managed policy may come back as its ARN, account included.
+                        {"SourcePolicyId": CI_READ_ARN},
+                    ],
                     "MissingContextValues": [],
                 }
             ]
@@ -118,3 +123,19 @@ def test_fails_cleanly_when_the_cli_fails(capsys: pytest.CaptureFixture[str]) ->
 
     assert main(aws=expired) == 1
     assert "session has expired" in capsys.readouterr().err
+
+
+def test_masks_the_account_in_aws_errors(capsys: pytest.CaptureFixture[str]) -> None:
+    def denied(args: Sequence[str]) -> Json:
+        if list(args[:2]) == ["sts", "get-caller-identity"]:
+            return {"Account": ACCOUNT}
+        raise subprocess.CalledProcessError(
+            254,
+            ["aws", *args],
+            stderr=f"User: arn:aws:iam::{ACCOUNT}:user/admin is not authorized",
+        )
+
+    assert main(aws=denied) == 1
+    err = capsys.readouterr().err
+    assert "is not authorized" in err
+    assert ACCOUNT not in err
