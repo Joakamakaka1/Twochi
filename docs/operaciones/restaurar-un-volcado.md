@@ -4,7 +4,9 @@ El workflow `backup` vuelca la base de producción cada día a las 03:17 UTC en 
 
 ## Puesta en marcha
 
-Una sola vez, cuando la migración `20261122000600_add_backup_role.sql` ya esté en producción (TWO-32). Hasta entonces, el volcado diario falla en rojo cada día.
+Una sola vez, cuando la migración `20261122000600_add_backup_role.sql` ya esté en producción (TWO-32). Hasta entonces, `backup.yml` sigue deshabilitado.
+
+Los pasos 1, 3 y 4 los hace el asistente de [secretos de despliegue](secretos-de-despliegue.md), que puede ir antes que TWO-32. Si ya lo pasaste, quedan el paso 2, `gh workflow enable backup.yml --repo Joakamakaka1/Twochi` y el paso 5.
 
 1. Tú: crea en Bitwarden, en `twochi-prod`, el secreto `BACKUP_DB_PASSWORD` con una contraseña generada.
 2. Tú: ponla en la base. Conéctate como `postgres` y usa `\password`, que calcula el hash en tu máquina: la contraseña no queda en el historial del editor SQL de Supabase ni en los logs de Postgres. El host del pooler sale del panel (Connect, «Session pooler»), y `psql` te pide la contraseña de `postgres` y después la nueva dos veces.
