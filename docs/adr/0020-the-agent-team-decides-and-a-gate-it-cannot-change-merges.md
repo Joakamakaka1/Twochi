@@ -1,0 +1,57 @@
+# 0020. El equipo de agentes decide lo reversible y fusiona tras una puerta que no puede cambiar
+
+- Estado: aceptada
+- Fecha: 2026-11-29
+- Cambia el [ADR 0014](0014-game-first-care-is-v1-and-the-ai-merges.md) («Quién fusiona» y «Con qué se trabaja») y la sección «Quién fusiona» de `docs/agents/issue-tracker.md`. Lo que afloja una aprobación entra en vigor solo cuando la puerta de este ADR funciona y se ha probado; hasta entonces sigue valiendo el ADR 0014 tal cual
+
+## Contexto
+
+La revisión del 28 de noviembre (estudio «equipo CEO, orquestador y developers», pestaña «Validación 13») midió cuatro días de trabajo en este repositorio:
+
+- La persona entró 3,4 veces por cada commit fusionado con mensajes y comandos (5,9 contando preguntas, planes y permisos). Solo 2 de 39 sesiones terminaron sin ella.
+- Un tercio de esas entradas era evitable: 22 comandos para lanzar skills de Pocock reservadas a la persona, 16 relevos entre sesiones, 28 confirmaciones rutinarias (14 para activar Auto-fix) y 28 vistos buenos a push, PR o fusión que pedían las instrucciones del agente.
+- La puerta de fusión tiene dos huecos. El check `ci-ok` sale de `ci.yml`, que corre con el evento `pull_request`, y en ese evento GitHub ejecuta el workflow tal como queda en el PR: el script de `flujo` se lee de la rama base, pero el propio PR puede cambiar el workflow que lo llama o el job que suma los resultados. Y el agente actúa con la cuenta del dueño (`gh` autenticado con `repo` y `workflow`), que puede cambiar el ruleset.
+
+## Decisión
+
+Decidido por la persona el 29 de noviembre, respondiendo a las preguntas del apartado 8 de ese informe y a tres más sobre la identidad del agente.
+
+### Las skills de Pocock las sigue el agente
+
+El orquestador y los developers ejecutan las skills de Pocock reservadas a la persona leyendo su `SKILL.md` instalado y siguiéndolo, sin invocarlas, como hace el propio autor en su skill `chief-of-staff`. Los archivos instalados no se editan. La persona entra en una sola sesión por épica: responde a la entrevista, confirma las costuras de test y aprueba el desglose. No teclea comandos.
+
+### Decide y deja constancia
+
+Lo reversible lo decide el agente y lo anota en el apartado «Decisiones» del PR: enfoque, nombres, estructura, empujar su rama, abrir el PR, activar Auto-fix y archivar la sesión. Cuando dos lecturas del ticket dan trabajo materialmente distinto, el developer pregunta al orquestador, no a la persona. A la persona llega siempre lo irreversible, lo que cuesta dinero, producción y los controles, y el qué o el porqué de producto que la spec no cubre, agrupado en la frontera de fase.
+
+### Tamaños con pasos proporcionales
+
+Tres tamaños (trivial, normal y complejo) y dos marcas que se suman a cualquiera: «delicado» y «control». El orquestador clasifica antes de empezar con señales comprobables; el developer solo puede subir la clase; un check desde la rama base la recalcula sobre el diff y falla si lo calculado supera lo declarado. Trivial y normal no pasan por entrevista, spec ni tickets, ni por plan aprobado: el plan va en el PR. Los umbrales y la matriz de pasos viven en la configuración del agente del proyecto.
+
+### La aprobación de la persona, solo en la lista de controles
+
+La persona aprueba todo PR que toque la lista de controles: workflows de CI, scripts de checks, configuración del agente, gestión de secretos, IAM y tests de oráculo. Se exige con `CODEOWNERS` sobre esa lista y la revisión de code owners en el ruleset. Los tests nuevos son libres. Un check desde la rama base falla si el PR borra o modifica tests o snapshots existentes, añade un skip o baja un umbral, salvo que el ticket aprobado declare ese cambio de comportamiento. Otro falla con dependencias nuevas que el ticket no declare o con scripts de instalación.
+
+Riesgo aceptado: un test debilitado dentro de un ticket que sí declara el cambio solo lo ve el revisor.
+
+### Identidad propia del agente
+
+El agente actúa en GitHub como una GitHub App propia, con permisos de contenidos, pull requests, checks y workflows, sin Administration. Con Workflows puede empujar ramas que cambian `.github/workflows/`; su fusión espera a la persona porque están en la lista de controles. Riesgo aceptado: un workflow de una rama corre antes de la revisión con los secretos del repositorio que no protege un entorno.
+
+Cuando la App funcione, la sesión de `gh` del dueño se cierra en la máquina donde trabajan los agentes. La persona administra el repositorio, el ruleset y sus aprobaciones desde la web.
+
+### Escalado a Fable
+
+Dos escalados a Fable 5.2 por épica sin preguntar, sin créditos de pago: se cortan al llegar al tope semanal de Fable del plan. Cada escalado queda anotado. Si el arnés no deja al orquestador lanzar Fable sin el clic de la persona, el escalado sigue pasando por ella y se cuenta.
+
+### Con qué se trabaja
+
+La escalera de modelos del estudio sustituye a «Opus por defecto» del ADR 0014: orquestador Opus 5.5 high, developers Sonnet 5.5 high, Haiku 5.5 para buscar y resumir, Fable 5.2 high como escalado.
+
+## Consecuencias
+
+- Orden de seguridad: primero la identidad del agente, la puerta desde la rama base, `CODEOWNERS` y el ruleset, probados con un PR que toca un control y no se puede fusionar sin la persona. Solo después se retiran sus aprobaciones fuera de la lista de controles.
+- Las entradas de la persona se cuentan solas desde las transcripciones locales, y una causa evitable que se repite abre un punto de retro. Cada cambio de skill o de instrucciones cita el recuento que lo motiva.
+- La regla «decide y deja constancia» solo vale si alguien lee la constancia: por eso va en el cuerpo del PR, que el revisor lee siempre.
+- Una cuenta personal de GitHub no tiene reglas por ruta ni workflows obligatorios: la puerta se apoya en un check que el PR no puede cambiar y en `CODEOWNERS`.
+- Lo que no cambia del ADR 0014: el juego primero, el carril de despliegue, el squash de uno en uno sin auto-merge, producción solo por el pipeline con el clic de una persona y los ajustes de permisos de Claude Code en manos de la persona.
