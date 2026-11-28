@@ -85,6 +85,19 @@
   pointer-events: none;
 }
 
+/* The way into the chat, at the foot of the stage, below the pet. */
+.talk {
+  --button-fill: var(--color-surface);
+  --button-edge: var(--color-primary-edge);
+  position: absolute;
+  bottom: var(--space-3);
+  left: 50%;
+  min-height: var(--tap-size-small);
+  padding: var(--space-2) var(--space-4);
+  font-size: var(--text-sm);
+  translate: -50% 0;
+}
+
 .failure {
   display: flex;
   align-items: center;

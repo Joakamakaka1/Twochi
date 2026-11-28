@@ -10,6 +10,8 @@ export interface StageDriver {
   attach: (scene: PetSceneHandle | null) => void;
   rest: (animation: Animation) => void;
   react: (action: CareAction, result: CareActionResult) => void;
+  /** A chat turn's clip, played as a reaction: the pet answers, then rests again. */
+  perform: (animation: Animation) => void;
   /**
    * A tickle on the figure: a giggle, which the next tickle starts again and the answer
    * to the burst's petting does not cut.
@@ -53,6 +55,11 @@ export function createStageDriver(): StageDriver {
       if (now < gigglingUntil && quietDuringTickles(action, result)) return;
       gigglingUntil = 0;
       apply(react(stage, reactionAnimation(action, result), now));
+    },
+    perform: (animation) => {
+      if (stage === null) return;
+      gigglingUntil = 0;
+      apply(react(stage, animation, Date.now()));
     },
     tickle: () => {
       if (stage === null) return;

@@ -2,11 +2,13 @@ import { texts } from "../../shared";
 import { homeHeadline } from "./home";
 import styles from "./HomeScreen.module.css";
 import { PetHome } from "./PetHome";
+import type { ChatSlot } from "./PetHome";
 import { useHome } from "./useHome";
 
-export function HomeScreen() {
+/** Casa; `chat` draws the chat over it, composed in app as the features never import each other. */
+export function HomeScreen({ chat }: { chat?: ChatSlot }) {
   const home = useHome();
-  if (home.data !== undefined && home.data.pet !== null) return <PetHome pet={home.data.pet} />;
+  if (home.data !== undefined && home.data.pet !== null) return <PetHome pet={home.data.pet} chat={chat} />;
   return (
     <div className={styles.notice}>
       {home.data !== undefined ? (

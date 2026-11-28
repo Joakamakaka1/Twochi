@@ -30,6 +30,14 @@ export type TraitAction = Schemas["TraitAction"];
 export type TraitCategory = Schemas["TraitCategory"];
 export type TraitChange = Schemas["TraitChangeIn"];
 export type NewTraitBody = Schemas["TraitIn"];
+// The chat: the pet's clips and emotions (one list, from the engine), a turn and the
+// open conversation.
+export type Animation = Schemas["Animation"];
+export type Emotion = Schemas["Emotion"];
+export type Turn = Schemas["TurnOut"];
+export type TurnBody = Schemas["TurnIn"];
+export type ChatMessage = Schemas["MessageOut"];
+export type ChatMessages = Schemas["MessagesOut"];
 
 export interface ApiOptions {
   // Origin that serves /api: the page's own, in production and behind Vite's proxy.

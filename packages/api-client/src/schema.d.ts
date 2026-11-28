@@ -368,6 +368,8 @@ export interface components {
         MessagesOut: {
             /** Messages */
             messages: components["schemas"]["MessageOut"][];
+            /** Message Max Length */
+            message_max_length: number;
         };
         /**
          * Mood

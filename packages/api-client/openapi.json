@@ -1098,11 +1098,16 @@
             },
             "type": "array",
             "title": "Messages"
+          },
+          "message_max_length": {
+            "type": "integer",
+            "title": "Message Max Length"
           }
         },
         "type": "object",
         "required": [
-          "messages"
+          "messages",
+          "message_max_length"
         ],
         "title": "MessagesOut",
         "description": "The caller's open conversation with the pet, oldest first; empty once closed."

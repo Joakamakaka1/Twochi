@@ -12,10 +12,14 @@ export {
 export type {
   ActivityKey,
   Affinity,
+  Animation,
   ApiClient,
   ApiOptions,
   CareAction,
   CareActionResult,
+  ChatMessage,
+  ChatMessages,
+  Emotion,
   FoodKey,
   Home,
   ItemKey,
@@ -33,6 +37,8 @@ export type {
   TraitAction,
   TraitCategory,
   TraitChange,
+  Turn,
+  TurnBody,
 } from "./client";
 export { AUTH_HEADER, CONTENT_SHA256_HEADER, createSignedFetch } from "./signedFetch";
 export type { FetchLike, TokenSource } from "./signedFetch";

@@ -81,6 +81,8 @@ class MessagesOut(BaseModel):
     """The caller's open conversation with the pet, oldest first; empty once closed."""
 
     messages: list[MessageOut]
+    # How long a message may be, counted in characters once trimmed.
+    message_max_length: int
 
 
 def turn_command(actor: UserActor, pet_id: UUID, body: TurnIn) -> TakeTurn:
@@ -109,6 +111,7 @@ def turn_out(result: TurnResult) -> TurnOut:
 def messages_out(messages: tuple[ChatMessage, ...]) -> MessagesOut:
     """Map the open conversation to the response."""
     return MessagesOut(
+        message_max_length=MESSAGE_MAX_LENGTH,
         messages=[
             MessageOut(
                 id=m.id,
@@ -120,5 +123,5 @@ def messages_out(messages: tuple[ChatMessage, ...]) -> MessagesOut:
                 created_at=m.created_at,
             )
             for m in messages
-        ]
+        ],
     )
