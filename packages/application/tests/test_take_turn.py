@@ -10,6 +10,7 @@ reaches the voice only as a topic the pet avoids.
 import asyncio
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from uuid import uuid4
 
 import pytest
@@ -26,12 +27,14 @@ from twochi_application.chat import (
 )
 from twochi_application.fallbacks import FallbackReason, fallback_turn
 from twochi_application.ports import (
+    ChatSetting,
     MessageRole,
     MessageStatus,
     PetVoice,
     VoiceFailure,
     VoiceReply,
     VoiceRequest,
+    VoiceUsage,
 )
 from twochi_application.testing import FakePetVoice, FixedClock
 from twochi_data.database import PostgresDatabase
@@ -253,6 +256,7 @@ async def test_only_the_caretaker_talks_to_the_pet(
     [
         (VoiceFailure.FAILED, FallbackReason.VOICE_FAILED),
         (VoiceFailure.TIMED_OUT, FallbackReason.TIMED_OUT),
+        (VoiceFailure.REFUSED, FallbackReason.REFUSED),
     ],
 )
 async def test_a_failing_voice_gives_the_fixed_phrase_and_changes_nothing(
@@ -556,7 +560,18 @@ async def test_the_open_conversation_shows_a_lost_claim_as_failed(
     assert [m.status for m in lost] == [MessageStatus.FAILED]
 
 
-@pytest.mark.parametrize("text", ["", "   ", "x" * 4001])
+@pytest.mark.parametrize(
+    "text",
+    [
+        "",
+        "   ",
+        "x" * 4001,
+        "x" * 501,
+        "Hola\x00 ¿qué tal?",
+        "I am so hungry, can you make me an omelette?",
+        "Como IA, no tengo hambre.",
+    ],
+)
 async def test_a_turn_the_contract_cannot_keep_is_a_fixed_phrase(
     couples: Couples, db: PostgresDatabase, text: str
 ) -> None:
@@ -622,3 +637,60 @@ async def test_a_voice_that_outlasts_what_is_left_of_the_budget_times_out(
     )
 
     assert result.fallback is FallbackReason.TIMED_OUT
+
+
+async def test_the_pets_message_keeps_what_produced_it_and_what_it_cost(
+    couples: Couples, db: PostgresDatabase
+) -> None:
+    couple = await couples.create()
+    usage = VoiceUsage(
+        input_tokens=120,
+        output_tokens=80,
+        cache_read_tokens=900,
+        cache_write_tokens=1100,
+        cost_usd=Decimal("0.005330"),
+    )
+    voice = FakePetVoice(
+        HELLO,
+        usage=usage,
+        model="claude-sonnet-5-5",
+        prompt_version="0123456789abcdef",
+        latency_ms=2300,
+        stop_reason="end_turn",
+    )
+
+    await turn(db, couple.actor(couple.bruno), couple.pet_of_alice.id, voice)
+
+    kept = await rows(
+        couples,
+        "select model, prompt_version, input_tokens, output_tokens, cache_read_tokens, "
+        "cache_write_tokens, cost_usd, latency_ms, stop_reason "
+        "from app.messages where couple_id = $1 and role = 'pet'",
+        couple.id,
+    )
+    assert [dict(row) for row in kept] == [
+        {
+            "model": "claude-sonnet-5-5",
+            "prompt_version": "0123456789abcdef",
+            "input_tokens": 120,
+            "output_tokens": 80,
+            "cache_read_tokens": 900,
+            "cache_write_tokens": 1100,
+            "cost_usd": Decimal("0.005330"),
+            "latency_ms": 2300,
+            "stop_reason": "end_turn",
+        }
+    ]
+
+
+async def test_the_voice_hears_the_couples_local_zone_and_who_talks(
+    couples: Couples, db: PostgresDatabase
+) -> None:
+    couple = await couples.create()
+    voice = FakePetVoice(HELLO)
+
+    await turn(db, couple.actor(couple.bruno), couple.pet_of_alice.id, voice)
+
+    assert voice.requests[0].setting == ChatSetting(
+        timezone="Europe/Madrid", person_name="Alice", speaker_name="Bruno"
+    )
