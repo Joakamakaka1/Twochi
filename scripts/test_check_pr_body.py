@@ -283,6 +283,47 @@ def test_default_title_skips_merge_commits(
     assert f"Title: {PR13_TITLE}\n" in capsys.readouterr().out
 
 
+# A fix PR's red test goes in its own commit, before the code (TWO-58).
+
+FIX_TITLE = "fix(domain): clamp need values"
+CODE = "packages/domain/src/twochi_domain/needs.py"
+TEST = "packages/domain/tests/test_needs.py"
+
+
+def test_a_fix_with_test_and_code_in_one_commit_fails_as_in_ci(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repo = make_repo(
+        tmp_path,
+        base={FLUJO_PATH: FLUJO, CODE: "old\n"},
+        branch={TEST: "red\n", CODE: "new\n"},
+        subject=FIX_TITLE,
+    )
+    together = git(repo, "rev-parse", "--short=7", "HEAD")
+
+    assert check_body(repo, tmp_path, "", title=FIX_TITLE) == 1
+
+    out = capsys.readouterr().out
+    assert f"::error title=flujo::Commit {together}" in out
+    assert "red test goes in its own commit" in out
+
+
+def test_a_fix_with_its_red_commit_first_passes(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repo = make_repo(
+        tmp_path,
+        base={FLUJO_PATH: FLUJO, CODE: "old\n"},
+        branch={TEST: "red\n"},
+        subject="test(domain): needs never go below zero",
+    )
+    commit(repo, {CODE: "new\n"}, FIX_TITLE)
+
+    assert check_body(repo, tmp_path, "", title=FIX_TITLE) == 0
+
+    assert "flujo: OK" in capsys.readouterr().out
+
+
 def test_main_rejects_a_missing_body_file(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
