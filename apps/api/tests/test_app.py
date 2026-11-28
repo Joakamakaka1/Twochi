@@ -1333,11 +1333,26 @@ def test_a_message_over_a_thousand_characters_is_its_own_problem(
         say(""),
         say("   "),
         say("Hola\x00"),
+        say("Hola\u200b"),
+        say("Hola\u202e"),
+        say("Hola\x1b"),
+        say("Hola\x85"),
         say(key="no spaces"),
         {"text": "Hola"},
         {"client_message_id": "m-1"},
     ],
-    ids=["empty", "blank", "nul", "bad-key", "no-key", "no-text"],
+    ids=[
+        "empty",
+        "blank",
+        "nul",
+        "zero-width",
+        "direction",
+        "c0",
+        "c1",
+        "bad-key",
+        "no-key",
+        "no-text",
+    ],
 )
 def test_an_invalid_turn_is_a_422_problem(chat: TestClient, body: object) -> None:
     response = talk(chat, token(), USER_ID, body)
@@ -1433,3 +1448,18 @@ async def test_casa_says_whether_the_chat_answers(
 
     assert home(chat, auth).json()["chat_available"] is True
     assert home(game, auth).json()["chat_available"] is False
+
+
+@pytest.mark.anyio
+async def test_a_message_of_exactly_a_thousand_characters_goes_through(
+    couples: Couples, chat: TestClient
+) -> None:
+    couple = await couples.create()
+    # 998 + the line break + "b": exactly 1000 once trimmed.
+    text = "  " + "a" * 998 + "\nb  "
+
+    response = talk(
+        chat, token_of(couple, couple.bruno), couple.pet_of_alice.id, say(text)
+    )
+
+    assert response.status_code == 200

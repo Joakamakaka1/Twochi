@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { ApiError, LeftBehindError, texts } from "../../shared";
 import type { ChatMessage } from "../../shared";
-import { chatFailureText, chatLines, draftOf, retryTurn, turnRequest } from "./chat";
+import { chatFailureText, chatLines, cleanMessageText, draftOf, retryTurn, turnRequest } from "./chat";
 
 const MAX = 1000;
 
@@ -69,28 +69,43 @@ describe("what the chat says when a turn fails", () => {
 });
 
 describe("the lines of the chat", () => {
-  it("shows the open conversation in order, a message left unanswered with its note", () => {
+  it("shows the open conversation in order, a message the pet never answered with its note", () => {
     const lines = chatLines(
       [
         message({ id: 1, text: "Hola" }),
         message({ id: 2, role: "pet", text: "¡Hola!", status: null, animation: "happy" }),
         message({ id: 3, text: "¿Sigues?", status: "failed" }),
+        message({ id: 4, role: "pet", text: "Uy, ¿me lo repites?", status: null }),
+        message({ id: 5, text: "¿Hola?", status: "failed" }),
+        message({ id: 6, text: "¿Me oyes?", status: "pending" }),
       ],
-      { pending: null, fallback: null },
+      null,
     );
 
     expect(lines).toEqual([
       { key: "1", from: "me", text: "Hola", note: null },
       { key: "2", from: "pet", text: "¡Hola!", note: null },
-      { key: "3", from: "me", text: "¿Sigues?", note: texts.chat.unanswered },
+      { key: "3", from: "me", text: "¿Sigues?", note: null },
+      { key: "4", from: "pet", text: "Uy, ¿me lo repites?", note: null },
+      { key: "5", from: "me", text: "¿Hola?", note: texts.chat.unanswered },
+      { key: "6", from: "me", text: "¿Me oyes?", note: texts.chat.waiting },
     ]);
   });
 
-  it("adds the message on its way and, after a fixed phrase, the phrase as the pet's", () => {
-    const sending = chatLines([], { pending: { client_message_id: "k", text: "Hola" }, fallback: null });
-    const fixed = chatLines([message({ id: 1, status: "failed" })], { pending: null, fallback: "Uy" });
+  it("adds the message on its way, unless the conversation already brings it", () => {
+    const sending = chatLines([], { client_message_id: "k", text: "Hola" });
+    const listed = chatLines([message({ id: 7, text: "Hola", status: "pending" })], {
+      client_message_id: "k",
+      text: "Hola",
+    });
 
     expect(sending).toEqual([{ key: "pending-k", from: "me", text: "Hola", note: null }]);
-    expect(fixed.at(-1)).toEqual({ key: "fallback", from: "pet", text: "Uy", note: null });
+    expect(listed).toEqual([{ key: "7", from: "me", text: "Hola", note: texts.chat.waiting }]);
+  });
+});
+
+describe("cleaning a message", () => {
+  it("drops what the API refuses, as for the traits, and keeps its lines", () => {
+    expect(cleanMessageText("Ho\u200bla\u202e\x1b\x85\nqué tal\x00")).toBe("Hola\nqué tal");
   });
 });

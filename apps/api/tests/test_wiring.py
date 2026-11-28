@@ -25,9 +25,18 @@ def test_production_is_the_default_and_never_gets_the_development_voice(
 
 
 def test_a_local_machine_without_a_key_gets_the_development_voice() -> None:
-    voice = build_voice(ApiSettings(supabase_url=URL, environment="local"))
+    settings = ApiSettings(
+        supabase_url=URL, environment="local", database_require_tls=False
+    )
 
-    assert isinstance(voice, DevPetVoice)
+    assert isinstance(build_voice(settings), DevPetVoice)
+
+
+def test_local_also_needs_the_local_database_to_get_the_development_voice() -> None:
+    # A deployment that sets `local` by mistake still verifies Supabase's TLS.
+    settings = ApiSettings(supabase_url=URL, environment="local")
+
+    assert build_voice(settings) is None
 
 
 def test_the_development_voice_cannot_start_in_production() -> None:

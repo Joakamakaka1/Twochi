@@ -7,7 +7,7 @@ from uuid import UUID
 
 import pytest
 
-from twochi_domain.catalog import ActivityKey, Affinity, FoodKey, ItemKey
+from twochi_domain.catalog import CATALOG, ActivityKey, Affinity, FoodKey, ItemKey
 from twochi_domain.ids import PetId, TraitId, UserId
 from twochi_domain.persona import (
     PersonaTrait,
@@ -178,3 +178,11 @@ def test_a_topic_the_speaker_already_said_tells_them_nothing_new() -> None:
 
     assert not leaks_avoided_topic(reply, topic, heard=("¿Y el trabajo de su padre?",))
     assert leaks_avoided_topic(reply, topic, heard=("Háblame de su padre",))
+
+
+def test_every_item_of_the_catalogue_has_its_name_in_the_ficha() -> None:
+    every = dict.fromkeys(CATALOG, Affinity.LOVES)
+
+    loved = render_persona((), every).text.split("Le encanta: ")[1].split("\n")[0]
+
+    assert len(loved.split(", ")) == len(CATALOG)

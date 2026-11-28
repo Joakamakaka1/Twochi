@@ -37,7 +37,12 @@ from twochi_application.testing import FakePetVoice, FixedClock
 from twochi_data.database import PostgresDatabase
 from twochi_data.sql import Row
 from twochi_domain.catalog import FoodKey
-from twochi_domain.chat import CLAIM_TIMEOUT, CONVERSATION_IDLE, ChatMode
+from twochi_domain.chat import (
+    CLAIM_TIMEOUT,
+    CONVERSATION_IDLE,
+    TURN_BUDGET,
+    ChatMode,
+)
 from twochi_domain.ids import PetId
 from twochi_domain.turn import ActionKind, Animation, Emotion, ProposedAction, Turn
 
@@ -266,10 +271,18 @@ async def test_a_failing_voice_gives_the_fixed_phrase_and_changes_nothing(
     assert result == TurnResult(
         turn=fallback_turn(reason), mode=ChatMode.NORMAL, fallback=reason
     )
+    assert again.turn == result.turn
     assert again.fallback is not None
     assert len(voice.requests) == 1
     kept = await messages_of(couples, couple)
-    assert [(m["role"], m["status"]) for m in kept] == [("user", "failed")]
+    # The fixed phrase is the pet's answer, with the Ficha it would have heard; why it
+    # failed is nowhere the speaker reads.
+    assert [(m["role"], m["status"], m["content"]) for m in kept] == [
+        ("user", "failed", "Hola, ¿qué tal?"),
+        ("pet", None, fallback_turn(reason).text),
+    ]
+    assert kept[1]["persona_version_id"] is not None
+    assert kept[1]["model"] is None
 
 
 async def test_a_message_left_pending_past_its_timeout_counts_as_lost(
@@ -289,7 +302,14 @@ async def test_a_message_left_pending_past_its_timeout_counts_as_lost(
     await first
 
     assert result.fallback is FallbackReason.VOICE_FAILED
+    assert result.turn == fallback_turn(FallbackReason.VOICE_FAILED)
     assert len(voice.requests) == 1
+    kept = await messages_of(couples, couple)
+    assert [(m["role"], m["status"]) for m in kept] == [
+        ("user", "failed"),
+        ("pet", None),
+    ]
+    assert kept[1]["content"] == fallback_turn(FallbackReason.VOICE_FAILED).text
 
 
 async def test_an_answer_that_repeats_an_avoided_topic_becomes_the_fixed_phrase(
@@ -308,7 +328,11 @@ async def test_an_answer_that_repeats_an_avoided_topic_becomes_the_fixed_phrase(
     assert result.turn == fallback_turn(FallbackReason.VOICE_FAILED)
     assert "despido" not in result.turn.text.lower()
     kept = await messages_of(couples, couple)
-    assert [(m["role"], m["status"]) for m in kept] == [("user", "failed")]
+    assert [(m["role"], m["status"]) for m in kept] == [
+        ("user", "failed"),
+        ("pet", None),
+    ]
+    assert "despido" not in str(kept[1]["content"]).lower()
 
 
 async def test_the_pets_proposals_never_come_back_as_buttons_yet(
@@ -376,9 +400,10 @@ async def test_the_open_conversation_lists_its_messages_in_order(
         (MessageRole.USER, "Hola", MessageStatus.DONE),
         (MessageRole.PET, HELLO.text, None),
         (MessageRole.USER, "¿Sigues?", MessageStatus.FAILED),
+        (MessageRole.PET, fallback_turn(FallbackReason.VOICE_FAILED).text, None),
     ]
     assert listed[1].animation is Animation.HAPPY
-    assert listed[0].id < listed[1].id < listed[2].id
+    assert [m.id for m in listed] == sorted(m.id for m in listed)
     assert expired == ()
 
 
@@ -466,3 +491,96 @@ class BrokenPetVoice:
     async def reply(self, request: VoiceRequest, *, deadline: datetime) -> VoiceReply:
         del request, deadline
         raise RuntimeError("a bug in the adapter")
+
+
+async def stale_claim(couples: Couples, couple: TestCouple, *, answered: bool) -> None:
+    """Bruno's message `m-1`, pending since T0, and the pet's answer if `answered`: a
+    claim whose request died, or whose answer landed as it was given up."""
+    await couples.admin.execute(
+        "with conversation as ("
+        "  insert into app.conversations (couple_id, pet_id, user_id, mode, "
+        "    started_at, last_message_at) "
+        "  values ($1, $2, $3, 'normal', $4, $4) returning id"
+        "), asked as ("
+        "  insert into app.messages (couple_id, conversation_id, user_id, role, "
+        "    content, status, client_message_id, created_at) "
+        "  select $1, id, $3, 'user', 'Hola, ¿qué tal?', 'pending', 'm-1', $4 "
+        "  from conversation returning id, conversation_id"
+        ") insert into app.messages (couple_id, conversation_id, user_id, role, "
+        "  content, emotion, animation, reply_to, created_at) "
+        "select $1, conversation_id, $3, 'pet', $5, 'happy', 'happy', id, $4 "
+        "from asked where $6",
+        couple.id,
+        couple.pet_of_alice.id,
+        couple.bruno,
+        T0,
+        HELLO.text,
+        answered,
+    )
+
+
+async def test_a_lost_claim_that_got_its_answer_returns_that_answer(
+    couples: Couples, db: PostgresDatabase
+) -> None:
+    couple = await couples.create()
+    await stale_claim(couples, couple, answered=True)
+    voice = FakePetVoice(HELLO)
+
+    late = T0 + CLAIM_TIMEOUT + timedelta(seconds=1)
+    result = await turn(
+        db,
+        couple.actor(couple.bruno),
+        couple.pet_of_alice.id,
+        voice,
+        key="m-1",
+        at=late,
+    )
+
+    assert result.turn == HELLO
+    assert voice.requests == []
+
+
+async def test_the_open_conversation_shows_a_lost_claim_as_failed(
+    couples: Couples, db: PostgresDatabase
+) -> None:
+    couple = await couples.create()
+    await stale_claim(couples, couple, answered=False)
+    bruno = couple.actor(couple.bruno)
+    pet = couple.pet_of_alice.id
+
+    waiting = await list_open_messages(bruno, pet, db=db, clock=FixedClock(T0))
+    late = FixedClock(T0 + CLAIM_TIMEOUT + timedelta(seconds=1))
+    lost = await list_open_messages(bruno, pet, db=db, clock=late)
+
+    assert [m.status for m in waiting] == [MessageStatus.PENDING]
+    assert [m.status for m in lost] == [MessageStatus.FAILED]
+
+
+@pytest.mark.parametrize("text", ["", "   ", "x" * 4001])
+async def test_a_turn_the_contract_cannot_keep_is_a_fixed_phrase(
+    couples: Couples, db: PostgresDatabase, text: str
+) -> None:
+    couple = await couples.create()
+    broken = Turn(Emotion.HAPPY, Animation.HAPPY, text)
+
+    result = await turn(
+        db, couple.actor(couple.bruno), couple.pet_of_alice.id, FakePetVoice(broken)
+    )
+
+    assert result.fallback is FallbackReason.VOICE_FAILED
+    kept = await messages_of(couples, couple)
+    assert [(m["role"], m["status"]) for m in kept] == [
+        ("user", "failed"),
+        ("pet", None),
+    ]
+
+
+async def test_the_voice_gets_what_is_left_of_the_turns_budget(
+    couples: Couples, db: PostgresDatabase
+) -> None:
+    couple = await couples.create()
+    voice = FakePetVoice(HELLO)
+
+    await turn(db, couple.actor(couple.bruno), couple.pet_of_alice.id, voice)
+
+    assert voice.deadlines == [T0 + TURN_BUDGET]

@@ -35,10 +35,14 @@ async def scalar(connection: Connection, query: str, *args: object) -> object:
 
 
 async def as_authenticated(
-    claims: Mapping[str, object], query: str, *args: object
+    claims: Mapping[str, object], query: str, *args: object, url: str = ADMIN_URL
 ) -> object:
-    """Run one query as a browser token would: role `authenticated` with `claims`."""
-    connection = await connect(ADMIN_URL)
+    """Run one query as a browser token would: role `authenticated` with `claims`.
+
+    The session is the admin's, as the Data API's would be another login role's; with
+    `url=API_URL` it is the API's own login role, as in every transaction of the API.
+    """
+    connection = await connect(url)
     try:
         async with connection.transaction():
             await connection.execute("set local role authenticated")
@@ -814,7 +818,9 @@ async def test_the_caretaker_gets_a_sensitive_topic_only_through_the_turns_funct
     bruno = couple.actor(couple.bruno).claims
 
     assert await as_authenticated(bruno, READ_TRAIT, sensitive) == 0
-    assert await as_authenticated(bruno, FOR_TURN, couple.pet_of_alice.id) == 1
+    assert await as_authenticated(bruno, READ_TRAIT, sensitive, url=API_URL) == 0
+    pet = couple.pet_of_alice.id
+    assert await as_authenticated(bruno, FOR_TURN, pet, url=API_URL) == 1
 
 
 async def test_the_turns_function_leaves_out_switched_off_and_deleted_traits(
@@ -833,6 +839,7 @@ async def test_the_turns_function_leaves_out_switched_off_and_deleted_traits(
         couple.actor(couple.bruno).claims,
         "select count(*) as value from app.persona_traits_for_turn($1)",
         couple.pet_of_alice.id,
+        url=API_URL,
     )
 
     assert listed == 1
@@ -847,10 +854,25 @@ async def test_nobody_but_the_caretaker_gets_anything_from_the_turns_function(
     pet = ours.pet_of_alice.id
 
     # Alice reads her own topic under RLS; the function is not her way in either.
-    assert await as_authenticated(ours.actor(ours.alice).claims, FOR_TURN, pet) == 0
-    assert await as_authenticated(theirs.actor(theirs.bruno).claims, FOR_TURN, pet) == 0
-    claims = ours.actor(ours.bruno, aal="aal1").claims
-    assert await as_authenticated(claims, FOR_TURN, pet) == 0
+    alice = ours.actor(ours.alice).claims
+    stranger = theirs.actor(theirs.bruno).claims
+    no_second_factor = ours.actor(ours.bruno, aal="aal1").claims
+    for claims in (alice, stranger, no_second_factor):
+        assert await as_authenticated(claims, FOR_TURN, pet, url=API_URL) == 0
+
+
+async def test_the_turns_function_answers_only_the_apis_own_session(
+    couples: Couples,
+) -> None:
+    couple = await couples.create()
+    await add_trait(couples, couple, category="sensitive", key="s")
+    bruno = couple.actor(couple.bruno).claims
+    pet = couple.pet_of_alice.id
+
+    # The caretaker's token through any other login, as the Data API would be if `app`
+    # were ever exposed, gets nothing: only the API asks for the Ficha.
+    assert await as_authenticated(bruno, FOR_TURN, pet) == 0
+    assert await as_authenticated(bruno, FOR_TURN, pet, url=API_URL) == 1
 
 
 async def test_only_authenticated_may_call_the_turns_function() -> None:
@@ -1034,4 +1056,69 @@ async def test_an_answer_only_replies_to_a_message_of_its_own_conversation(
             conversation,
             couple.bruno,
             int_at(pending[0], "id"),
+        )
+
+
+async def test_an_answer_only_hears_a_ficha_of_its_own_pet(couples: Couples) -> None:
+    couple = await couples.create()
+    conversation = await add_chat(couples, couple)
+    asked = await couples.admin.fetch(
+        "insert into app.messages (couple_id, conversation_id, user_id, role, "
+        "content, status, client_message_id) "
+        "values ($1, $2, $3, 'user', 'Hola', 'pending', 'm-2') returning id",
+        couple.id,
+        conversation,
+        couple.bruno,
+    )
+    # A version of the other pet, the one that represents Bruno.
+    other = await couples.admin.fetch(
+        "insert into app.persona_versions "
+        "(couple_id, pet_id, version, rendered, content_hash) "
+        "values ($1, $2, 1, '# Ficha', repeat('c', 64)) returning id",
+        couple.id,
+        couple.pet_of_bruno.id,
+    )
+
+    with pytest.raises(Exception, match="its own conversation's pet"):
+        await couples.admin.execute(
+            "insert into app.messages (couple_id, conversation_id, user_id, role, "
+            "content, emotion, animation, reply_to, persona_version_id) "
+            "values ($1, $2, $3, 'pet', '¡Hola!', 'happy', 'happy', $4, $5)",
+            couple.id,
+            conversation,
+            couple.bruno,
+            int_at(asked[0], "id"),
+            uuid_at(other[0], "id"),
+        )
+
+
+@pytest.mark.parametrize(
+    ("column", "value"), [("emotion", "bored"), ("animation", "dance")]
+)
+async def test_an_answer_only_names_emotions_and_clips_of_the_engine(
+    couples: Couples, column: str, value: str
+) -> None:
+    couple = await couples.create()
+    conversation = await add_chat(couples, couple)
+    asked = await couples.admin.fetch(
+        "insert into app.messages (couple_id, conversation_id, user_id, role, "
+        "content, status, client_message_id) "
+        "values ($1, $2, $3, 'user', 'Hola', 'pending', 'm-3') returning id",
+        couple.id,
+        conversation,
+        couple.bruno,
+    )
+    values = {"emotion": "happy", "animation": "happy", column: value}
+
+    with pytest.raises(Exception, match="check constraint"):
+        await couples.admin.execute(
+            "insert into app.messages (couple_id, conversation_id, user_id, role, "
+            "content, emotion, animation, reply_to) "
+            "values ($1, $2, $3, 'pet', '¡Hola!', $4, $5, $6)",
+            couple.id,
+            conversation,
+            couple.bruno,
+            values["emotion"],
+            values["animation"],
+            int_at(asked[0], "id"),
         )
