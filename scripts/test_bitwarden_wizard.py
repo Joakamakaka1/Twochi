@@ -106,15 +106,15 @@ def run(
     }
     done = subprocess.run(  # noqa: S603 - Git's bash on the script and fakes written here
         [BASH, *bash_flags, "-c", f'source "$WIZARD"\nopen_url() {{ :; }}\n{script}'],
-        input=stdin,
+        # Bytes, not text: on Windows, text mode would end each line of stdin in CRLF.
+        input=stdin.encode("utf-8"),
         capture_output=True,
-        encoding="utf-8",
         env=full_env,
         check=False,
     )
     return Result(
         done.returncode,
-        done.stdout + done.stderr,
+        (done.stdout + done.stderr).decode("utf-8", errors="replace"),
         log.read_text(encoding="utf-8"),
         stdin_log.read_text(encoding="utf-8"),
     )

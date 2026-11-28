@@ -130,7 +130,7 @@ ask_secret() {
   else
     printf '  %s%s%s ' "$BOLD" "$prompt" "$RESET"
   fi
-  read -rs input || rc=1
+  IFS= read -rs input || rc=1
   printf '\n'
   if (( rc )) && [[ -z "$input" ]]; then return 1; fi
   [[ -z "$input" && -n "$current" ]] && input="$current"
@@ -209,77 +209,98 @@ finish() {
 #
 # No secret is printed, written to disk or passed as an argument: tokens and passwords
 # go from a hidden prompt to `gh secret set` through stdin, and to `bws`/`jq` through
-# the environment. The only file it writes is ENV_FILE, with the vault URL.
+# the environment. The bucket name, which is not secret, is an argument of `aws`. The
+# only file it writes is ENV_FILE, with the vault URL. scripts/test_bitwarden_wizard.py
+# sources this file and runs the helpers below with fake gh and bws.
 
-run_wizard() {
+# `bash -x` or an inherited SHELLOPTS would trace the values: never trace.
+set +x
 
-TOTAL_STAGES=9
 REPO="Joakamakaka1/Twochi"
-ROOT="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
-ENV_FILE="$ROOT/.env.bitwarden-wizard"
-export AWS_PAGER=""
-CI_PR_TOKEN=""
 CI_PROD_TOKEN=""
-
-# bws caches an encrypted session per token in ~/.config/bws/state unless its config
-# opts out. A throwaway config does, so nothing of the tokens reaches disk; without it,
-# the wizard does not call bws at all.
-BWS_DIR="$(mktemp -d)"
-trap 'rm -rf "${BWS_DIR:?}"' EXIT
-BWS_CONFIG="$BWS_DIR/config"
-BWS_OK=0
-if command -v bws >/dev/null 2>&1 \
-    && bws config state-opt-out true --config-file "$BWS_CONFIG" >/dev/null 2>&1; then
-  BWS_OK=1
-fi
+REPLACING=0
+BWS_DIR=""
+BWS_CONFIG=""
 
 scope_label() { if [[ "$1" == repo ]]; then printf 'el repositorio'; else printf 'el entorno %s' "$1"; fi; }
 
 # gh_scope SCOPE: arguments that point gh at the repository or at one environment.
 gh_scope() { printf '%s\n' --repo "$REPO"; [[ "$1" == repo ]] || printf '%s\n' --env "$1"; }
 
-# secret_updated SCOPE NAME: when the secret was last set, or nothing if it is missing.
+# secret_updated SCOPE NAME: prints when the secret was last set, nothing if it is
+# missing. Fails when gh cannot list the secrets.
 secret_updated() {
-  local args; mapfile -t args < <(gh_scope "$1")
-  gh secret list "${args[@]}" --json name,updatedAt \
-    --jq ".[] | select(.name == \"$2\") | .updatedAt" 2>/dev/null || true
+  local args listing; mapfile -t args < <(gh_scope "$1")
+  listing=$(gh secret list "${args[@]}" --json name,updatedAt \
+    --jq ".[] | select(.name == \"$2\") | .updatedAt" 2>/dev/null) || return 1
+  printf '%s' "$listing"
 }
 
-# should_write SCOPE NAME: yes when the secret is missing, or exists and you replace it.
+# should_write SCOPE NAME: yes when the secret is missing, or when it exists (or gh
+# cannot tell) and you choose to replace it. Sets REPLACING when one existed.
 should_write() {
-  local when; when=$(secret_updated "$1" "$2")
+  local when
+  REPLACING=0
+  if ! when=$(secret_updated "$1" "$2"); then
+    warn "no pude comprobar si $2 ya existe en $(scope_label "$1")."
+    REPLACING=1
+    confirm "¿Lo guardas igualmente (sustituye al actual, si lo hay)?"; return
+  fi
   [[ -z "$when" ]] && return 0
   note "$2 ya existe en $(scope_label "$1") (guardado $when)."
+  REPLACING=1
   confirm "¿Lo sustituyes?"
 }
 
-# put_secret SCOPE NAME VALUE: stores VALUE through stdin. Always returns 0 and records
-# what it could not do, so `set -e` never stops the wizard halfway.
+# put_secret SCOPE NAME VALUE: stores VALUE through stdin. Records what it could not do;
+# fails then, so a caller can stop before a step that needs it.
 put_secret() {
   local args; mapfile -t args < <(gh_scope "$1")
   if [[ -z "${3//[[:space:]]/}" ]]; then
-    SKIPPED+=("$2 en $(scope_label "$1"): valor vacío"); warn "valor vacío: no guardo $2"; return 0
+    SKIPPED+=("$2 en $(scope_label "$1"): valor vacío"); warn "valor vacío: no guardo $2"; return 1
   fi
   if printf '%s' "$3" | gh secret set "$2" "${args[@]}" >/dev/null 2>&1; then
     WRITTEN_SECRET+=("$2 ($(scope_label "$1"))")
     printf '  %s✓ guardado%s %s en %s\n' "$GREEN" "$RESET" "$2" "$(scope_label "$1")"
   else
-    SKIPPED+=("$2 en $(scope_label "$1")"); warn "gh no pudo guardar $2 en $(scope_label "$1")"
+    SKIPPED+=("$2 en $(scope_label "$1")"); warn "gh no pudo guardar $2 en $(scope_label "$1")"; return 1
+  fi
+}
+
+# bws_setup: bws is required, since every token is tested before it is stored. It runs
+# with a throwaway config that opts out of the encrypted session files bws keeps by
+# default in ~/.config/bws/state, so nothing of the tokens reaches disk. bws.exe needs
+# a Windows path for it, which cygpath gives under Git Bash.
+bws_setup() {
+  if ! command -v bws >/dev/null 2>&1; then
+    warn "falta bws, que prueba cada token antes de guardarlo."
+    say "Instálalo y vuelve a lanzar el asistente: scoop install bws (en Windows) o"
+    say "la release de github.com/bitwarden/sdk-sm (bws 1.0 o posterior)."
+    return 1
+  fi
+  BWS_DIR="$(mktemp -d)"
+  BWS_CONFIG="$BWS_DIR/config"
+  if command -v cygpath >/dev/null 2>&1; then BWS_CONFIG="$(cygpath -m "$BWS_CONFIG")"; fi
+  if ! bws config state-opt-out true --config-file "$BWS_CONFIG" >/dev/null 2>&1; then
+    warn "bws está instalado, pero no pudo crear su configuración sin ficheros de estado."
+    say "Prueba a mano: bws config state-opt-out true --config-file \"$BWS_CONFIG\""
+    say "Si no conoce state-opt-out, actualiza bws (1.0 o posterior)."
+    return 1
   fi
 }
 
 # token_sees_only TOKEN PROJECT: a real call with the token, which must see PROJECT and
-# nothing else. Prints project names only.
+# nothing else. It checks which projects the token sees, not that it is read-only: that
+# is the «Can read» permission, set by hand. Prints project names only.
 token_sees_only() {
   local seen
-  if (( ! BWS_OK )); then
-    warn "no encuentro bws: guardo el token sin probarlo (scoop install bws para la próxima)"
-    SKIPPED+=("probar el token que lee $2 con bws"); return 0
+  if [[ -z "$BWS_CONFIG" ]] || ! command -v bws >/dev/null 2>&1; then
+    warn "bws no está listo: no guardo un token sin probarlo"; return 1
   fi
   if ! seen=$(BWS_ACCESS_TOKEN="$1" bws project list \
-      --config-file "$BWS_CONFIG" --server-url "$BW_SERVER" --output json 2>/dev/null \
-      | jq -r '[.[].name] | sort | join(",")'); then
-    warn "Bitwarden rechazó el token: ¿lo copiaste entero? ¿la bóveda es $BW_SERVER?"; return 1
+      --config-file "$BWS_CONFIG" --server-url "${BW_SERVER:-https://vault.bitwarden.com}" \
+      --output json 2>/dev/null | jq -r '[.[].name] | sort | join(",")'); then
+    warn "Bitwarden rechazó el token: ¿lo copiaste entero? ¿la bóveda es ${BW_SERVER:-la de .com}?"; return 1
   fi
   if [[ "$seen" == "$2" ]]; then
     printf '  %s✓ el token funciona y solo ve%s %s\n' "$GREEN" "$RESET" "$2"; return 0
@@ -300,11 +321,79 @@ read_token() {
   done
 }
 
+# token_stage SCOPE NAME ACCOUNT PROJECT VAR: stages 3 and 4. Reads ACCOUNT's token into
+# VAR, tests it against PROJECT and stores it as NAME. A token that replaces another
+# leaves the old one to revoke in Bitwarden.
+token_stage() {
+  local scope="$1" name="$2" account="$3" project="$4" var="$5"
+  should_write "$scope" "$name" || return 0
+  local replacing="$REPLACING"
+  step "Machine accounts → $account → pestaña Access tokens → crear un access token."
+  step "Nombre: github-actions. Caducidad: Never, o una fecha si prefieres rotarlo con este asistente."
+  step "Bitwarden lo enseña una sola vez: cópialo y pégalo aquí."
+  if ! read_token "$var" "$account" "$project"; then
+    SKIPPED+=("$name en $(scope_label "$scope")"); return 0
+  fi
+  put_secret "$scope" "$name" "${!var}" || return 0
+  if (( replacing )); then
+    step "Ahora revoca el token antiguo: Machine accounts → $account → Access tokens, el anterior."
+    SKIPPED+=("revocar en Bitwarden el access token antiguo de $account")
+  fi
+}
+
+# valid_pooler_host HOST: Supavisor's session pooler in eu-west-1, under either of the
+# two names its certificate carries (ADR 0010).
+valid_pooler_host() { [[ "$1" =~ ^aws-[0-9]+-eu-west-1\.pooler\.supabase\.(com|co)$ ]]; }
+
+# pooler_stage: stage 8. The repo variable SUPABASE_POOLER_HOST; Enter on an empty
+# answer skips it.
+pooler_stage() {
+  local current supabase_url ref host
+  current=$(gh variable get SUPABASE_POOLER_HOST --repo "$REPO" 2>/dev/null || true)
+  if [[ -n "$current" ]]; then
+    note "Ahora vale $current."
+    confirm "¿La cambias?" || return 0
+  fi
+  supabase_url=$(gh variable get SUPABASE_URL --repo "$REPO" 2>/dev/null || true)
+  ref="${supabase_url#https://}"; ref="${ref%%.*}"
+  open_url "https://supabase.com/dashboard/project/$ref?showConnect=true"
+  step "En el diálogo Connect, elige Session pooler y copia solo el host."
+  note "Tiene esta forma: aws-0-eu-west-1.pooler.supabase.com (el número puede cambiar)."
+  while true; do
+    host=""
+    ask POOLER_HOST "Host del session pooler (Enter vacío para saltar):" || host=""
+    host="${POOLER_HOST:-}"; host="${host// /}"
+    if [[ -z "$host" ]]; then
+      SKIPPED+=("variable SUPABASE_POOLER_HOST"); return 0
+    fi
+    if valid_pooler_host "$host"; then
+      if gh variable set SUPABASE_POOLER_HOST --body "$host" --repo "$REPO" >/dev/null 2>&1; then
+        printf '  %s✓ guardada%s la variable SUPABASE_POOLER_HOST\n' "$GREEN" "$RESET"
+      else
+        SKIPPED+=("variable SUPABASE_POOLER_HOST"); warn "gh no pudo guardar la variable"
+      fi
+      return 0
+    fi
+    warn "no tiene la forma aws-N-eu-west-1.pooler.supabase.com (o .co)"
+    POOLER_HOST=""
+  done
+}
+
+run_wizard() {
+set +x
+
+TOTAL_STAGES=9
+ROOT="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
+ENV_FILE="$ROOT/.env.bitwarden-wizard"
+export AWS_PAGER=""
+
 banner "Twochi · Bitwarden y secretos de despliegue (TWO-10)"
 say "Ningún secreto se muestra, se escribe en disco ni pasa por la IA."
-say "Necesitas: tu login de Bitwarden, gh con acceso al repo y tu sesión de AWS (aws login)."
+say "Necesitas: tu login de Bitwarden, gh con acceso al repo, jq, bws y tu sesión de AWS (aws login)."
 command -v jq >/dev/null 2>&1 || { warn "falta jq (winget install jqlang.jq)"; exit 1; }
 gh auth status >/dev/null 2>&1 || { warn "gh no tiene sesión: gh auth login"; exit 1; }
+trap '[[ -z "$BWS_DIR" ]] || rm -rf "$BWS_DIR"' EXIT
+bws_setup || exit 1
 pause
 
 stage "Bitwarden: región y tres proyectos"
@@ -325,36 +414,20 @@ stage "Bitwarden: tres machine accounts, cada una con un solo proyecto"
 step "New → Machine account → agente-dev. Pestaña Projects: añade twochi-dev con permiso Can read."
 step "Igual para ci-pr, solo con twochi-ci-pr (Can read)."
 step "Igual para ci-prod, solo con twochi-prod (Can read)."
-note "Cada token se prueba antes de guardarlo: si ve otro proyecto, el asistente lo para."
+warn "Siempre Can read, nunca Can read, write: la prueba de cada token mira qué proyectos ve, no si puede escribir."
+note "Si un token ve otro proyecto, el asistente no lo guarda."
 pause "Enter cuando existan las tres"
 
 stage "Token de ci-pr → secreto de repositorio BWS_CI_PR_TOKEN"
 say "Lo usan los workflows que no piden aprobación, como los PR; solo abre twochi-ci-pr."
-if should_write repo BWS_CI_PR_TOKEN; then
-  step "Machine accounts → ci-pr → pestaña Access tokens → crear un access token."
-  step "Nombre: github-actions. Caducidad: Never, o una fecha si prefieres rotarlo con este asistente."
-  step "Bitwarden lo enseña una sola vez: cópialo y pégalo aquí."
-  if read_token CI_PR_TOKEN ci-pr twochi-ci-pr; then
-    put_secret repo BWS_CI_PR_TOKEN "$CI_PR_TOKEN"
-  else
-    SKIPPED+=("BWS_CI_PR_TOKEN en el repositorio")
-  fi
-  unset CI_PR_TOKEN
-fi
+token_stage repo BWS_CI_PR_TOKEN ci-pr twochi-ci-pr CI_PR_TOKEN
+unset CI_PR_TOKEN
 pause
 
 stage "Token de ci-prod → secreto BWS_CI_PROD_TOKEN del entorno prod"
 say "Solo lo reciben los jobs del entorno prod, que esperan tu aprobación."
-if should_write prod BWS_CI_PROD_TOKEN; then
-  step "Machine accounts → ci-prod → Access tokens → crear un access token (nombre: github-actions)."
-  step "Cópialo y pégalo aquí."
-  if read_token CI_PROD_TOKEN ci-prod twochi-prod; then
-    put_secret prod BWS_CI_PROD_TOKEN "$CI_PROD_TOKEN"
-  else
-    SKIPPED+=("BWS_CI_PROD_TOKEN en el entorno prod")
-  fi
-fi
-note "Si la etapa de la contraseña de backup lo necesita, se queda en memoria hasta el final."
+token_stage prod BWS_CI_PROD_TOKEN ci-prod twochi-prod CI_PROD_TOKEN
+note "Si la etapa de la contraseña de backup lo necesita, se queda en memoria hasta entonces."
 pause
 
 stage "Token de agente-dev: para tu equipo, no para GitHub"
@@ -366,6 +439,7 @@ if confirm "¿Creas ahora su token?"; then
   step "Después pégalo aquí para probarlo."
   read_token DEV_TOKEN agente-dev twochi-dev || SKIPPED+=("probar el token de agente-dev")
   unset DEV_TOKEN
+  note "Si agente-dev ya tenía otro token, revócalo en la misma pestaña."
   note "La prueba de «usa sin leer» con bws run va con el entorno de la IA (TWO-17), no aquí."
 fi
 pause
@@ -390,8 +464,8 @@ if (( aws_ok )); then
   else
     printf '  %s✓ encontrados%s el rol twochi-backup y el bucket de backups\n' "$GREEN" "$RESET"
     if confirm "¿Los guardo en el entorno backup (sustituyen a los actuales)?"; then
-      put_secret backup AWS_BACKUP_ROLE_ARN "$role_arn"
-      put_secret backup BACKUPS_BUCKET "$bucket"
+      put_secret backup AWS_BACKUP_ROLE_ARN "$role_arn" || true
+      put_secret backup BACKUPS_BUCKET "$bucket" || true
     fi
   fi
   unset account role_arn bucket
@@ -410,7 +484,7 @@ if should_write backup BACKUP_DB_PASSWORD; then
   while true; do
     ask_secret DB_PASSWORD "Pega la contraseña (no se verá):" || break
     if (( ${#DB_PASSWORD} < 32 )); then warn "tiene menos de 32 caracteres"; DB_PASSWORD=""; continue; fi
-    if [[ -n "$CI_PROD_TOKEN" ]] && (( BWS_OK )); then
+    if [[ -n "$CI_PROD_TOKEN" ]]; then
       if BWS_ACCESS_TOKEN="$CI_PROD_TOKEN" bws secret list \
           --config-file "$BWS_CONFIG" --server-url "$BW_SERVER" --output json 2>/dev/null \
           | WANT="$DB_PASSWORD" jq -e 'any(.[]; .key == "BACKUP_DB_PASSWORD" and .value == env.WANT)' >/dev/null; then
@@ -426,7 +500,7 @@ if should_write backup BACKUP_DB_PASSWORD; then
     confirm "¿Lo intentas otra vez?" || break
   done
   if [[ -n "${DB_PASSWORD:-}" ]]; then
-    put_secret backup BACKUP_DB_PASSWORD "$DB_PASSWORD"
+    put_secret backup BACKUP_DB_PASSWORD "$DB_PASSWORD" || true
   else
     SKIPPED+=("BACKUP_DB_PASSWORD en el entorno backup")
   fi
@@ -437,27 +511,7 @@ pause
 
 stage "Variable SUPABASE_POOLER_HOST (no es secreta)"
 say "El host de Supavisor por el que entra el volcado (ADR 0012)."
-current=$(gh variable get SUPABASE_POOLER_HOST --repo "$REPO" 2>/dev/null || true)
-if [[ -z "$current" ]] || { note "Ahora vale $current."; confirm "¿La cambias?"; }; then
-  supabase_url=$(gh variable get SUPABASE_URL --repo "$REPO" 2>/dev/null || true)
-  ref="${supabase_url#https://}"; ref="${ref%%.*}"
-  open_url "https://supabase.com/dashboard/project/$ref?showConnect=true"
-  step "En el diálogo Connect, elige Session pooler y copia solo el host."
-  note "Tiene esta forma: aws-0-eu-west-1.pooler.supabase.com (el número puede cambiar)."
-  while true; do
-    ask POOLER_HOST "Host del session pooler:" || break
-    POOLER_HOST="${POOLER_HOST// /}"
-    if [[ "$POOLER_HOST" =~ ^aws-[0-9]+-eu-west-1\.pooler\.supabase\.com$ ]]; then
-      if gh variable set SUPABASE_POOLER_HOST --body "$POOLER_HOST" --repo "$REPO" >/dev/null 2>&1; then
-        printf '  %s✓ guardada%s la variable SUPABASE_POOLER_HOST\n' "$GREEN" "$RESET"
-      else
-        SKIPPED+=("variable SUPABASE_POOLER_HOST"); warn "gh no pudo guardar la variable"
-      fi
-      break
-    fi
-    warn "no tiene la forma aws-N-eu-west-1.pooler.supabase.com"
-  done
-fi
+pooler_stage
 pause
 
 stage "Comprobación sin leer valores"
@@ -510,4 +564,6 @@ note "Después, \\password en la base y gh workflow enable backup.yml (docs/oper
 printf '\n'
 }
 
+# Sourced (by its tests), it only defines the helpers above.
+if [[ "${BASH_SOURCE[0]}" != "$0" ]]; then return 0; fi
 run_wizard "$@"; exit

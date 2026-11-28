@@ -4,7 +4,7 @@ Los secretos de Twochi viven en Bitwarden Secrets Manager y se usan sin leerlos 
 
 ## Lanzarlo
 
-Desde la raíz del repositorio, en Git Bash, con `gh` autenticado, `jq` y, si puedes, `bws` (`scoop install bws`) para probar cada token antes de guardarlo. En Git Bash:
+Desde la raíz del repositorio, con `gh` autenticado, `jq` y `bws` (`scoop install bws`). `bws` es obligatorio: prueba cada token antes de guardarlo y, sin él, el asistente no arranca. En Git Bash:
 
 ```bash
 bash scripts/bitwarden_wizard.sh
@@ -16,7 +16,9 @@ O desde PowerShell, con el `bash` de Git y no el de WSL:
 & "C:\Program Files\Git\bin\bash.exe" scripts/bitwarden_wizard.sh
 ```
 
-Se puede parar con Ctrl-C y volver a lanzar. Pregunta antes de sustituir un secreto que ya existe, así que también sirve para rotar un token. Ningún valor se muestra, se escribe en disco ni pasa por un argumento. El único fichero que escribe es `.env.bitwarden-wizard`, que git ignora y solo guarda la URL de la bóveda.
+Se puede parar con Ctrl-C y volver a lanzar. Pregunta antes de sustituir un secreto que ya existe, y también cuando `gh` no puede comprobar si existe. Por eso sirve para rotar un token: al sustituir uno, te pide revocar el antiguo en Bitwarden (la machine account → Access tokens) y lo deja en la lista final de lo que queda por hacer.
+
+Ningún valor secreto se muestra, se escribe en disco ni pasa por un argumento: van por stdin a `gh` y por variables de entorno a `bws` y `jq`. El nombre del bucket de backups, que no es secreto, sí es un argumento de `aws s3api head-bucket`. `bws` corre con una configuración temporal sin ficheros de estado. El único fichero que queda es `.env.bitwarden-wizard`, que git ignora y solo guarda la URL de la bóveda. Los tests de `scripts/test_bitwarden_wizard.py` ejecutan sus funciones con `gh` y `bws` falsos.
 
 ## Qué queda y dónde
 
@@ -35,13 +37,13 @@ Los dos tokens de CI tienen nombres distintos a propósito. Con el mismo nombre,
 ## Etapas
 
 1. La región de tu bóveda (`.com` o `.eu`) y los tres proyectos.
-2. Las tres machine accounts, cada una con un solo proyecto y permiso de lectura.
-3. El token de `ci-pr` va a `BWS_CI_PR_TOKEN`. Antes, una llamada real con `bws project list` comprueba que funciona y que solo ve `twochi-ci-pr`.
+2. Las tres machine accounts, cada una con un solo proyecto y permiso «Can read», nunca «Can read, write».
+3. El token de `ci-pr` va a `BWS_CI_PR_TOKEN`. Antes, una llamada real con `bws project list` comprueba que funciona y que solo ve `twochi-ci-pr`. La prueba mira qué proyectos ve el token, no si es de solo lectura: eso depende del permiso de la etapa 2.
 4. El token de `ci-prod` va a `BWS_CI_PROD_TOKEN` de `prod`, con la misma prueba.
 5. El token de `agente-dev`: se prueba y lo guardas en tu bóveda. No va a GitHub.
 6. El ARN de `twochi-backup` y el bucket de backups se leen con la CLI de AWS y tu sesión (`aws login`) y se guardan en `backup`.
 7. `BACKUP_DB_PASSWORD`: la creas en `twochi-prod` y la pegas una vez. El asistente comprueba, con el token de `ci-prod`, que coincide con la de Bitwarden antes de guardarla en `backup`.
-8. `SUPABASE_POOLER_HOST`: el host del session pooler, que copias del diálogo Connect de Supabase.
+8. `SUPABASE_POOLER_HOST`: el host del session pooler, que copias del diálogo Connect de Supabase. Vale `*.pooler.supabase.com` o `*.pooler.supabase.co` ([ADR 0010](../adr/0010-postgres-tls-verify-full.md)). Con la respuesta vacía, la etapa se salta.
 9. La comprobación: la lista de secretos con su fecha y el workflow `check-secrets`.
 
 ## Comprobar sin leer valores
