@@ -25,6 +25,7 @@ export interface ChatSheetProps {
 export function ChatSheet({ petId, petName, opener, onTurn, onClose }: ChatSheetProps) {
   const dialog = useRef<HTMLDialogElement>(null);
   const log = useRef<HTMLOListElement>(null);
+  const field = useRef<HTMLTextAreaElement>(null);
   const titleId = useId();
   const fieldId = useId();
   const countId = useId();
@@ -37,7 +38,11 @@ export function ChatSheet({ petId, petName, opener, onTurn, onClose }: ChatSheet
   useEffect(() => {
     // StrictMode runs this twice: the second time the sheet is already open.
     const sheet = dialog.current;
-    if (sheet !== null && !sheet.open) sheet.showModal();
+    if (sheet !== null && !sheet.open) {
+      sheet.showModal();
+      // The sheet opens to write: showModal would focus its first button, Cerrar.
+      field.current?.focus();
+    }
     return () => {
       // Every way out ends here, as closing unmounts the sheet (onClose).
       if (opener?.isConnected === true) opener.focus({ preventScroll: true });
@@ -139,8 +144,8 @@ export function ChatSheet({ petId, petName, opener, onTurn, onClose }: ChatSheet
             rows={2}
             placeholder={texts.chat.placeholder(petName)}
             aria-describedby={countId}
+            ref={field}
             aria-invalid={draft?.over === true || undefined}
-            autoFocus
             onChange={(event) => {
               setText(event.target.value);
             }}
