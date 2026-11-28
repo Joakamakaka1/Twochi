@@ -33,5 +33,5 @@ jobs:
         with:
           version: ${{ env.MISE_VERSION }}
           install_args: python uv node pnpm just
-      - run: pnpm install --frozen-lockfile
+      # No `pnpm install`: `pnpm list` reads the versions from the lockfile alone.
       - run: just typescript-watch

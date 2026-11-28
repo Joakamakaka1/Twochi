@@ -40,13 +40,13 @@ Si algún día el lint y `tsc` discrepan (una regla que se queja de un tipo que 
 
 ### Dependabot ya no los actualiza: los vigila un job semanal
 
-Las tareas de actualización de Dependabot [ignoran las dependencias con alias `npm:`](https://github.com/dependabot/dependabot-core/pull/15070). Ninguno de los dos compiladores recibirá PR de versión ni de seguridad. Las alertas sí llegan, porque el grafo de dependencias resuelve los alias.
+Las tareas de actualización de Dependabot [ignoran las dependencias con alias `npm:`](https://github.com/dependabot/dependabot-core/pull/15070). Ninguno de los dos compiladores recibirá PR de versión ni de seguridad. Según ese mismo cambio, el grafo de dependencias sí resuelve los alias, así que las alertas deberían llegar. Está sin comprobar en este repo: tras fusionar, el SBOM del grafo (`gh api repos/{owner}/{repo}/dependency-graph/sbom`) debe listar `typescript` 7.0.2 y 6.0.3.
 
 Para que no se queden atrás:
 
 - El workflow `typescript-watch.yml` se ejecuta cada lunes a las 06:41 UTC, la mañana en que llega la tanda semanal de Dependabot. También se puede lanzar a mano.
-- Ejecuta `just typescript-watch` (`.github/scripts/typescript_watch.py`), que compara lo que instala cada workspace con npm. Mira tres paquetes: TypeScript 7, `@typescript/typescript6` y el TypeScript 6 que este resuelve dentro (`typescript@^6`, solo la línea 6). Solo cuenta una versión estable que lleve en npm al menos los siete días de `minimumReleaseAge`, el mismo plazo que pnpm y Dependabot.
-- Si alguno está atrás, el job falla y GitHub manda un correo a quien cambió por última vez su línea `cron`, como con `backup.yml`. El fallo dice qué subir y cómo: el alias en los dos `package.json` o, para el TypeScript 6 interno, `pnpm -r update typescript`.
+- Ejecuta `just typescript-watch` (`.github/scripts/typescript_watch.py`), que compara las versiones del lockfile con npm. No necesita `pnpm install`. Mira tres paquetes: TypeScript 7, `@typescript/typescript6` y el TypeScript 6 que este resuelve dentro (`typescript@^6`, solo la línea 6). Solo cuenta una versión estable que npm siga listando (su mapa `time` conserva las retiradas) y que lleve publicada al menos los siete días de `minimumReleaseAge`, el mismo plazo que pnpm y Dependabot.
+- Si alguno está atrás, el job falla y GitHub manda un correo a quien cambió por última vez su línea `cron`, como con `backup.yml`. El fallo dice qué subir y cómo: el alias en los dos `package.json` o, para el TypeScript 6 interno, `pnpm -r update typescript`. Esto último se comprobó con pnpm 12 sobre una copia del workspace con el TS 6 interno rebajado a 6.0.2: lo sube a 6.0.3 y no toca los `package.json`.
 - Quien recibe el aviso, o el orquestador cuando atiende la tanda de Dependabot, abre la subida como cualquier PR de dependencias, con `just check` completo.
 - Si un workspace deja de instalar los alias, el job falla y pide retirar esta vigilancia.
 
@@ -63,5 +63,6 @@ Para que no se queden atrás:
 
 - `typecheck` pasa de unos 2,4 s a 0,45 s en `apps/web`.
 - Hay dos compiladores en `node_modules`, y `pnpm install` avisa de dos peers sin cumplir. openapi-typescript pide `typescript@^5.x`, como ya pasaba con la 6.0.3. typescript-estree pide `@typescript/native` ≥ 7.1 para su backend experimental, que no se usa.
-- Las subidas de los dos compiladores son manuales, a partir del aviso semanal.
+- Las subidas de los dos compiladores son manuales, a partir del aviso semanal. Un parche de seguridad puede tardar hasta unos 14 días en avisar: los 7 de espera más lo que falte hasta el lunes.
+- `node_modules/typescript` es la cuña, que no trae `tsserver.js`. El editor usa su TypeScript propio o la extensión de TS 7, nunca «Use Workspace Version» ni un `typescript.tsdk` que apunte a `node_modules/typescript/lib`.
 - Esto se revisa cuando llegue cualquiera de estas tres cosas: la 7.1 estable, el soporte de typescript-eslint para la 7.1 fuera de experimental o la sustitución de openapi-typescript y openapi-fetch, que siguen sin mantenimiento. Si ninguna herramienta necesita ya la API de 6.0, se vuelve a un solo `typescript`, se borran el job y su script y Dependabot vuelve a encargarse.

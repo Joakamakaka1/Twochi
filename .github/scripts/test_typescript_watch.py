@@ -11,6 +11,7 @@ from typescript_watch import (
     WatchError,
     installed_compilers,
     newest_release,
+    published_versions,
     stale_compilers,
 )
 
@@ -76,6 +77,26 @@ def test_two_workspaces_on_different_versions_are_both_watched() -> None:
     assert versions == {"7.0.2", "7.0.1"}
 
 
+def test_the_inner_typescript_6_listed_under_one_workspace_only_still_counts() -> None:
+    # pnpm lists a package's dependencies once: the next workspace shows the shim bare.
+    bare = {"from": "@typescript/typescript6", "version": "6.0.2"}
+    listing = [
+        _workspace("@twochi/web", {"typescript": _shim("6.0.2", "6.0.3")}),
+        _workspace("@twochi/api-client", {"typescript": bare}),
+    ]
+
+    assert installed_compilers(listing) == {SHIM, INNER}
+
+
+def test_a_shim_without_its_inner_typescript_6_stops_the_watch() -> None:
+    # A renamed inner alias would otherwise drop TypeScript 6 from the watch silently.
+    bare = {"from": "@typescript/typescript6", "version": "6.0.2"}
+    listing = [_workspace("@twochi/web", {"typescript": bare})]
+
+    with pytest.raises(WatchError, match="@typescript/old"):
+        installed_compilers(listing)
+
+
 def test_a_plain_typescript_is_not_one_of_the_aliased_compilers() -> None:
     # Without the aliases Dependabot updates `typescript` itself: nothing to watch.
     listing = [_workspace("@twochi/web", {"typescript": _native("6.0.3")})]
@@ -85,6 +106,20 @@ def test_a_plain_typescript_is_not_one_of_the_aliased_compilers() -> None:
 
 
 # --- The newest release old enough to install -----------------------------------------
+
+
+def test_a_version_npm_no_longer_lists_is_no_release() -> None:
+    # npm keeps an unpublished version in `time` (typescript@1.9.0 is there today).
+    view = {
+        "time": {
+            "created": "2012-10-01T00:00:00.000Z",
+            "7.0.2": "2026-07-08T15:55:18.431Z",
+            "7.0.3": "2026-07-20T00:00:00.000Z",
+        },
+        "versions": ["7.0.2"],
+    }
+
+    assert published_versions(view) == {"7.0.2": "2026-07-08T15:55:18.431Z"}
 
 
 def test_the_newest_stable_release_past_the_cooldown_wins() -> None:

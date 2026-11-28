@@ -65,7 +65,11 @@ def _entries(workspace: Mapping[str, object]) -> Iterable[Mapping[str, object]]:
 
 
 def installed_compilers(listing: Iterable[Mapping[str, object]]) -> set[Compiler]:
-    """The aliased compilers in `pnpm list -r --depth 1 --json` output."""
+    """The aliased compilers in `pnpm list -r --depth 1 --json` output.
+
+    pnpm lists a package's own dependencies only the first time it shows it, so the
+    shim's inner TypeScript 6 may appear under one workspace alone.
+    """
     found: set[Compiler] = set()
     for workspace in listing:
         for entry in _entries(workspace):
@@ -88,7 +92,25 @@ def installed_compilers(listing: Iterable[Mapping[str, object]]) -> set[Compiler
             "If the front went back to a plain `typescript`, Dependabot updates it "
             "again: remove this watch and its workflow, and update ADR 0019."
         )
+    labels = {compiler.label for compiler in found}
+    if _SHIM_LABEL in labels and _INNER_LABEL not in labels:
+        raise WatchError(
+            "`@typescript/typescript6` no longer lists its TypeScript 6 as "
+            "`@typescript/old`: find its new name in the lockfile and teach this "
+            "watch, or TypeScript 6 patches go unnoticed (ADR 0019)."
+        )
     return found
+
+
+def published_versions(view: Mapping[str, object]) -> dict[str, str]:
+    """`pnpm view PACKAGE time versions --json` as version -> publish time.
+
+    Only versions npm still lists: `time` keeps the ones that were unpublished, which
+    no install can reach.
+    """
+    listed = set(cast(list[str], view["versions"]))
+    times = cast(Mapping[str, str], view["time"])
+    return {version: when for version, when in times.items() if version in listed}
 
 
 def _version(raw: str) -> tuple[int, int, int] | None:
@@ -144,14 +166,18 @@ def _pnpm_json(*args: str) -> object:
     executable = shutil.which("pnpm")
     if executable is None:
         raise WatchError("`pnpm` is not on PATH: run `just setup`.")
+    # Only stdout is captured: pnpm's own error, a registry outage say, reaches the log.
     result = subprocess.run(  # noqa: S603
-        [executable, *args], capture_output=True, text=True, check=True
+        [executable, *args], stdout=subprocess.PIPE, text=True, check=True
     )
     return json.loads(result.stdout)
 
 
 def _releases(package: str) -> Mapping[str, str]:
-    return cast(Mapping[str, str], _pnpm_json("view", package, "time", "--json"))
+    view = cast(
+        Mapping[str, object], _pnpm_json("view", package, "time", "versions", "--json")
+    )
+    return published_versions(view)
 
 
 def main() -> int:
