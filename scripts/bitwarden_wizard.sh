@@ -380,7 +380,7 @@ until aws sts get-caller-identity >/dev/null 2>&1; do
   if ! confirm "¿Ya has entrado? (n salta esta etapa)"; then aws_ok=0; break; fi
 done
 if (( aws_ok )); then
-  account=$(aws sts get-caller-identity --query Account --output text)
+  account=$(aws sts get-caller-identity --query Account --output text 2>/dev/null || true)
   role_arn=$(aws iam get-role --role-name twochi-backup --query Role.Arn --output text 2>/dev/null || true)
   bucket="twochi-backups-$account"
   if [[ ! "$role_arn" =~ ^arn:aws:iam::[0-9]{12}:role/twochi-backup$ ]]; then
