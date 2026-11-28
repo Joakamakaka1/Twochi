@@ -113,13 +113,14 @@ snapshots = [
   "**/*.snap",
   "**/testdata/**",
 ]
-# Added lines in a test file that skip or focus a test.
+# Added lines in a test file that skip or focus a test. Anchored to the start of the
+# line, where a decorator or a call goes, so the same words inside a string do not count.
 skip_patterns = [
-  '@pytest\.mark\.(skip|skipif|xfail)\b',
-  '\bpytest\.(skip|xfail|importorskip)\(',
-  '@unittest\.(skip|skipIf|skipUnless|expectedFailure)\b',
-  '\b(it|test|describe|suite|bench)\.(skip|only|todo|fails|skipIf|runIf)\b',
-  '\b(xit|xtest|xdescribe|fit|fdescribe)\(',
+  '^\s*@pytest\.mark\.(skip|skipif|xfail)\b',
+  '^\s*pytest\.(skip|xfail|importorskip)\(',
+  '^\s*@unittest\.(skip|skipIf|skipUnless|expectedFailure)\b',
+  '^\s*(it|test|describe|suite|bench)\.(skip|only|todo|fails|skipIf|runIf)\b',
+  '^\s*(xit|xtest|xdescribe|fit|fdescribe)\(',
 ]
 
 [gate.dependencies]

@@ -35,6 +35,22 @@ Decidido en el [ADR 0014](../adr/0014-game-first-care-is-v1-and-the-ai-merges.md
 - Espera a una persona el PR que debilita un control: quitar o relajar un check, tocar el ruleset, ampliar permisos de IAM o de un rol de la base, o cambiar cómo se guardan los secretos.
 - Siempre squash, de una en una, sin auto-merge y sin la API.
 
+### La puerta de fusión
+
+Lo que afloja aprobaciones de la persona entra en vigor con el [ADR 0020](../adr/0020-the-agent-team-decides-and-a-gate-it-cannot-change-merges.md), cuando la puerta esté probada: la identidad propia del agente, el ruleset con code owners y las pruebas de bloqueo. Hasta entonces mandan las reglas de arriba. La puerta ya funciona como check:
+
+- `gate.yml` corre con `pull_request_target`, así que GitHub ejecuta el workflow de la rama base, no el del PR. Toma de la base `agent_gate.py`, `flujo.py` y `.claude/team.toml`, y trae del PR solo los objetos de git: no ejecuta nada suyo ni lo saca en un árbol de trabajo. Corre sin secretos, sin acciones y con el Python del runner aislado (`-I`).
+- Juzga el cuerpo del PR frente a su diff con la base común:
+  - **Tamaño:** lo recalcula sin lockfiles ni generados y falla si supera el declarado en «Tamaño».
+  - **Marcas:** «delicado» y «control» salen de las rutas y del contenido (por ejemplo, un `GRANT` en una migración o IAM en `infra/`); cada marca que salga tiene que estar declarada junto al tamaño.
+  - **Aprobación:** con «control», exige una revisión `APPROVED` de un owner de `team.toml` sobre el último commit del PR. Un push posterior la invalida. Tras aprobar, poner una etiqueta cualquiera vuelve a pasar la puerta.
+  - **Tests existentes:** falla si se modifican o borran tests o snapshots existentes, o si se añade un skip o un `only`, salvo que «Tests existentes cambiados» liste esos ficheros. Es más débil que declararlo en el ticket, porque el CI no tiene clave de Linear: el revisor cruza la lista con el ticket.
+  - **Dependencias:** falla con paquetes nuevos de `uv.lock` o `pnpm-lock.yaml` que no nombre «Dependencias nuevas». Los que ejecutan código al instalarse cuentan como «control».
+  - **`flujo`:** el título, el identificador, las secciones y el orden del test en rojo, como antes, ahora desde la puerta.
+- Dependabot no escribe declaraciones: se salta el tamaño, las marcas y las dependencias, pero no la aprobación ni los tests.
+- `.github/CODEOWNERS` lista los controles, los mismos que la marca «control» de `team.toml`: workflows y scripts de CI, configuración de lint, tipos y tests, scripts de los checks locales, la configuración del agente, IAM, la gestión de secretos y los tests de oráculo.
+- El PR que añade o cambia la puerta no la pasa: GitHub corre la copia de la base. Lo juzgan `just check-pr-body`, los tests de `agent_gate.py` y la revisión de la persona.
+
 ## Cuándo se cierra un ticket
 
 - Un ticket del juego se cierra fusionado y comprobado en local. No espera al despliegue.

@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 from agent_gate import (
+    ApiError,
     ConfigError,
     FileChange,
     PullRequest,
@@ -297,6 +298,16 @@ def test_the_owners_last_decisive_review_wins() -> None:
         ]
 
     assert errors(control_pr(), changed_mind)
+
+
+def test_reviews_that_cannot_be_read_fail_without_hiding_the_rest() -> None:
+    def down() -> list[Review]:
+        raise ApiError("GET reviews: HTTP Error 502")
+
+    verdict = check(control_pr(), CONFIG, down)
+    assert verdict.marks == frozenset({"control"})
+    assert any("Could not read the PR's reviews" in e for e in verdict.errors)
+    assert any("needs a review APPROVED" in e for e in verdict.errors)
 
 
 def test_reviews_are_read_only_with_the_approval_mark() -> None:

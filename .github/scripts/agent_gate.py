@@ -689,9 +689,13 @@ def check(
     errors.extend(test_errors(pr, config))
 
     owners = ", ".join(sorted(config.owners))
-    if config.approval_mark in raised and not approved_by_owner(
-        reviews(), pr.head, config
-    ):
+    approved = False
+    if config.approval_mark in raised:
+        try:
+            approved = approved_by_owner(reviews(), pr.head, config)
+        except ApiError as error:
+            errors.append(f"Could not read the PR's reviews: {error}")
+    if config.approval_mark in raised and not approved:
         errors.append(
             f"The PR is «{config.approval_mark}»: it needs a review APPROVED on its "
             f"head commit {pr.head[:12]} by an owner ({owners}). "
