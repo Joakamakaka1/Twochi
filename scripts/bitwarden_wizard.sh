@@ -221,6 +221,18 @@ export AWS_PAGER=""
 CI_PR_TOKEN=""
 CI_PROD_TOKEN=""
 
+# bws caches an encrypted session per token in ~/.config/bws/state unless its config
+# opts out. A throwaway config does, so nothing of the tokens reaches disk; without it,
+# the wizard does not call bws at all.
+BWS_DIR="$(mktemp -d)"
+trap 'rm -rf "${BWS_DIR:?}"' EXIT
+BWS_CONFIG="$BWS_DIR/config"
+BWS_OK=0
+if command -v bws >/dev/null 2>&1 \
+    && bws config state-opt-out true --config-file "$BWS_CONFIG" >/dev/null 2>&1; then
+  BWS_OK=1
+fi
+
 scope_label() { if [[ "$1" == repo ]]; then printf 'el repositorio'; else printf 'el entorno %s' "$1"; fi; }
 
 # gh_scope SCOPE: arguments that point gh at the repository or at one environment.
@@ -260,11 +272,12 @@ put_secret() {
 # nothing else. Prints project names only.
 token_sees_only() {
   local seen
-  if ! command -v bws >/dev/null 2>&1; then
+  if (( ! BWS_OK )); then
     warn "no encuentro bws: guardo el token sin probarlo (scoop install bws para la próxima)"
     SKIPPED+=("probar el token que lee $2 con bws"); return 0
   fi
-  if ! seen=$(BWS_ACCESS_TOKEN="$1" bws project list --server-url "$BW_SERVER" --output json 2>/dev/null \
+  if ! seen=$(BWS_ACCESS_TOKEN="$1" bws project list \
+      --config-file "$BWS_CONFIG" --server-url "$BW_SERVER" --output json 2>/dev/null \
       | jq -r '[.[].name] | sort | join(",")'); then
     warn "Bitwarden rechazó el token: ¿lo copiaste entero? ¿la bóveda es $BW_SERVER?"; return 1
   fi
@@ -397,8 +410,9 @@ if should_write backup BACKUP_DB_PASSWORD; then
   while true; do
     ask_secret DB_PASSWORD "Pega la contraseña (no se verá):" || break
     if (( ${#DB_PASSWORD} < 32 )); then warn "tiene menos de 32 caracteres"; DB_PASSWORD=""; continue; fi
-    if [[ -n "$CI_PROD_TOKEN" ]] && command -v bws >/dev/null 2>&1; then
-      if BWS_ACCESS_TOKEN="$CI_PROD_TOKEN" bws secret list --server-url "$BW_SERVER" --output json 2>/dev/null \
+    if [[ -n "$CI_PROD_TOKEN" ]] && (( BWS_OK )); then
+      if BWS_ACCESS_TOKEN="$CI_PROD_TOKEN" bws secret list \
+          --config-file "$BWS_CONFIG" --server-url "$BW_SERVER" --output json 2>/dev/null \
           | WANT="$DB_PASSWORD" jq -e 'any(.[]; .key == "BACKUP_DB_PASSWORD" and .value == env.WANT)' >/dev/null; then
         printf '  %s✓ coincide%s con BACKUP_DB_PASSWORD de twochi-prod\n' "$GREEN" "$RESET"; break
       fi
@@ -456,15 +470,22 @@ done
 if gh workflow view check-secrets.yml --repo "$REPO" >/dev/null 2>&1; then
   say "El workflow check-secrets comprueba en cada entorno que los secretos llegan y tienen la forma esperada."
   if confirm "¿Lo lanzo en main? El job de prod te pedirá aprobación."; then
-    started=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-    gh workflow run check-secrets.yml --repo "$REPO" --ref main >/dev/null
+    # Run ids only grow, so the new run is the first above the newest one seen before.
+    last_id=$(gh run list --workflow check-secrets.yml --repo "$REPO" --limit 1 --json databaseId \
+      --jq '.[0].databaseId // 0' 2>/dev/null || true)
+    [[ "$last_id" =~ ^[0-9]+$ ]] || last_id=0
     run_id=""
-    for _ in 1 2 3 4 5 6 7 8 9 10; do
-      sleep 3
-      run_id=$(gh run list --workflow check-secrets.yml --repo "$REPO" --limit 5 --json databaseId,createdAt \
-        --jq "[.[] | select(.createdAt >= \"$started\")][0].databaseId // empty" 2>/dev/null || true)
-      [[ -n "$run_id" ]] && break
-    done
+    if gh workflow run check-secrets.yml --repo "$REPO" --ref main >/dev/null 2>&1; then
+      for _ in 1 2 3 4 5 6 7 8 9 10; do
+        sleep 3
+        run_id=$(gh run list --workflow check-secrets.yml --repo "$REPO" --limit 5 --json databaseId \
+          --jq "[.[] | select(.databaseId > $last_id)] | min_by(.databaseId) | .databaseId // empty" \
+          2>/dev/null || true)
+        [[ -n "$run_id" ]] && break
+      done
+    else
+      warn "gh no pudo lanzar check-secrets"
+    fi
     if [[ -n "$run_id" ]]; then
       open_url "https://github.com/$REPO/actions/runs/$run_id"
       step "En esa página: Review deployments → marca prod → Approve and deploy."
