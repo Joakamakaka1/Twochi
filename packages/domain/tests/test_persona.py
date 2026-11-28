@@ -12,11 +12,14 @@ from twochi_domain.persona import (
     PersonaTrait,
     Perspective,
     PetPeople,
+    TraitAction,
     TraitCategory,
+    categories_for,
     category_allowed,
     may_edit,
     may_switch,
     perspective_of,
+    trait_action,
     visible_to,
 )
 
@@ -38,7 +41,7 @@ def trait(
     return PersonaTrait(
         id=TraitId(UUID("00000000-0000-4000-8000-0000000000d1")),
         pet_id=PetId(UUID("00000000-0000-4000-8000-0000000000f1")),
-        subject_user_id=ALICE,
+        represents_user_id=ALICE,
         author_user_id=author,
         perspective=perspective,
         category=category,
@@ -148,3 +151,33 @@ def test_nobody_sees_a_deleted_trait() -> None:
     deleted = replace(ALICE_ABOUT_HERSELF, deleted_at=T0)
 
     assert not visible_to(deleted, ALICE)
+
+
+def test_a_person_may_write_every_category_about_themselves() -> None:
+    assert categories_for(Perspective.SELF) == tuple(TraitCategory)
+
+
+def test_a_partner_may_write_every_category_but_the_sensitive_one() -> None:
+    assert categories_for(Perspective.PARTNER) == tuple(
+        c for c in TraitCategory if c is not TraitCategory.SENSITIVE
+    )
+
+
+def test_the_author_edits_what_they_wrote() -> None:
+    assert trait_action(ALICE_ABOUT_HERSELF, ALICE) is TraitAction.EDIT
+    assert trait_action(BRUNO_ABOUT_ALICE, BRUNO) is TraitAction.EDIT
+
+
+def test_the_person_a_trait_is_about_switches_what_their_partner_wrote() -> None:
+    assert trait_action(BRUNO_ABOUT_ALICE, ALICE) is TraitAction.SWITCH
+
+
+def test_the_partner_only_reads_what_the_person_wrote_of_themselves() -> None:
+    assert trait_action(ALICE_ABOUT_HERSELF, BRUNO) is TraitAction.READ
+
+
+def test_a_deleted_trait_is_only_read() -> None:
+    deleted = replace(BRUNO_ABOUT_ALICE, deleted_at=T0)
+
+    assert trait_action(deleted, BRUNO) is TraitAction.READ
+    assert trait_action(deleted, ALICE) is TraitAction.READ
