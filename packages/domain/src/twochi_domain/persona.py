@@ -245,26 +245,100 @@ def _category_lines(
 def leaks_avoided_topic(
     text: str, avoided: Sequence[str], *, heard: Sequence[str] = ()
 ) -> bool:
-    """Whether `text` repeats, as whole words, a topic the pet avoids that the speaker
-    did not say themselves in `heard`: repeating what they said tells them nothing,
-    and refusing it would tell them it is a topic. Case, accents, punctuation and
-    invisible characters do not count. A paraphrase is for the evals."""
-    said = _plain(text)
-    already = [_plain(line) for line in heard]
+    """Whether `text` says a topic the pet avoids that the speaker did not say
+    themselves in `heard`: repeating what they said tells them nothing, and refusing it
+    would tell them it is a topic.
+
+    Both sides are compared as skeletons: case, accents, punctuation, invisible
+    characters, lookalike letters from other scripts and digits for letters do not
+    count, and a topic spelled out letter by letter («s-u d-e-s-p-i-d-o») still is the
+    topic. Words never join across a boundary: «paro» is not in «comparo». A paraphrase
+    is for the evals.
+    """
+    said = _skeleton(text)
+    already = [_skeleton(line) for line in heard]
     return any(
-        topic and topic in said and not any(topic in line for line in already)
-        for topic in map(_plain, avoided)
+        topic and _says(said, topic) and not any(_says(line, topic) for line in already)
+        for topic in ("".join(_skeleton(raw)) for raw in avoided)
     )
 
 
-def _plain(text: str) -> str:
-    # Words only, padded with spaces, so `in` matches whole words: accents, case,
-    # punctuation and format characters (such as U+200B) off.
-    decomposed = unicodedata.normalize("NFKD", text.casefold())
-    kept = (
-        c if c.isalnum() else " "
-        for c in decomposed
+# Letters of other scripts that read as Latin ones, and digits or signs that stand for
+# letters. Both the reply and the topic go through it, so a topic with a digit in it
+# still matches itself.
+_LOOKALIKES = str.maketrans(
+    {
+        # Cyrillic
+        "\u0430": "a",
+        "\u0432": "b",
+        "\u0435": "e",
+        "\u0451": "e",
+        "\u0456": "i",
+        "\u0457": "i",
+        "\u0458": "j",
+        "\u043a": "k",
+        "\u043c": "m",
+        "\u043d": "h",
+        "\u043e": "o",
+        "\u0440": "p",
+        "\u0441": "c",
+        "\u0442": "t",
+        "\u0443": "y",
+        "\u0445": "x",
+        "\u0455": "s",
+        "\u0501": "d",
+        "\u051b": "q",
+        "\u051d": "w",
+        "\u044c": "b",
+        # Greek
+        "\u03b1": "a",
+        "\u03b2": "b",
+        "\u03b5": "e",
+        "\u03b7": "n",
+        "\u03b9": "i",
+        "\u03ba": "k",
+        "\u03bc": "u",
+        "\u03bd": "v",
+        "\u03bf": "o",
+        "\u03c1": "p",
+        "\u03c3": "o",
+        "\u03c4": "t",
+        "\u03c5": "u",
+        "\u03c7": "x",
+        "\u03c9": "w",
+        # Digits and signs for letters
+        "0": "o",
+        "1": "i",
+        "3": "e",
+        "4": "a",
+        "5": "s",
+        "7": "t",
+        "@": "a",
+        "$": "s",
+    }
+)
+
+
+def _skeleton(text: str) -> list[str]:
+    # The words of the text as plain Latin letters and digits, in order.
+    folded = unicodedata.normalize("NFKD", text.casefold())
+    kept = "".join(
+        c
+        for c in folded
         if not unicodedata.combining(c) and unicodedata.category(c) != "Cf"
-    )
-    words = "".join(kept).split()
-    return f" {' '.join(words)} " if words else ""
+    ).translate(_LOOKALIKES)
+    return "".join(c if c.isalnum() else " " for c in kept).split()
+
+
+def _says(words: Sequence[str], topic: str) -> bool:
+    # Whether some run of whole words, joined, is the topic: «su despido», «su des
+    # pido» and «s u d e s p i d o» all are «sudespido»; «comparo» is never «paro».
+    for start in range(len(words)):
+        joined = ""
+        for word in words[start:]:
+            joined += word
+            if len(joined) >= len(topic):
+                break
+        if joined == topic:
+            return True
+    return False

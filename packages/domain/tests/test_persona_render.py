@@ -184,7 +184,7 @@ def test_a_topic_the_speaker_already_said_tells_them_nothing_new() -> None:
     "reply",
     [
         "Lo de s-u d-e-s-p-i-d-o mejor ni tocarlo",
-        "d.e.s.p.i.d.o, ya sabes",
+        "s.u d.e.s.p.i.d.o, ya sabes",
         "su des pido",
         "S U  D E S P I D O",
         "su d_e_s_p_i_d_o",
