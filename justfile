@@ -150,3 +150,9 @@ slot n branch:
 [positional-arguments]
 slot-down n *flags:
     uv run --locked python scripts/slot.py down "$@"
+
+# Whether the two TypeScript compilers, which go by `npm:` aliases that Dependabot never
+# updates, have a newer release past pnpm's cooldown (ADR 0019). Asks the npm registry;
+# the weekly workflow typescript-watch.yml runs it. Standard library only: no uv sync.
+typescript-watch:
+    uv run --no-project python .github/scripts/typescript_watch.py
