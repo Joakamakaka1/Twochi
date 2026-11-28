@@ -58,24 +58,42 @@ class PersonaTrait:
 
 def perspective_of(people: PetPeople, author: UserId) -> Perspective | None:
     """The perspective of what `author` writes about the pet; None if not theirs."""
-    raise NotImplementedError
+    if author == people.represents_user_id:
+        return Perspective.SELF
+    if author == people.caretaker_user_id:
+        return Perspective.PARTNER
+    return None
 
 
 def category_allowed(category: TraitCategory, perspective: Perspective) -> bool:
-    """Whether a trait of this perspective may have this category."""
-    raise NotImplementedError
+    """Whether a trait of this perspective may have this category.
+
+    A sensitive topic is only ever the person's own: one their partner wrote would be
+    hidden from them, and they could neither read nor switch it off.
+    """
+    return category is not TraitCategory.SENSITIVE or perspective is Perspective.SELF
 
 
 def may_edit(trait: PersonaTrait, user: UserId) -> bool:
     """Whether `user` may change the content of the trait or delete it."""
-    raise NotImplementedError
+    return trait.deleted_at is None and trait.author_user_id == user
 
 
 def may_switch(trait: PersonaTrait, user: UserId) -> bool:
-    """Whether `user` may switch the trait off or back on."""
-    raise NotImplementedError
+    """Whether `user` may switch the trait off or back on: only the person it is
+    about, and only what their partner wrote of them."""
+    return (
+        trait.deleted_at is None
+        and trait.perspective is Perspective.PARTNER
+        and trait.subject_user_id == user
+    )
 
 
 def visible_to(trait: PersonaTrait, viewer: UserId) -> bool:
-    """Whether `viewer` sees the trait in the Ficha."""
-    raise NotImplementedError
+    """Whether `viewer` sees the trait in the Ficha: a switched-off trait still shows,
+    a sensitive topic only to its author, a deleted trait to nobody."""
+    if trait.deleted_at is not None:
+        return False
+    return (
+        trait.category is not TraitCategory.SENSITIVE or trait.author_user_id == viewer
+    )
