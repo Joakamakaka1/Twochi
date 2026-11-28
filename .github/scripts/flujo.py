@@ -257,8 +257,9 @@ def red_commit_error(title: str, commits: Sequence[Commit]) -> str | None:
         if not follows_red and any(is_app_code(path) for path in commit.files):
             return (
                 f"Commit {commit.sha[:SHORT_SHA]} («{commit.subject}») touches code "
-                "before any commit that only touches tests: in a fix PR the red test "
-                "goes in its own commit, before the code that passes it."
+                "without coming after a commit of the PR that only touches tests: in "
+                "a fix PR the red test goes in its own commit, before the code that "
+                "passes it."
             )
         tests_only = bool(commit.files) and all(is_test(p) for p in commit.files)
         if follows_red or (tests_only and not commit.is_merge):
@@ -334,8 +335,8 @@ def _git(*args: str) -> str:
 def read_commits(base: str, head: str) -> tuple[Commit, ...]:
     """The PR's commits, parents first, with the files each one touches.
 
-    A merge's files are those it changes against every parent (`--cc`): its conflict
-    resolutions and anything written into it, not what it brings in.
+    A merge's files are those it changes against every parent (`--cc`): what is written
+    into it and files both sides changed, never a file only one side brings in.
     """
     commits: list[Commit] = []
     log = _git(
