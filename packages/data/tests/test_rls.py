@@ -20,6 +20,9 @@ TABLES = [
     "pet_events",
     "item_affinities",
     "persona_traits",
+    "persona_versions",
+    "conversations",
+    "messages",
 ]
 
 # Local Supabase's superuser (fixed local credentials, never a deployed database).
@@ -74,6 +77,36 @@ async def add_event(couples: Couples, couple: TestCouple) -> None:
         couple.pet_of_alice.id,
     )
     await add_trait(couples, couple, category="likes", key="seed")
+    await add_chat(couples, couple)
+
+
+async def add_chat(couples: Couples, couple: TestCouple) -> UUID:
+    """A Ficha version of Alice's pet and Bruno's conversation with it, with a message
+    each way; the conversation's id."""
+    rows = await couples.admin.fetch(
+        "with version as ("
+        "  insert into app.persona_versions "
+        "    (couple_id, pet_id, version, rendered, content_hash) "
+        "  values ($1, $2, 1, '# Ficha', 'hash') returning id"
+        "), conversation as ("
+        "  insert into app.conversations (couple_id, pet_id, user_id, mode) "
+        "  values ($1, $2, $3, 'normal') returning id"
+        "), asked as ("
+        "  insert into app.messages (couple_id, conversation_id, user_id, role, "
+        "    content, status, client_message_id) "
+        "  select $1, id, $3, 'user', 'Hola', 'done', 'm-1' from conversation "
+        "  returning id, conversation_id"
+        "), answered as ("
+        "  insert into app.messages (couple_id, conversation_id, user_id, role, "
+        "    content, emotion, animation, reply_to, persona_version_id) "
+        "  select $1, a.conversation_id, $3, 'pet', '¡Hola!', 'happy', 'happy', a.id, "
+        "    v.id from asked a, version v"
+        ") select id from conversation",
+        couple.id,
+        couple.pet_of_alice.id,
+        couple.bruno,
+    )
+    return uuid_at(rows[0], "id")
 
 
 async def add_trait(
@@ -341,6 +374,9 @@ GRANTS = {
     "pet_events": {"SELECT", "INSERT"},
     "item_affinities": {"SELECT", "INSERT", "UPDATE"},
     "persona_traits": {"SELECT", "INSERT", "UPDATE"},
+    "persona_versions": {"SELECT", "INSERT"},
+    "conversations": {"SELECT", "INSERT", "UPDATE"},
+    "messages": {"SELECT", "INSERT", "UPDATE"},
 }
 
 PRIVILEGES = ["SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE"]
@@ -375,6 +411,8 @@ UPDATABLE_COLUMNS = {
     "pet_needs": {"value", "updated_at"},
     "item_affinities": {"affinity", "updated_at"},
     "persona_traits": {"content", "is_active", "deleted_at"},
+    "conversations": {"last_message_at"},
+    "messages": {"status"},
 }
 
 
@@ -742,3 +780,197 @@ async def test_a_couple_never_writes_another_couples_traits(couples: Couples) ->
         )
     for query in (EDIT_TRAIT, SWITCH_TRAIT, DELETE_TRAIT):
         assert await as_authenticated(claims, query, trait) == 0
+
+
+# The chat (TWO-64). Conversations and messages are private to who talks; the Ficha's
+# render reaches the caretaker only through the scoped function (ADR 0018), and its
+# rendered text never comes back to any token.
+
+FOR_TURN = (
+    "select count(*) as value from app.persona_traits_for_turn($1) "
+    "where category = 'sensitive'"
+)
+
+
+async def test_only_who_talks_reads_their_conversation_and_messages(
+    couples: Couples,
+) -> None:
+    couple = await couples.create()
+    await add_chat(couples, couple)
+    alice = couple.actor(couple.alice).claims
+    bruno = couple.actor(couple.bruno).claims
+
+    for table in ("conversations", "messages"):
+        query = f"select count(*) as value from app.{table}"  # noqa: S608 - fixed names
+        assert await as_authenticated(alice, query) == 0
+        assert await as_authenticated(bruno, query) != 0
+
+
+async def test_the_caretaker_gets_a_sensitive_topic_only_through_the_turns_function(
+    couples: Couples,
+) -> None:
+    couple = await couples.create()
+    sensitive = await add_trait(couples, couple, category="sensitive", key="s")
+    bruno = couple.actor(couple.bruno).claims
+
+    assert await as_authenticated(bruno, READ_TRAIT, sensitive) == 0
+    assert await as_authenticated(bruno, FOR_TURN, couple.pet_of_alice.id) == 1
+
+
+async def test_the_turns_function_leaves_out_switched_off_and_deleted_traits(
+    couples: Couples,
+) -> None:
+    couple = await couples.create()
+    await add_trait(couples, couple, category="likes", key="kept")
+    off = await add_partner_trait(couples, couple)
+    gone = await add_trait(couples, couple, category="quirks", key="gone")
+    # As the people would: Alice switches off Bruno's trait and deletes her own.
+    alice = couple.actor(couple.alice).claims
+    assert await as_authenticated(alice, SWITCH_TRAIT, off) == 1
+    assert await as_authenticated(alice, DELETE_TRAIT, gone) == 1
+
+    listed = await as_authenticated(
+        couple.actor(couple.bruno).claims,
+        "select count(*) as value from app.persona_traits_for_turn($1)",
+        couple.pet_of_alice.id,
+    )
+
+    assert listed == 1
+
+
+async def test_nobody_but_the_caretaker_gets_anything_from_the_turns_function(
+    couples: Couples,
+) -> None:
+    ours = await couples.create()
+    theirs = await couples.create()
+    await add_trait(couples, ours, category="sensitive", key="s")
+    pet = ours.pet_of_alice.id
+
+    # Alice reads her own topic under RLS; the function is not her way in either.
+    assert await as_authenticated(ours.actor(ours.alice).claims, FOR_TURN, pet) == 0
+    assert await as_authenticated(theirs.actor(theirs.bruno).claims, FOR_TURN, pet) == 0
+    claims = ours.actor(ours.bruno, aal="aal1").claims
+    assert await as_authenticated(claims, FOR_TURN, pet) == 0
+
+
+async def test_only_authenticated_may_call_the_turns_function() -> None:
+    connection = await connect(ADMIN_URL)
+    try:
+        rows = await connection.fetch(
+            "select r.rolname::text as role, has_function_privilege("
+            "  r.oid, 'app.persona_traits_for_turn(uuid)', 'EXECUTE') as allowed "
+            "from pg_roles r where r.rolname in "
+            "  ('anon', 'authenticated', 'twochi_api', 'twochi_backup')"
+        )
+    finally:
+        await connection.close()
+
+    allowed = {text_at(row, "role") for row in rows if bool_at(row, "allowed")}
+    assert allowed == {"authenticated"}
+
+
+async def test_no_token_reads_the_rendered_ficha(couples: Couples) -> None:
+    couple = await couples.create()
+    await add_chat(couples, couple)
+
+    for who in (couple.alice, couple.bruno):
+        with pytest.raises(Exception, match="permission denied"):
+            await as_authenticated(
+                couple.actor(who).claims,
+                "select count(rendered) as value from app.persona_versions",
+            )
+
+
+VERSION = """
+with added as (
+  insert into app.persona_versions (couple_id, pet_id, version, rendered, content_hash)
+  values ($1, $2, 7, '# Ficha', 'other') returning id
+)
+select count(*) as value from added
+"""
+
+
+async def test_only_the_caretaker_writes_a_ficha_version(couples: Couples) -> None:
+    couple = await couples.create()
+    pet = couple.pet_of_alice.id
+    bruno = couple.actor(couple.bruno).claims
+
+    assert await as_authenticated(bruno, VERSION, couple.id, pet) == 1
+    with pytest.raises(Exception, match="row-level security"):
+        await as_authenticated(
+            couple.actor(couple.alice).claims, VERSION, couple.id, pet
+        )
+
+
+CONVERSATION = """
+with added as (
+  insert into app.conversations (couple_id, pet_id, user_id, mode)
+  values ($1, $2, $3, $4) returning id
+)
+select count(*) as value from added
+"""
+
+
+async def test_each_person_starts_only_the_conversations_their_place_allows(
+    couples: Couples,
+) -> None:
+    couple = await couples.create()
+    pet = couple.pet_of_alice.id
+    alice = couple.actor(couple.alice).claims
+    bruno = couple.actor(couple.bruno).claims
+
+    started = [
+        await as_authenticated(
+            bruno, CONVERSATION, couple.id, pet, couple.bruno, "normal"
+        ),
+        await as_authenticated(
+            alice, CONVERSATION, couple.id, pet, couple.alice, "mirror"
+        ),
+    ]
+    assert started == [1, 1]
+    refused = [
+        (alice, couple.alice, "normal"),
+        (bruno, couple.bruno, "mirror"),
+        (bruno, couple.alice, "normal"),
+    ]
+    for claims, user, mode in refused:
+        with pytest.raises(Exception, match="row-level security"):
+            await as_authenticated(claims, CONVERSATION, couple.id, pet, user, mode)
+
+
+MESSAGE = """
+with added as (
+  insert into app.messages
+    (couple_id, conversation_id, user_id, role, content, status, client_message_id)
+  values ($1, $2, $3, 'user', 'Hola', 'pending', gen_random_uuid()::text)
+  returning id
+)
+select count(*) as value from added
+"""
+
+
+async def test_nobody_writes_in_someone_elses_conversation(couples: Couples) -> None:
+    couple = await couples.create()
+    conversation = await add_chat(couples, couple)
+    alice = couple.actor(couple.alice).claims
+    bruno = couple.actor(couple.bruno).claims
+
+    for user in (couple.alice, couple.bruno):
+        with pytest.raises(Exception, match="row-level security"):
+            await as_authenticated(alice, MESSAGE, couple.id, conversation, user)
+    assert (
+        await as_authenticated(bruno, MESSAGE, couple.id, conversation, couple.bruno)
+        == 1
+    )
+
+
+async def test_a_couple_never_writes_in_another_couples_chat(couples: Couples) -> None:
+    ours = await couples.create()
+    theirs = await couples.create()
+    conversation = await add_chat(couples, theirs)
+    claims = ours.actor(ours.bruno).claims
+
+    with pytest.raises(Exception, match="row-level security"):
+        await as_authenticated(claims, MESSAGE, theirs.id, conversation, ours.bruno)
+    with pytest.raises(Exception, match="row-level security"):
+        await as_authenticated(claims, VERSION, theirs.id, theirs.pet_of_alice.id)
