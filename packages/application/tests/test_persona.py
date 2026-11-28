@@ -108,7 +108,7 @@ async def test_a_person_writes_how_they_are_in_every_category(
     assert added.perspective is Perspective.SELF
     assert added.category is category
     assert added.author_user_id == couple.alice
-    assert added.subject_user_id == couple.alice
+    assert added.represents_user_id == couple.alice
     assert added.is_active
     assert added.created_at == T0
     view = await persona(db, alice)
@@ -127,7 +127,7 @@ async def test_a_person_writes_how_they_see_their_partner(
     added = await add(db, alice, couple.pet_of_bruno.id, category=category)
 
     assert added.perspective is Perspective.PARTNER
-    assert added.subject_user_id == couple.bruno
+    assert added.represents_user_id == couple.bruno
     view = await persona(db, alice)
     assert view.about_partner.pet_id == couple.pet_of_bruno.id
     assert view.about_partner.traits == (added,)

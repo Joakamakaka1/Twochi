@@ -141,7 +141,7 @@ def _to_trait(row: Row) -> PersonaTrait:
     return PersonaTrait(
         id=TraitId(uuid_at(row, "id")),
         pet_id=PetId(uuid_at(row, "pet_id")),
-        subject_user_id=UserId(uuid_at(row, "represents_user_id")),
+        represents_user_id=UserId(uuid_at(row, "represents_user_id")),
         author_user_id=UserId(uuid_at(row, "author_user_id")),
         perspective=Perspective(text_at(row, "perspective")),
         category=TraitCategory(text_at(row, "category")),
