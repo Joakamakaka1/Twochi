@@ -49,5 +49,5 @@ El ADR 0015 resolvió el mismo conflicto para los gustos quitando la frontera de
 - `persona_versions.version` también lo dice: un número nuevo sin cambios visibles en la Ficha delata que cambió algo que el cuidador no ve, como un tema sensible. Tiene el mismo alcance y el mismo remedio que el punto siguiente.
 - Queda un oráculo de diccionario que solo alcanza quien lanza SQL con su token: `content_hash` se lee, y con el resto de la ficha se podría calcular el hash de cada tema candidato. Hoy está cerrado porque `app` no está expuesto en la Data API ni en GraphQL; si algún día se expone, `content_hash` sale de los permisos de `authenticated` o pasa a ser un HMAC con secreto del servidor.
 - Límites que amplían otros tickets, cada uno con su migración y sus tests:
-  - TWO-63 añade a la función las muestras de estilo activas, con los mismos límites: solo el cuidador y solo para la ficha;
+  - TWO-63 añade las muestras de estilo no borradas con los mismos límites (solo el cuidador y solo para la ficha), en una función hermana, `app.style_samples_for_turn`, con sus tests de RLS en los dos sentidos;
   - TWO-70 (modo espejo) puede abrirla a la persona representada, que ya lee lo suyo por RLS.

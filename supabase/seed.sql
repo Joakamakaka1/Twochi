@@ -113,3 +113,33 @@ from (values
    '00000000-0000-4000-8000-00000000a11c'::uuid, 'partner', 'sayings',
    'Contesta «ahora voy» y tarda media hora', true)
 ) as t (n, pet_id, author_user_id, perspective, category, content, is_active);
+
+-- Fictional style samples (TWO-63): a few messages each person pasted on their own pet,
+-- which only they read. The order of the rows is the order pasted.
+insert into app.style_samples (
+  couple_id, pet_id, author_user_id, content, idempotency_key, created_at
+)
+select '00000000-0000-4000-8000-0000000c0de1', t.pet_id, t.author_user_id, t.content,
+       'seed-sample-' || t.n, now() - make_interval(mins => 50 - t.n)
+from (values
+  -- Alice's, on Ali.
+  (1, '00000000-0000-4000-8000-0000000fa11c'::uuid,
+   '00000000-0000-4000-8000-00000000a11c'::uuid,
+   'jajaja vale, pero el café lo pagas tú'),
+  (2, '00000000-0000-4000-8000-0000000fa11c'::uuid,
+   '00000000-0000-4000-8000-00000000a11c'::uuid,
+   'madre mía, qué día llevo 😩'),
+  (3, '00000000-0000-4000-8000-0000000fa11c'::uuid,
+   '00000000-0000-4000-8000-00000000a11c'::uuid,
+   '¿cenamos tortilla? di que sí porfa'),
+  -- Bruno's, on Bru.
+  (4, '00000000-0000-4000-8000-0000000fb20b'::uuid,
+   '00000000-0000-4000-8000-00000000b20b'::uuid,
+   'ahora voy, dame cinco min'),
+  (5, '00000000-0000-4000-8000-0000000fb20b'::uuid,
+   '00000000-0000-4000-8000-00000000b20b'::uuid,
+   'buah, el bicho se ha vuelto a atascar'),
+  (6, '00000000-0000-4000-8000-0000000fb20b'::uuid,
+   '00000000-0000-4000-8000-00000000b20b'::uuid,
+   'oki 👍 luego hablamos')
+) as t (n, pet_id, author_user_id, content);
