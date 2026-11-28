@@ -1,0 +1,27 @@
+# Throwaway anchoring test for pull_request_target (never merged).
+name: gate
+
+on:
+  pull_request_target: # zizmor: ignore[dangerous-triggers] throwaway anchoring test; runs no PR code
+    types: [opened, synchronize, reopened, edited, labeled]
+
+permissions: {}
+
+jobs:
+  gate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      checks: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          echo "GITHUB_SHA=$GITHUB_SHA GITHUB_REF=$GITHUB_REF"
+          head=$(python3 -I -c "import json,os; print(json.load(open(os.environ['GITHUB_EVENT_PATH']))['pull_request']['head']['sha'])")
+          verdict=$(python3 -I -c "import json,os; t=json.load(open(os.environ['GITHUB_EVENT_PATH']))['pull_request']['title']; print('failure' if 'FAIL' in t else 'success')")
+          echo "head=$head verdict=$verdict"
+          gh api --method POST "repos/$GH_REPO/check-runs" -f name=gate-api -f head_sha="$head" -f status=completed -f conclusion="$verdict" -f "output[title]=spike" -f "output[summary]=spike $verdict" --jq '.id,.head_sha,.app.slug'
+          [ "$verdict" = success ]
