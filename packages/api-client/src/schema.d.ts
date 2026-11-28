@@ -317,6 +317,8 @@ export interface components {
         PersonaOut: {
             about_me: components["schemas"]["PersonaSideOut"];
             about_partner: components["schemas"]["PersonaSideOut"];
+            /** Trait Max Length */
+            trait_max_length: number;
         };
         /**
          * PersonaSideOut
@@ -328,6 +330,8 @@ export interface components {
             pet_id: string | null;
             /** Traits */
             traits: components["schemas"]["TraitOut"][];
+            /** Add Categories */
+            add_categories: components["schemas"]["TraitCategory"][] | null;
         };
         /**
          * Perspective
@@ -434,6 +438,13 @@ export interface components {
             };
         };
         /**
+         * TraitAction
+         * @description What a person may do with a trait they see: edit it (and delete it), switch it
+         *     off or on, or only read it.
+         * @enum {string}
+         */
+        TraitAction: "edit" | "switch" | "read";
+        /**
          * TraitCategory
          * @description The fixed categories of a trait, in the order the Ficha shows them.
          * @enum {string}
@@ -464,8 +475,8 @@ export interface components {
         };
         /**
          * TraitOut
-         * @description A trait as the caller sees it. Who wrote it follows from its perspective and
-         *     the tab it is in: «cómo soy yo» `self` is the caller's, and so on.
+         * @description A trait as the caller sees it, and what the engine lets them do with it: edit
+         *     it (and delete it), switch it, or only read it.
          */
         TraitOut: {
             /**
@@ -484,6 +495,7 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+            action: components["schemas"]["TraitAction"];
         };
         /** ValidationError */
         ValidationError: {

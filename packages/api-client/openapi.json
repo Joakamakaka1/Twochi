@@ -928,12 +928,17 @@
           },
           "about_partner": {
             "$ref": "#/components/schemas/PersonaSideOut"
+          },
+          "trait_max_length": {
+            "type": "integer",
+            "title": "Trait Max Length"
           }
         },
         "type": "object",
         "required": [
           "about_me",
-          "about_partner"
+          "about_partner",
+          "trait_max_length"
         ],
         "title": "PersonaOut",
         "description": "The Ficha's two tabs: «Cómo soy yo» (`about_me`) and «Cómo te veo»\n(`about_partner`). A partner's sensitive topics never come in it."
@@ -958,12 +963,27 @@
             },
             "type": "array",
             "title": "Traits"
+          },
+          "add_categories": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/TraitCategory"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Add Categories"
           }
         },
         "type": "object",
         "required": [
           "pet_id",
-          "traits"
+          "traits",
+          "add_categories"
         ],
         "title": "PersonaSideOut",
         "description": "The traits about one person, in the order written; `pet_id` is null and the\nlist empty until the pet that represents them is born."
@@ -1226,6 +1246,16 @@
         "title": "TastesOut",
         "description": "What the caller rated for the pet that represents them; `pet_id` is null and\n`tastes` empty until the pet is born. What was never rated is neutral."
       },
+      "TraitAction": {
+        "type": "string",
+        "enum": [
+          "edit",
+          "switch",
+          "read"
+        ],
+        "title": "TraitAction",
+        "description": "What a person may do with a trait they see: edit it (and delete it), switch it\noff or on, or only read it."
+      },
       "TraitCategory": {
         "type": "string",
         "enum": [
@@ -1323,6 +1353,9 @@
             "type": "string",
             "format": "date-time",
             "title": "Created At"
+          },
+          "action": {
+            "$ref": "#/components/schemas/TraitAction"
           }
         },
         "type": "object",
@@ -1332,10 +1365,11 @@
           "perspective",
           "content",
           "is_active",
-          "created_at"
+          "created_at",
+          "action"
         ],
         "title": "TraitOut",
-        "description": "A trait as the caller sees it. Who wrote it follows from its perspective and\nthe tab it is in: «cómo soy yo» `self` is the caller's, and so on."
+        "description": "A trait as the caller sees it, and what the engine lets them do with it: edit\nit (and delete it), switch it, or only read it."
       },
       "ValidationError": {
         "properties": {

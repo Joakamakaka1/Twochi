@@ -12,12 +12,13 @@ from twochi_application.persona import (
     ChangePersonaTrait,
     PersonaSide,
     PersonaView,
+    SeenTrait,
 )
 from twochi_domain.ids import PetId, TraitId
 from twochi_domain.persona import (
     TRAIT_MAX_LENGTH,
-    PersonaTrait,
     Perspective,
+    TraitAction,
     TraitCategory,
 )
 
@@ -60,8 +61,8 @@ class TraitChangeIn(BaseModel):
 
 
 class TraitOut(BaseModel):
-    """A trait as the caller sees it. Who wrote it follows from its perspective and
-    the tab it is in: «cómo soy yo» `self` is the caller's, and so on."""
+    """A trait as the caller sees it, and what the engine lets them do with it: edit
+    it (and delete it), switch it, or only read it."""
 
     id: UUID
     category: TraitCategory
@@ -69,6 +70,7 @@ class TraitOut(BaseModel):
     content: str
     is_active: bool
     created_at: datetime
+    action: TraitAction
 
 
 class PersonaSideOut(BaseModel):
@@ -77,6 +79,9 @@ class PersonaSideOut(BaseModel):
 
     pet_id: UUID | None
     traits: list[TraitOut]
+    # What the caller may write on this pet, in the Ficha's order; null while they may
+    # write nothing, before the pet is born.
+    add_categories: list[TraitCategory] | None
 
 
 class PersonaOut(BaseModel):
@@ -85,10 +90,13 @@ class PersonaOut(BaseModel):
 
     about_me: PersonaSideOut
     about_partner: PersonaSideOut
+    # How long a trait may be, counted in characters once trimmed.
+    trait_max_length: int
 
 
-def trait_out(trait: PersonaTrait) -> TraitOut:
-    """Map a trait to the response."""
+def trait_out(seen: SeenTrait) -> TraitOut:
+    """Map a trait, and what the caller may do with it, to the response."""
+    trait = seen.trait
     return TraitOut(
         id=trait.id,
         category=trait.category,
@@ -96,19 +104,25 @@ def trait_out(trait: PersonaTrait) -> TraitOut:
         content=trait.content,
         is_active=trait.is_active,
         created_at=trait.created_at,
+        action=seen.action,
     )
 
 
 def _side_out(side: PersonaSide) -> PersonaSideOut:
+    categories = side.add_categories
     return PersonaSideOut(
-        pet_id=side.pet_id, traits=[trait_out(trait) for trait in side.traits]
+        pet_id=side.pet_id,
+        traits=[trait_out(seen) for seen in side.traits],
+        add_categories=None if categories is None else list(categories),
     )
 
 
 def persona_out(view: PersonaView) -> PersonaOut:
     """Map the use case's result to the response."""
     return PersonaOut(
-        about_me=_side_out(view.about_me), about_partner=_side_out(view.about_partner)
+        about_me=_side_out(view.about_me),
+        about_partner=_side_out(view.about_partner),
+        trait_max_length=TRAIT_MAX_LENGTH,
     )
 
 
