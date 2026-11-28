@@ -3,13 +3,23 @@
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import Depends, FastAPI, Header
+from fastapi import Depends, FastAPI, Header, Response
 from pydantic import BaseModel, Field
 
 from twochi_api import problems
 from twochi_api.auth import AUTH_HEADER, Principal, TokenVerifier
 from twochi_api.care import CareActionIn, CareActionOut, care_command, care_out
 from twochi_api.home import HomeOut, home_out
+from twochi_api.persona import (
+    PersonaOut,
+    TraitChangeIn,
+    TraitIn,
+    TraitOut,
+    add_command,
+    change_command,
+    persona_out,
+    trait_out,
+)
 from twochi_api.tastes import (
     TasteIn,
     TasteOut,
@@ -21,10 +31,17 @@ from twochi_api.tastes import (
 from twochi_application.actors import UserActor
 from twochi_application.care import apply_care_action
 from twochi_application.home import get_home
+from twochi_application.persona import (
+    DeletePersonaTrait,
+    add_persona_trait,
+    change_persona_trait,
+    delete_persona_trait,
+    get_persona,
+)
 from twochi_application.ports import Clock, Database
 from twochi_application.tastes import get_my_tastes, rate_taste
 from twochi_domain.catalog import ActivityKey, FoodKey
-from twochi_domain.ids import UserId
+from twochi_domain.ids import TraitId, UserId
 
 
 class Health(BaseModel):
@@ -101,6 +118,44 @@ def create_app(verifier: TokenVerifier, *, db: Database, clock: Clock) -> FastAP
     ) -> TasteOut:
         command = rate_command(_actor(who), item_key, body)
         return taste_out(await rate_taste(command, db=db, clock=clock))
+
+    # The Ficha: both tabs as the caller sees them. Their own tastes stay in
+    # /api/tastes/me, and a partner's sensitive topics never come.
+    @app.get("/api/personas/me")
+    async def my_persona(  # pyright: ignore[reportUnusedFunction]
+        who: Annotated[Principal, Depends(principal)],
+    ) -> PersonaOut:
+        return persona_out(await get_persona(_actor(who), db=db))
+
+    # The perspective is the one the caller has on the pet: `self` on the pet that
+    # represents them, `partner` on the one they care for.
+    @app.post("/api/pets/{pet_id}/persona-traits", status_code=201)
+    async def add_trait(  # pyright: ignore[reportUnusedFunction]
+        pet_id: UUID,
+        body: TraitIn,
+        who: Annotated[Principal, Depends(principal)],
+    ) -> TraitOut:
+        command = add_command(_actor(who), pet_id, body)
+        return trait_out(await add_persona_trait(command, db=db, clock=clock))
+
+    # Edit (the author) or switch (the person the trait is about), by who calls.
+    @app.patch("/api/persona-traits/{trait_id}")
+    async def change_trait(  # pyright: ignore[reportUnusedFunction]
+        trait_id: UUID,
+        body: TraitChangeIn,
+        who: Annotated[Principal, Depends(principal)],
+    ) -> TraitOut:
+        command = change_command(_actor(who), trait_id, body)
+        return trait_out(await change_persona_trait(command, db=db))
+
+    @app.delete("/api/persona-traits/{trait_id}", status_code=204)
+    async def delete_trait(  # pyright: ignore[reportUnusedFunction]
+        trait_id: UUID,
+        who: Annotated[Principal, Depends(principal)],
+    ) -> Response:
+        command = DeletePersonaTrait(actor=_actor(who), trait_id=TraitId(trait_id))
+        await delete_persona_trait(command, db=db, clock=clock)
+        return Response(status_code=204)
 
     return app
 

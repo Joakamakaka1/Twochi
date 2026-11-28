@@ -106,6 +106,58 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/personas/me": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** My Persona */
+        get: operations["my_persona_api_personas_me_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/pets/{pet_id}/persona-traits": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Add Trait */
+        post: operations["add_trait_api_pets__pet_id__persona_traits_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/persona-traits/{trait_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete Trait */
+        delete: operations["delete_trait_api_persona_traits__trait_id__delete"];
+        options?: never;
+        head?: never;
+        /** Change Trait */
+        patch: operations["change_trait_api_persona_traits__trait_id__patch"];
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -257,6 +309,32 @@ export interface components {
             fun: components["schemas"]["NeedOut"];
             affection: components["schemas"]["NeedOut"];
         };
+        /**
+         * PersonaOut
+         * @description The Ficha's two tabs: «Cómo soy yo» (`about_me`) and «Cómo te veo»
+         *     (`about_partner`). A partner's sensitive topics never come in it.
+         */
+        PersonaOut: {
+            about_me: components["schemas"]["PersonaSideOut"];
+            about_partner: components["schemas"]["PersonaSideOut"];
+        };
+        /**
+         * PersonaSideOut
+         * @description The traits about one person, in the order written; `pet_id` is null and the
+         *     list empty until the pet that represents them is born.
+         */
+        PersonaSideOut: {
+            /** Pet Id */
+            pet_id: string | null;
+            /** Traits */
+            traits: components["schemas"]["TraitOut"][];
+        };
+        /**
+         * Perspective
+         * @description Who says a trait of the person a pet represents: that person or their partner.
+         * @enum {string}
+         */
+        Perspective: "self" | "partner";
         /** PetOut */
         PetOut: {
             /**
@@ -354,6 +432,58 @@ export interface components {
                 drawing?: components["schemas"]["Affinity"];
                 puzzle?: components["schemas"]["Affinity"];
             };
+        };
+        /**
+         * TraitCategory
+         * @description The fixed categories of a trait, in the order the Ficha shows them.
+         * @enum {string}
+         */
+        TraitCategory: "likes" | "dislikes" | "quirks" | "sayings" | "routines" | "inside_jokes" | "reactions" | "sensitive";
+        /**
+         * TraitChangeIn
+         * @description Exactly one change: the content (its author) or `is_active` (the person the
+         *     trait is about, on what their partner wrote).
+         */
+        TraitChangeIn: {
+            content?: components["schemas"]["TraitContent"] | null;
+            /** Is Active */
+            is_active?: boolean | null;
+        };
+        TraitContent: string;
+        /**
+         * TraitIn
+         * @description A trait to add; the front reuses its key when it retries that same «añadir».
+         *
+         *     No perspective: it is the one the caller has on the pet of the route.
+         */
+        TraitIn: {
+            category: components["schemas"]["TraitCategory"];
+            content: components["schemas"]["TraitContent"];
+            /** Idempotency Key */
+            idempotency_key: string;
+        };
+        /**
+         * TraitOut
+         * @description A trait as the caller sees it. Who wrote it follows from its perspective and
+         *     the tab it is in: «cómo soy yo» `self` is the caller's, and so on.
+         */
+        TraitOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            category: components["schemas"]["TraitCategory"];
+            perspective: components["schemas"]["Perspective"];
+            /** Content */
+            content: string;
+            /** Is Active */
+            is_active: boolean;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
         };
         /** ValidationError */
         ValidationError: {
@@ -555,6 +685,142 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TasteOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    my_persona_api_personas_me_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Twochi-Auth"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PersonaOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    add_trait_api_pets__pet_id__persona_traits_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Twochi-Auth"?: string | null;
+            };
+            path: {
+                pet_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TraitIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TraitOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_trait_api_persona_traits__trait_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Twochi-Auth"?: string | null;
+            };
+            path: {
+                trait_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    change_trait_api_persona_traits__trait_id__patch: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Twochi-Auth"?: string | null;
+            };
+            path: {
+                trait_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TraitChangeIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TraitOut"];
                 };
             };
             /** @description Validation Error */

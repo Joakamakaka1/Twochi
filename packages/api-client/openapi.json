@@ -308,6 +308,231 @@
           }
         }
       }
+    },
+    "/api/personas/me": {
+      "get": {
+        "summary": "My Persona",
+        "operationId": "my_persona_api_personas_me_get",
+        "parameters": [
+          {
+            "name": "X-Twochi-Auth",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Twochi-Auth"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PersonaOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/pets/{pet_id}/persona-traits": {
+      "post": {
+        "summary": "Add Trait",
+        "operationId": "add_trait_api_pets__pet_id__persona_traits_post",
+        "parameters": [
+          {
+            "name": "pet_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Pet Id"
+            }
+          },
+          {
+            "name": "X-Twochi-Auth",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Twochi-Auth"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TraitIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TraitOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/persona-traits/{trait_id}": {
+      "patch": {
+        "summary": "Change Trait",
+        "operationId": "change_trait_api_persona_traits__trait_id__patch",
+        "parameters": [
+          {
+            "name": "trait_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Trait Id"
+            }
+          },
+          {
+            "name": "X-Twochi-Auth",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Twochi-Auth"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TraitChangeIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TraitOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "summary": "Delete Trait",
+        "operationId": "delete_trait_api_persona_traits__trait_id__delete",
+        "parameters": [
+          {
+            "name": "trait_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Trait Id"
+            }
+          },
+          {
+            "name": "X-Twochi-Auth",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Twochi-Auth"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -696,6 +921,62 @@
         ],
         "title": "NeedsOut"
       },
+      "PersonaOut": {
+        "properties": {
+          "about_me": {
+            "$ref": "#/components/schemas/PersonaSideOut"
+          },
+          "about_partner": {
+            "$ref": "#/components/schemas/PersonaSideOut"
+          }
+        },
+        "type": "object",
+        "required": [
+          "about_me",
+          "about_partner"
+        ],
+        "title": "PersonaOut",
+        "description": "The Ficha's two tabs: «Cómo soy yo» (`about_me`) and «Cómo te veo»\n(`about_partner`). A partner's sensitive topics never come in it."
+      },
+      "PersonaSideOut": {
+        "properties": {
+          "pet_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pet Id"
+          },
+          "traits": {
+            "items": {
+              "$ref": "#/components/schemas/TraitOut"
+            },
+            "type": "array",
+            "title": "Traits"
+          }
+        },
+        "type": "object",
+        "required": [
+          "pet_id",
+          "traits"
+        ],
+        "title": "PersonaSideOut",
+        "description": "The traits about one person, in the order written; `pet_id` is null and the\nlist empty until the pet that represents them is born."
+      },
+      "Perspective": {
+        "type": "string",
+        "enum": [
+          "self",
+          "partner"
+        ],
+        "title": "Perspective",
+        "description": "Who says a trait of the person a pet represents: that person or their partner."
+      },
       "PetOut": {
         "properties": {
           "id": {
@@ -944,6 +1225,117 @@
         ],
         "title": "TastesOut",
         "description": "What the caller rated for the pet that represents them; `pet_id` is null and\n`tastes` empty until the pet is born. What was never rated is neutral."
+      },
+      "TraitCategory": {
+        "type": "string",
+        "enum": [
+          "likes",
+          "dislikes",
+          "quirks",
+          "sayings",
+          "routines",
+          "inside_jokes",
+          "reactions",
+          "sensitive"
+        ],
+        "title": "TraitCategory",
+        "description": "The fixed categories of a trait, in the order the Ficha shows them."
+      },
+      "TraitChangeIn": {
+        "properties": {
+          "content": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TraitContent"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "is_active": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Is Active"
+          }
+        },
+        "type": "object",
+        "title": "TraitChangeIn",
+        "description": "Exactly one change: the content (its author) or `is_active` (the person the\ntrait is about, on what their partner wrote)."
+      },
+      "TraitContent": {
+        "type": "string",
+        "maxLength": 200,
+        "minLength": 1,
+        "pattern": "^[^\\x00-\\x1f\\x7f]+$"
+      },
+      "TraitIn": {
+        "properties": {
+          "category": {
+            "$ref": "#/components/schemas/TraitCategory"
+          },
+          "content": {
+            "$ref": "#/components/schemas/TraitContent"
+          },
+          "idempotency_key": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,64}$",
+            "title": "Idempotency Key"
+          }
+        },
+        "type": "object",
+        "required": [
+          "category",
+          "content",
+          "idempotency_key"
+        ],
+        "title": "TraitIn",
+        "description": "A trait to add; the front reuses its key when it retries that same «añadir».\n\nNo perspective: it is the one the caller has on the pet of the route."
+      },
+      "TraitOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "category": {
+            "$ref": "#/components/schemas/TraitCategory"
+          },
+          "perspective": {
+            "$ref": "#/components/schemas/Perspective"
+          },
+          "content": {
+            "type": "string",
+            "title": "Content"
+          },
+          "is_active": {
+            "type": "boolean",
+            "title": "Is Active"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "category",
+          "perspective",
+          "content",
+          "is_active",
+          "created_at"
+        ],
+        "title": "TraitOut",
+        "description": "A trait as the caller sees it. Who wrote it follows from its perspective and\nthe tab it is in: «cómo soy yo» `self` is the caller's, and so on."
       },
       "ValidationError": {
         "properties": {

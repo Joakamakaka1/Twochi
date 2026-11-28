@@ -9,6 +9,11 @@ from starlette.exceptions import HTTPException
 
 from twochi_api.auth import AuthUnavailableError, MfaRequiredError, UnauthenticatedError
 from twochi_application.care import IdempotencyKeyReusedError, PetNotFoundError
+from twochi_application.persona import (
+    CategoryNotAllowedError,
+    TraitChangeRefusedError,
+    TraitNotFoundError,
+)
 from twochi_application.ports import DatabaseUnavailableError
 from twochi_application.tastes import NoPetYetError
 from twochi_domain.catalog import InvalidItemError
@@ -49,6 +54,20 @@ async def _pet_not_found(_request: Request, _error: Exception) -> JSONResponse:
 async def _idempotency_key_reused(_request: Request, _error: Exception) -> JSONResponse:
     # A key names one request: reusing it for another is a client error, not a retry.
     return problem(422, "idempotency_key_reused", "Idempotency key already used")
+
+
+async def _trait_not_found(_request: Request, _error: Exception) -> JSONResponse:
+    # Unknown, deleted, another couple's or a partner's sensitive topic: one answer.
+    return problem(404, "not_found", "Request failed")
+
+
+async def _trait_change_refused(_request: Request, _error: Exception) -> JSONResponse:
+    # The caller sees the trait, so a 404 would lie: they may not change it.
+    return problem(403, "trait_change_refused", "This change is not yours to make")
+
+
+async def _category_not_allowed(_request: Request, _error: Exception) -> JSONResponse:
+    return problem(422, "category_not_allowed", "Category not allowed here")
 
 
 async def _no_pet_yet(_request: Request, _error: Exception) -> JSONResponse:
@@ -99,6 +118,9 @@ def install(app: FastAPI) -> None:
     app.add_exception_handler(PetNotFoundError, _pet_not_found)
     app.add_exception_handler(IdempotencyKeyReusedError, _idempotency_key_reused)
     app.add_exception_handler(NoPetYetError, _no_pet_yet)
+    app.add_exception_handler(TraitNotFoundError, _trait_not_found)
+    app.add_exception_handler(TraitChangeRefusedError, _trait_change_refused)
+    app.add_exception_handler(CategoryNotAllowedError, _category_not_allowed)
     app.add_exception_handler(InvalidItemError, _invalid_item)
     app.add_exception_handler(RequestValidationError, _invalid_request)
     app.add_exception_handler(HTTPException, _http_error)
