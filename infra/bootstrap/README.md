@@ -74,7 +74,16 @@ Con tu usuario de administración, en otra terminal, fuera del alcance de la IA:
 
 ## Cambios posteriores
 
-Un cambio aquí es un PR de zona delicada y otro `plan` y `apply` tuyos, con `-backend-config="bucket=..."` en el `init`.
+Un cambio aquí es un PR de zona delicada y otro `plan` y `apply` tuyos. Con tu usuario de administración, desde la raíz del repositorio y con la rama ya en `main`:
+
+1. `aws login` y, una vez por clon, `terraform -chdir=infra/bootstrap init -backend-config="bucket=twochi-tfstate-<cuenta>"`.
+2. `just bootstrap-plan`: el `plan` con las guardas de `plan_check.py`, las mismas que el del stack. Solo deja `bootstrap.tfplan` si el plan las pasa; si una falla, no hay nada que aplicar.
+3. Lee el plan y aplícalo tal cual: `terraform -chdir=infra/bootstrap apply bootstrap.tfplan`. Después, borra `bootstrap.tfplan`.
+4. `just bootstrap-verify`: el simulador de IAM sobre `twochi-apply` tal como quedó. Las acciones del deploy (subir el zip, el estado del stack, `lambda:UpdateFunctionCode`, `cloudfront:UpdateDistribution`, `iam:PassRole`…) deben dar `allowed`, y desactivar GuardDuty o tocar los buckets y el estado de `bootstrap`, `explicitDeny`. La salida oculta el ID de la cuenta: va como evidencia en el issue del cambio.
+
+Este `plan` no corre en los PR, como el del stack. `twochi-plan` no puede leer `bootstrap/*` del estado, que lleva el correo de los avisos en claro, ni GuardDuty, y los logs de Actions son públicos. Darle esa lectura debilitaría el rol para ahorrarse un paso que de todos modos haces tú, porque el `apply` es manual.
+
+Las guardas son las del stack con una excepción: aquí hay `Allow` sobre `*` legítimos, de acciones que no admiten otro recurso. Pasan solo si están en [`plan-guard-allow.json`](plan-guard-allow.json) con su `Sid`, la política donde viven (el documento y el recurso que lleva su JSON) y cada una de sus acciones. Un `Allow` sobre `*` nuevo, el mismo copiado en otra política o una acción más en uno de la lista fallan hasta que un PR los añada. Ese PR amplía permisos de IAM y espera a una persona ([ADR 0014](../../docs/adr/0014-game-first-care-is-v1-and-the-ai-merges.md)). Ni con la lista pasa un `Deny` con `NotAction` sobre todos los recursos: deniega todo lo demás, como hizo `LeaveDetectionAlone` en el primer deploy (TWO-25).
 
 El `plan` pide `alert_email`, el correo de los avisos de seguridad. Es personal y no entra en git: ponlo en `terraform.tfvars` (ignorado) como `alert_email = "..."` o en `TF_VAR_alert_email`. Tras el primer `apply` con él, AWS envía un correo de confirmación: hasta que lo confirmes, no llega ningún aviso.
 
