@@ -510,23 +510,25 @@ def test_main_escapes_workflow_commands_in_paths(
     assert any("%0D%0A::warning title=spoof::100%25.tf" in line for line in commands)
 
 
-# The red test commit in fix PRs (TWO-58): the first commit that touches code comes
-# after at least one commit that only touches tests. Merges never count.
+# The red test commit in fix PRs (TWO-58): every commit that touches code descends
+# from a commit, in the PR, that only touches tests. Merges are never that commit, and
+# a merge only counts as touching code through changes of its own.
 
 CODE = "packages/domain/src/twochi_domain/needs.py"
 TEST = "packages/domain/tests/test_needs.py"
+BASE = "ba5eba5eba"  # The base branch's tip: outside the PR.
+MAIN = "ma1nma1n00"  # A newer main, merged into the branch.
 
 
-def commit(sha: str, subject: str, *files: str, merge: bool = False) -> Commit:
-    return Commit(sha=sha, subject=subject, files=files, is_merge=merge)
+def commit(
+    sha: str, subject: str, *files: str, parents: tuple[str, ...] = (BASE,)
+) -> Commit:
+    return Commit(sha=sha, subject=subject, files=files, parents=parents)
 
 
 RED = commit("a1b2c3d4e5", "test(domain): needs never go below zero", TEST)
-FIX = commit("f6e5d4c3b2", "fix(domain): clamp need values", CODE)
+FIX = commit("f6e5d4c3b2", "fix(domain): clamp need values", CODE, parents=(RED.sha,))
 TOGETHER = commit("0badc0ffee", "fix(domain): clamp need values", TEST, CODE)
-MERGE_MAIN = commit(
-    "9999999999", "Merge remote-tracking branch 'origin/main'", TEST, merge=True
-)
 
 
 def test_red_commit_then_fix_passes() -> None:
@@ -543,10 +545,13 @@ def test_test_and_code_in_one_commit_fails_naming_it() -> None:
 
 
 def test_code_before_its_test_fails_naming_the_code_commit() -> None:
-    error = red_commit_error("fix(domain): clamp", (FIX, RED))
+    code = commit("c0de000000", "fix(domain): clamp", CODE)
+    red = commit("7e57000000", "test(domain): red", TEST, parents=(code.sha,))
+
+    error = red_commit_error("fix(domain): clamp", (code, red))
 
     assert error is not None
-    assert "f6e5d4c" in error
+    assert "c0de000" in error
 
 
 def test_a_pr_of_only_tests_passes() -> None:
@@ -559,31 +564,62 @@ def test_a_fix_without_code_passes() -> None:
 
 
 def test_a_merge_of_main_between_red_and_fix_does_not_count() -> None:
-    assert red_commit_error("fix(domain): clamp", (RED, MERGE_MAIN, FIX)) is None
+    merge = commit("9999999999", "Merge branch 'main'", parents=(RED.sha, MAIN))
+    fix = commit("f1f1f1f1f1", "fix(domain): clamp", CODE, parents=(merge.sha,))
+
+    assert red_commit_error("fix(domain): clamp", (RED, merge, fix)) is None
 
 
 def test_a_merge_is_never_the_red_commit() -> None:
-    error = red_commit_error("fix(domain): clamp", (MERGE_MAIN, FIX))
+    merge = commit("9999999999", "Merge branch 'main'", TEST, parents=(BASE, MAIN))
+    fix = commit("f1f1f1f1f1", "fix(domain): clamp", CODE, parents=(merge.sha,))
+
+    error = red_commit_error("fix(domain): clamp", (merge, fix))
 
     assert error is not None
-    assert "f6e5d4c" in error
+    assert "f1f1f1f" in error
 
 
-def test_a_merge_bringing_code_is_not_the_first_code_commit() -> None:
-    merge = commit("8888888888", "Merge branch 'main'", CODE, merge=True)
-    assert red_commit_error("fix(domain): clamp", (merge, RED, FIX)) is None
+def test_a_merge_whose_own_code_follows_the_red_commit_passes() -> None:
+    merge = commit("9999999999", "Merge branch 'main'", CODE, parents=(RED.sha, MAIN))
+
+    assert red_commit_error("fix(domain): clamp", (RED, merge)) is None
+
+
+def test_code_written_inside_a_merge_needs_the_red_commit_too() -> None:
+    merge = commit("9999999999", "Merge branch 'main'", CODE, parents=(BASE, MAIN))
+
+    error = red_commit_error("fix(domain): clamp", (merge,))
+
+    assert error is not None
+    assert "9999999" in error
+
+
+@pytest.mark.parametrize("order", ["red first", "code first"])
+def test_code_on_a_side_branch_does_not_follow_the_red_commit(order: str) -> None:
+    red = commit("7e57000000", "test(domain): red", TEST)
+    code = commit("c0de000000", "fix(domain): clamp", CODE)
+    merge = commit("9999999999", "Merge branch 'side'", parents=(red.sha, code.sha))
+    first, second = (red, code) if order == "red first" else (code, red)
+
+    error = red_commit_error("fix(domain): clamp", (first, second, merge))
+
+    assert error is not None
+    assert "c0de000" in error
 
 
 def test_a_commit_that_is_neither_test_nor_code_is_not_the_red_commit() -> None:
     docs = commit("d0c5d0c5d0", "docs: explain the clamp", "docs/a.md")
+    fix = commit("f1f1f1f1f1", "fix(domain): clamp", CODE, parents=(docs.sha,))
 
-    assert red_commit_error("fix(domain): clamp", (docs, FIX)) is not None
+    assert red_commit_error("fix(domain): clamp", (docs, fix)) is not None
 
 
 def test_a_commit_that_mixes_tests_and_other_files_is_not_the_red_commit() -> None:
     mixed = commit("1234567890", "test: red and notes", TEST, "docs/a.md")
+    fix = commit("f1f1f1f1f1", "fix(domain): clamp", CODE, parents=(mixed.sha,))
 
-    assert red_commit_error("fix(domain): clamp", (mixed, FIX)) is not None
+    assert red_commit_error("fix(domain): clamp", (mixed, fix)) is not None
 
 
 @pytest.mark.parametrize(
@@ -705,6 +741,7 @@ def write_fix_event(
 def test_load_reads_each_commit_and_its_files_in_order(
     tmp_path: Path, repo: Path
 ) -> None:
+    base = git(repo, "rev-parse", "main")
     red = git_commit(repo, {TEST: "red\n"}, "test(domain): red")
     fix = git_commit(repo, {CODE: "new\n"}, "fix(domain): clamp")
     changed = write_fix_event(tmp_path, repo, head=fix)
@@ -712,8 +749,8 @@ def test_load_reads_each_commit_and_its_files_in_order(
     loaded = load(tmp_path / "event.json", changed)
 
     assert loaded.commits == (
-        Commit(sha=red, subject="test(domain): red", files=(TEST,), is_merge=False),
-        Commit(sha=fix, subject="fix(domain): clamp", files=(CODE,), is_merge=False),
+        Commit(sha=red, subject="test(domain): red", files=(TEST,), parents=(base,)),
+        Commit(sha=fix, subject="fix(domain): clamp", files=(CODE,), parents=(red,)),
     )
 
 
@@ -730,7 +767,28 @@ def test_load_marks_merge_commits(tmp_path: Path, repo: Path) -> None:
     loaded = load(tmp_path / "event.json", changed)
 
     assert [c.is_merge for c in loaded.commits] == [False, True, False]
+    assert loaded.commits[1].files == ()
     assert check(loaded) == []
+
+
+def test_load_reads_the_code_a_merge_writes_itself(
+    tmp_path: Path,
+    repo: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    git_commit(repo, {"docs/a.md": "x\n"}, "docs: note")
+    git(repo, "switch", "--quiet", "--create", "side", "main")
+    git_commit(repo, {"docs/b.md": "y\n"}, "docs: side note")
+    git(repo, "switch", "--quiet", "fix")
+    git(repo, "merge", "--quiet", "--no-ff", "--no-commit", "side")
+    head = git_commit(repo, {CODE: "new\n"}, "Merge branch 'side' into fix")
+    changed = write_fix_event(tmp_path, repo, head=head)
+    monkeypatch.setenv("GITHUB_EVENT_PATH", str(changed.parent / "event.json"))
+
+    assert load(tmp_path / "event.json", changed).commits[-1].files == (CODE,)
+    assert main(["flujo.py", str(changed)]) == 1
+    assert f"::error title=flujo::Commit {head[:7]}" in capsys.readouterr().out
 
 
 def test_load_skips_git_when_the_rule_does_not_apply(tmp_path: Path) -> None:
