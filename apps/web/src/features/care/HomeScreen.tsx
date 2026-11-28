@@ -8,7 +8,10 @@ import { useHome } from "./useHome";
 /** Casa; `chat` draws the chat over it, composed in app as the features never import each other. */
 export function HomeScreen({ chat }: { chat?: ChatSlot }) {
   const home = useHome();
-  if (home.data !== undefined && home.data.pet !== null) return <PetHome pet={home.data.pet} chat={chat} />;
+  if (home.data !== undefined && home.data.pet !== null) {
+    // No way into a chat that would not answer, as while the API has no voice.
+    return <PetHome pet={home.data.pet} chat={home.data.chat_available ? chat : undefined} />;
+  }
   return (
     <div className={styles.notice}>
       {home.data !== undefined ? (

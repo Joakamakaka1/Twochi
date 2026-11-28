@@ -279,7 +279,7 @@ async def test_home_has_no_pet_until_both_people_arrive(
     response = home(game, token_of(couple, couple.bruno))
 
     assert response.status_code == 200
-    assert response.json() == {"pet": None}
+    assert response.json() == {"pet": None, "chat_available": False}
 
 
 def test_home_needs_a_token(game: TestClient) -> None:
@@ -326,7 +326,7 @@ async def test_home_never_shows_another_couples_pet(
     response = home(game, forged_mix)
 
     assert response.status_code == 200
-    assert response.json() == {"pet": None}
+    assert response.json() == {"pet": None, "chat_available": False}
 
 
 def collections_of(paths: Iterable[str]) -> set[str]:
@@ -1422,3 +1422,14 @@ def test_no_route_returns_the_rendered_ficha() -> None:
 
     assert "rendered" not in document
     assert "persona_version" not in document
+
+
+@pytest.mark.anyio
+async def test_casa_says_whether_the_chat_answers(
+    couples: Couples, chat: TestClient, game: TestClient
+) -> None:
+    couple = await couples.create()
+    auth = token_of(couple, couple.bruno)
+
+    assert home(chat, auth).json()["chat_available"] is True
+    assert home(game, auth).json()["chat_available"] is False

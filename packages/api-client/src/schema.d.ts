@@ -286,6 +286,11 @@ export interface components {
          */
         HomeOut: {
             pet: components["schemas"]["HomePetOut"] | null;
+            /**
+             * Chat Available
+             * @default false
+             */
+            chat_available: boolean;
         };
         /**
          * HomePetOut

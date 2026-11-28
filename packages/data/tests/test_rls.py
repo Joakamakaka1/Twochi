@@ -1026,7 +1026,7 @@ async def test_an_answer_only_replies_to_a_message_of_its_own_conversation(
     )
     bruno = couple.actor(couple.bruno).claims
 
-    with pytest.raises(Exception, match="row-level security"):
+    with pytest.raises(Exception, match="its own conversation"):
         await as_authenticated(
             bruno,
             ANSWER,

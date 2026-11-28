@@ -53,7 +53,8 @@ describe("retrying a turn", () => {
     expect(retryTurn(0, new ApiError(404, "not_found"))).toBe(false);
     expect(retryTurn(0, new ApiError(503, "chat_unavailable"))).toBe(false);
     expect(retryTurn(0, new LeftBehindError())).toBe(false);
-    expect(retryTurn(5, new ApiError(409, "turn_in_progress"))).toBe(false);
+    expect(retryTurn(7, new ApiError(409, "turn_in_progress"))).toBe(true);
+    expect(retryTurn(8, new ApiError(409, "turn_in_progress"))).toBe(false);
   });
 });
 

@@ -109,7 +109,8 @@ def create_app(
     async def home(  # pyright: ignore[reportUnusedFunction]
         who: Annotated[Principal, Depends(principal)],
     ) -> HomeOut:
-        return home_out(await get_home(_actor(who), db=db, clock=clock))
+        home = await get_home(_actor(who), db=db, clock=clock)
+        return home_out(home, chat_available=voice is not None)
 
     # A refusal is a 200 with `applied: false`: the front animates it.
     @app.post("/api/pets/{pet_id}/care-actions")

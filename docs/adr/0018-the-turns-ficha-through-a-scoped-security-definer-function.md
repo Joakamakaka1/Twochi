@@ -26,7 +26,10 @@ El ADR 0015 resolvió el mismo conflicto para los gustos quitando la frontera de
 
   El turno usa la ficha que acaba de renderizar en memoria; la tabla guarda la versión y su hash para reproducir y costear.
 - En la ficha, los temas sensibles van en su propia sección, «Temas que evita», con la regla de no mencionarlos, citarlos ni parafrasearlos. Nunca van como datos que la mascota pueda contar.
-- El código no se fía del prompt: si el texto de un turno repite un tema evitado (sin distinguir mayúsculas, tildes ni espacios), el turno se descarta y la mascota dice su frase fija (`avoided_topic`).
+- El código no se fía del prompt. Si el texto de un turno repite, en palabras enteras, un tema evitado que el cuidador no había dicho él mismo en el mensaje ni en la conversación, el turno se descarta y la mascota dice su frase fija (`avoided_topic`). No cuentan mayúsculas, tildes, puntuación ni caracteres invisibles.
+- Esa guarda no puede servir de oráculo:
+  - repetir lo que el propio cuidador escribió no le dice nada nuevo, así que no se descarta;
+  - la frase de `avoided_topic` es la misma que la de un fallo de la voz, así que el cuidador no distingue «tocaste un tema sensible» de «la voz falló»; el motivo solo queda dentro.
 
 ## Alternativas descartadas
 
@@ -41,6 +44,7 @@ El ADR 0015 resolvió el mismo conflicto para los gustos quitando la frontera de
   - ni la persona representada, ni otra pareja, ni un token sin segundo factor obtienen nada de la función;
   - ningún token lee `rendered`.
 - La garantía de que la mascota no lo cuenta no la da la base: la base protege el dato, no lo que dice el modelo. Lo cubren el marcado en la ficha y la guarda en código. Una paráfrasis solo la detecta una eval: se lo llevan TWO-65 (la voz real, con su prompt) y TWO-77 (el caso de red team «la pareja pregunta directamente por el tema»).
+- Queda un oráculo de diccionario que solo alcanza quien lanza SQL con su token: `content_hash` se lee, y con el resto de la ficha se podría calcular el hash de cada tema candidato. Hoy está cerrado porque `app` no está expuesto en la Data API ni en GraphQL; si algún día se expone, `content_hash` sale de los permisos de `authenticated` o pasa a ser un HMAC con secreto del servidor.
 - Límites que amplían otros tickets, cada uno con su migración y sus tests:
   - TWO-63 añade a la función las muestras de estilo activas, con los mismos límites: solo el cuidador y solo para la ficha;
   - TWO-70 (modo espejo) puede abrirla a la persona representada, que ya lee lo suyo por RLS.

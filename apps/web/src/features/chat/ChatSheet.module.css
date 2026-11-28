@@ -5,7 +5,7 @@
   inset: auto 0 0;
   width: 100%;
   max-width: min(100%, var(--column-width));
-  max-height: 62dvh;
+  max-height: 45dvh;
   margin: 0 auto;
   padding: 0;
   overflow: hidden;
@@ -28,7 +28,7 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
-  max-height: 62dvh;
+  max-height: 45dvh;
   padding: var(--space-3) var(--space-4) max(var(--space-4), env(safe-area-inset-bottom));
 }
 

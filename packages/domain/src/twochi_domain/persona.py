@@ -242,15 +242,29 @@ def _category_lines(
     return [f"### {heading}", *contents] if contents else []
 
 
-def leaks_avoided_topic(text: str, avoided: Sequence[str]) -> bool:
-    """Whether `text` repeats one of the topics the pet avoids, whatever its case,
-    accents or spacing. A paraphrase is for the evals; a verbatim leak, for the code."""
+def leaks_avoided_topic(
+    text: str, avoided: Sequence[str], *, heard: Sequence[str] = ()
+) -> bool:
+    """Whether `text` repeats, as whole words, a topic the pet avoids that the speaker
+    did not say themselves in `heard`: repeating what they said tells them nothing,
+    and refusing it would tell them it is a topic. Case, accents, punctuation and
+    invisible characters do not count. A paraphrase is for the evals."""
     said = _plain(text)
-    return any(topic and topic in said for topic in map(_plain, avoided))
+    already = [_plain(line) for line in heard]
+    return any(
+        topic and topic in said and not any(topic in line for line in already)
+        for topic in map(_plain, avoided)
+    )
 
 
 def _plain(text: str) -> str:
-    # Accents and case off, runs of space as one, and the topic's own end punctuation.
+    # Words only, padded with spaces, so `in` matches whole words: accents, case,
+    # punctuation and format characters (such as U+200B) off.
     decomposed = unicodedata.normalize("NFKD", text.casefold())
-    bare = "".join(c for c in decomposed if not unicodedata.combining(c))
-    return " ".join(bare.split()).strip(" .,;:!?¡¿«»\"'")
+    kept = (
+        c if c.isalnum() else " "
+        for c in decomposed
+        if not unicodedata.combining(c) and unicodedata.category(c) != "Cf"
+    )
+    words = "".join(kept).split()
+    return f" {' '.join(words)} " if words else ""

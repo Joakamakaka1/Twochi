@@ -217,7 +217,9 @@ class PetVoiceError(TwochiError):
 @dataclass(frozen=True, slots=True)
 class VoiceRequest:
     """What the voice hears: the pet as it is now, the Ficha, the open conversation
-    and the new message. Only what the person who reads the answer may see."""
+    and the new message. The Ficha carries the represented person's sensitive topics,
+    only as topics the pet avoids, and the code drops an answer that repeats one
+    (ADR 0018); the rest is what the person who reads the answer may see."""
 
     pet: PetReading
     persona: RenderedPersona
@@ -318,8 +320,9 @@ class ChatRepository(Protocol):
         nothing stored, if it no longer waits (given up as lost meanwhile)."""
         ...
 
-    async def fail(self, message_id: int) -> None:
-        """Mark a pending message as failed: it got the fixed phrase."""
+    async def fail(self, message_id: int) -> bool:
+        """Mark a pending message as failed: it got the fixed phrase. False if it no
+        longer waited."""
         ...
 
 

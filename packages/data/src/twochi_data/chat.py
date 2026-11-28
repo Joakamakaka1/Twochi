@@ -246,9 +246,10 @@ class PostgresChatRepository:
         )
         return True
 
-    async def fail(self, message_id: int) -> None:
-        """Mark a pending message as failed: it got the fixed phrase."""
-        await self._connection.execute(_FAIL, message_id)
+    async def fail(self, message_id: int) -> bool:
+        """Mark a pending message as failed: it got the fixed phrase. False if it no
+        longer waited."""
+        return await self._connection.execute(_FAIL, message_id) != "UPDATE 0"
 
 
 class PostgresPersonaVersionRepository:

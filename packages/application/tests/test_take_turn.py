@@ -28,6 +28,7 @@ from twochi_application.fallbacks import FallbackReason, fallback_turn
 from twochi_application.ports import (
     MessageRole,
     MessageStatus,
+    PetVoice,
     VoiceFailure,
     VoiceReply,
     VoiceRequest,
@@ -59,7 +60,7 @@ async def turn(
     db: PostgresDatabase,
     actor: UserActor,
     pet_id: PetId,
-    voice: FakePetVoice,
+    voice: PetVoice,
     *,
     text: str = "Hola, ¿qué tal?",
     key: str | None = None,

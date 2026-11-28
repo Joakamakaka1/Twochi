@@ -26,7 +26,9 @@ export function turnRequest(text: string): TurnBody {
   return { client_message_id: crypto.randomUUID(), text: text.trim() };
 }
 
-const TURN_RETRIES = 4;
+// Enough to outlast the API's 60 s, after which a message lost on the way gets the fixed
+// phrase instead of another 409: 2 + 4 + 8 + 10 × 5 seconds.
+const TURN_RETRIES = 8;
 
 /**
  * A message is sent again, with its same key, when the API may not have it yet (a network
@@ -41,7 +43,7 @@ export function retryTurn(failureCount: number, error: unknown): boolean {
   return error.status >= 500 || (error.status === 409 && error.code === "turn_in_progress");
 }
 
-/** Waits long enough for a pet still answering: 2, 4, 8 and 10 seconds. */
+/** Waits for a pet still answering: 2, 4 and 8 seconds, then 10 each time. */
 export function retryTurnDelay(failureCount: number): number {
   return Math.min(2000 * 2 ** failureCount, 10_000);
 }

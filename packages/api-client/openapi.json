@@ -884,6 +884,11 @@
                 "type": "null"
               }
             ]
+          },
+          "chat_available": {
+            "type": "boolean",
+            "title": "Chat Available",
+            "default": false
           }
         },
         "type": "object",

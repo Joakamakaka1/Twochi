@@ -27,12 +27,10 @@ _FALLBACKS: dict[FallbackReason, Turn] = {
         Animation.SLEEP,
         "Me he quedado pensando tanto que casi me duermo. ¿Me lo dices otra vez?",
     ),
-    FallbackReason.AVOIDED_TOPIC: Turn(
-        Emotion.CALM,
-        Animation.IDLE,
-        "Mejor hablamos de otra cosa, ¿vale? ¿Qué tal tu día?",
-    ),
 }
+# The same as a failure, on purpose: a phrase of its own would tell the caretaker they
+# touched one of their partner's sensitive topics (ADR 0018).
+_FALLBACKS[FallbackReason.AVOIDED_TOPIC] = _FALLBACKS[FallbackReason.VOICE_FAILED]
 
 
 def fallback_turn(reason: FallbackReason) -> Turn:

@@ -135,6 +135,44 @@ create policy speaker_insert on app.messages
     )
   );
 
+-- An answer replies only to a person's message of its own conversation, and hears only
+-- a Ficha of that conversation's pet: a foreign key alone would let it point at anyone's
+-- (and a reply to another's pending message would block their answer). A trigger, not
+-- the policy, as a policy on messages cannot read messages. Not security definer: it
+-- reads with the caller's RLS, which shows them only their own messages.
+create function app.guard_message_insert()
+returns trigger
+language plpgsql
+set search_path = ''
+as $$
+begin
+  if new.reply_to is not null and not exists (
+    select 1 from app.messages u
+    where u.id = new.reply_to
+      and u.conversation_id = new.conversation_id
+      and u.role = 'user'
+  ) then
+    raise exception 'An answer replies only to a message of its own conversation.'
+      using errcode = 'insufficient_privilege';
+  end if;
+  if new.persona_version_id is not null and not exists (
+    select 1 from app.persona_versions v
+    join app.conversations c on c.pet_id = v.pet_id
+    where v.id = new.persona_version_id and c.id = new.conversation_id
+  ) then
+    raise exception 'An answer hears only a Ficha of its own conversation''s pet.'
+      using errcode = 'insufficient_privilege';
+  end if;
+  return new;
+end;
+$$;
+
+revoke all on function app.guard_message_insert() from public;
+
+create trigger guard_insert
+  before insert on app.messages
+  for each row execute function app.guard_message_insert();
+
 create policy speaker_update on app.messages
   for update to authenticated
   using (couple_id = (select app.current_couple_id()))

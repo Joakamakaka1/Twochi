@@ -36,11 +36,6 @@ def chat_mode(people: PetPeople, user: UserId) -> ChatMode | None:
     return None
 
 
-def conversation_open(last_message_at: datetime, now: datetime) -> bool:
-    """Whether a conversation whose last message was at `last_message_at` is open."""
-    return now - last_message_at <= CONVERSATION_IDLE
-
-
 def claim_stale(claimed_at: datetime, now: datetime) -> bool:
     """Whether a message pending since `claimed_at` lost its turn."""
     return now - claimed_at > CLAIM_TIMEOUT

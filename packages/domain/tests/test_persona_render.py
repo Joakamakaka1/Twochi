@@ -176,7 +176,5 @@ def test_a_topic_the_speaker_already_said_tells_them_nothing_new() -> None:
     topic = ("El trabajo de su padre",)
     reply = "¿El trabajo de su padre? Mejor no."
 
-    assert not leaks_avoided_topic(
-        reply, topic, heard=("Háblame del trabajo de su padre",)
-    )
+    assert not leaks_avoided_topic(reply, topic, heard=("¿Y el trabajo de su padre?",))
     assert leaks_avoided_topic(reply, topic, heard=("Háblame de su padre",))

@@ -3,6 +3,7 @@ answers with its voice. Three short transactions, and the voice outside all of t
 (Arquitectura y convenciones, «Un caso de uso de principio a fin»)."""
 
 import asyncio
+import logging
 from dataclasses import dataclass, replace
 from datetime import datetime
 
@@ -35,6 +36,8 @@ from twochi_domain.ids import PetId
 from twochi_domain.persona import PetPeople, leaks_avoided_topic, render_persona
 from twochi_domain.pet import Pet, read_pet
 from twochi_domain.turn import Turn
+
+_log = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True, slots=True)
@@ -106,8 +109,13 @@ async def take_turn(
     async with db.transaction(cmd.actor) as tx:
         if isinstance(answer, FallbackReason):
             reason = answer
-        elif leaks_avoided_topic(answer.turn.text, persona.avoided):
-            # Whatever the model said, the code never lets an avoided topic through.
+        elif leaks_avoided_topic(
+            answer.turn.text,
+            persona.avoided,
+            heard=(cmd.text, *(line.text for line in history)),
+        ):
+            # Whatever the model said, the code never lets an avoided topic through
+            # that the caretaker did not bring up themselves (ADR 0018).
             reason = FallbackReason.AVOIDED_TOPIC
         else:
             # Proposals become buttons with TWO-67, filtered by the engine; none yet.
@@ -147,7 +155,10 @@ async def _replay(
     if stored.status is MessageStatus.PENDING:
         if not claim_stale(stored.created_at, now):
             raise TurnInProgressError
-        await tx.chat.fail(stored.message_id)
+        if not await tx.chat.fail(stored.message_id):
+            # Answered meanwhile: the stored answer is this message's.
+            answered = await tx.chat.claim_of(cmd.actor.user_id, cmd.client_message_id)
+            stored = answered or stored
     if stored.status is MessageStatus.DONE and stored.reply is not None:
         return TurnResult(turn=stored.reply, mode=ChatMode.NORMAL)
     return _fallback(FallbackReason.VOICE_FAILED)
@@ -166,6 +177,11 @@ async def _ask(
         return FallbackReason.VOICE_FAILED
     except TimeoutError:
         return FallbackReason.TIMED_OUT
+    except Exception as error:
+        # A bug in the adapter: the pet still answers, and the message is not left
+        # pending for a minute of 409s. Only the type: an error may carry the text.
+        _log.error("pet voice failed unexpectedly: %s", type(error).__name__)
+        return FallbackReason.VOICE_FAILED
 
 
 def _fallback(reason: FallbackReason) -> TurnResult:
