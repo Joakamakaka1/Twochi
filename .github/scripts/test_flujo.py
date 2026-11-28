@@ -1,9 +1,20 @@
 import json
+import os
+import subprocess
 import unicodedata
 from pathlib import Path
+from typing import Any
 
 import pytest
-from flujo import PullRequest, check, load, main, warnings_for
+from flujo import (
+    Commit,
+    PullRequest,
+    check,
+    load,
+    main,
+    red_commit_error,
+    warnings_for,
+)
 
 COMPLETE_BODY = (
     "## Tamaño\n\nDelicado: toca el CI.\n\n"
@@ -497,3 +508,340 @@ def test_main_escapes_workflow_commands_in_paths(
     )
     assert any("%0A::error title=spoof::" in line for line in commands)
     assert any("%0D%0A::warning title=spoof::100%25.tf" in line for line in commands)
+
+
+# The red test commit in fix PRs (TWO-58): every commit that touches code descends
+# from a commit, in the PR, that only touches tests. Merges are never that commit, and
+# a merge only counts as touching code through changes of its own.
+
+CODE = "packages/domain/src/twochi_domain/needs.py"
+TEST = "packages/domain/tests/test_needs.py"
+BASE = "ba5eba5eba"  # The base branch's tip: outside the PR.
+MAIN = "ma1nma1n00"  # A newer main, merged into the branch.
+
+
+def commit(
+    sha: str, subject: str, *files: str, parents: tuple[str, ...] = (BASE,)
+) -> Commit:
+    return Commit(sha=sha, subject=subject, files=files, parents=parents)
+
+
+RED = commit("a1b2c3d4e5", "test(domain): needs never go below zero", TEST)
+FIX = commit("f6e5d4c3b2", "fix(domain): clamp need values", CODE, parents=(RED.sha,))
+TOGETHER = commit("0badc0ffee", "fix(domain): clamp need values", TEST, CODE)
+
+
+def test_red_commit_then_fix_passes() -> None:
+    assert red_commit_error("fix(domain): clamp (TWO-1)", (RED, FIX)) is None
+
+
+def test_test_and_code_in_one_commit_fails_naming_it() -> None:
+    error = red_commit_error("fix(domain): clamp (TWO-1)", (TOGETHER,))
+
+    assert error is not None
+    assert "0badc0f" in error
+    assert TOGETHER.subject in error
+    assert "red test goes in its own commit, before the code" in error
+
+
+def test_code_before_its_test_fails_naming_the_code_commit() -> None:
+    code = commit("c0de000000", "fix(domain): clamp", CODE)
+    red = commit("7e57000000", "test(domain): red", TEST, parents=(code.sha,))
+
+    error = red_commit_error("fix(domain): clamp", (code, red))
+
+    assert error is not None
+    assert "c0de000" in error
+
+
+def test_a_pr_of_only_tests_passes() -> None:
+    assert red_commit_error("fix(domain): clamp", (RED,)) is None
+
+
+def test_a_fix_without_code_passes() -> None:
+    docs = commit("d0c5d0c5d0", "fix(docs): typo", "docs/a.md")
+    assert red_commit_error("fix(docs): typo", (docs,)) is None
+
+
+def test_a_merge_of_main_between_red_and_fix_does_not_count() -> None:
+    merge = commit("9999999999", "Merge branch 'main'", parents=(RED.sha, MAIN))
+    fix = commit("f1f1f1f1f1", "fix(domain): clamp", CODE, parents=(merge.sha,))
+
+    assert red_commit_error("fix(domain): clamp", (RED, merge, fix)) is None
+
+
+def test_a_merge_is_never_the_red_commit() -> None:
+    merge = commit("9999999999", "Merge branch 'main'", TEST, parents=(BASE, MAIN))
+    fix = commit("f1f1f1f1f1", "fix(domain): clamp", CODE, parents=(merge.sha,))
+
+    error = red_commit_error("fix(domain): clamp", (merge, fix))
+
+    assert error is not None
+    assert "f1f1f1f" in error
+
+
+def test_a_merge_whose_own_code_follows_the_red_commit_passes() -> None:
+    merge = commit("9999999999", "Merge branch 'main'", CODE, parents=(RED.sha, MAIN))
+
+    assert red_commit_error("fix(domain): clamp", (RED, merge)) is None
+
+
+def test_code_written_inside_a_merge_needs_the_red_commit_too() -> None:
+    merge = commit("9999999999", "Merge branch 'main'", CODE, parents=(BASE, MAIN))
+
+    error = red_commit_error("fix(domain): clamp", (merge,))
+
+    assert error is not None
+    assert "9999999" in error
+
+
+@pytest.mark.parametrize("order", ["red first", "code first"])
+def test_code_on_a_side_branch_does_not_follow_the_red_commit(order: str) -> None:
+    red = commit("7e57000000", "test(domain): red", TEST)
+    code = commit("c0de000000", "fix(domain): clamp", CODE)
+    merge = commit("9999999999", "Merge branch 'side'", parents=(red.sha, code.sha))
+    first, second = (red, code) if order == "red first" else (code, red)
+
+    error = red_commit_error("fix(domain): clamp", (first, second, merge))
+
+    assert error is not None
+    assert "c0de000" in error
+
+
+def test_a_commit_that_is_neither_test_nor_code_is_not_the_red_commit() -> None:
+    docs = commit("d0c5d0c5d0", "docs: explain the clamp", "docs/a.md")
+    fix = commit("f1f1f1f1f1", "fix(domain): clamp", CODE, parents=(docs.sha,))
+
+    assert red_commit_error("fix(domain): clamp", (docs, fix)) is not None
+
+
+def test_a_commit_that_mixes_tests_and_other_files_is_not_the_red_commit() -> None:
+    mixed = commit("1234567890", "test: red and notes", TEST, "docs/a.md")
+    fix = commit("f1f1f1f1f1", "fix(domain): clamp", CODE, parents=(mixed.sha,))
+
+    assert red_commit_error("fix(domain): clamp", (mixed, fix)) is not None
+
+
+@pytest.mark.parametrize(
+    "title", ["fix: clamp", "fix(domain): clamp (TWO-1)", "fix(domain)!: clamp"]
+)
+def test_every_spelling_of_a_fix_title_is_checked(title: str) -> None:
+    assert red_commit_error(title, (TOGETHER,)) is not None
+
+
+@pytest.mark.parametrize(
+    "title",
+    [
+        "feat(domain): add bonus (TWO-1)",
+        "refactor(domain): split needs (TWO-1)",
+        "chore: fixup",
+        "fixes: not a type",
+    ],
+)
+def test_other_types_are_not_checked(title: str) -> None:
+    assert red_commit_error(title, (TOGETHER,)) is None
+
+
+def test_check_reports_the_red_commit_rule() -> None:
+    fix = PullRequest(
+        title="fix(domain): clamp need values",
+        body="",
+        author="someone",
+        changed_files=(TEST, CODE),
+        commits=(TOGETHER,),
+    )
+
+    errors = check(fix)
+
+    assert len(errors) == 1
+    assert "0badc0f" in errors[0]
+
+
+def test_dependabot_is_not_checked_for_the_red_commit() -> None:
+    bump = PullRequest(
+        title="fix(deps): bump zod",
+        body="",
+        author="dependabot[bot]",
+        changed_files=(CODE,),
+        commits=(commit("1111111111", "fix(deps): bump zod", CODE),),
+    )
+    assert check(bump) == []
+
+
+# `load` reads the commits with git, between the event's base and head.
+
+LOCAL_GIT_VARIABLES = frozenset(
+    subprocess.run(
+        ["git", "rev-parse", "--local-env-vars"],  # noqa: S607
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.split()
+)
+
+
+def git(repo: Path, *args: str) -> str:
+    return subprocess.run(  # noqa: S603 - git with this test's own arguments
+        ["git", *args],  # noqa: S607
+        cwd=repo,
+        env={k: v for k, v in os.environ.items() if k not in LOCAL_GIT_VARIABLES},
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+
+
+def git_commit(repo: Path, files: dict[str, str], subject: str) -> str:
+    for name, text in files.items():
+        path = repo / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+    git(repo, "add", "--all")
+    git(repo, "commit", "--quiet", "--message", subject)
+    return git(repo, "rev-parse", "HEAD")
+
+
+@pytest.fixture
+def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A repository with a base commit on `main` and the branch `fix` on top.
+
+    The current directory is the repository, as the checkout is in CI.
+    """
+    for name in LOCAL_GIT_VARIABLES:
+        monkeypatch.delenv(name, raising=False)
+    path = tmp_path / "repo"
+    path.mkdir()
+    git(path, "init", "--quiet", "--initial-branch=main")
+    git(path, "config", "user.name", "Test")
+    git(path, "config", "user.email", "test@example.invalid")
+    git(path, "config", "commit.gpgsign", "false")
+    git_commit(path, {"README.md": "base\n", CODE: "old\n"}, "chore: base")
+    git(path, "switch", "--quiet", "--create", "fix")
+    monkeypatch.chdir(path)
+    return path
+
+
+def write_fix_event(
+    tmp_path: Path, repo: Path, *, head: str, base: str | None = None
+) -> Path:
+    pull: dict[str, Any] = {
+        "title": "fix(domain): clamp need values (TWO-1)",
+        "body": body_with("Normal"),
+        "user": {"login": "someone"},
+        "base": {"sha": base or git(repo, "rev-parse", "main")},
+        "head": {"sha": head},
+    }
+    event = tmp_path / "event.json"
+    event.write_text(json.dumps({"pull_request": pull}), encoding="utf-8")
+    changed = tmp_path / "changed.bin"
+    changed.write_bytes(git(repo, "diff", "--name-only", "-z", "main", head).encode())
+    return changed
+
+
+def test_load_reads_each_commit_and_its_files_in_order(
+    tmp_path: Path, repo: Path
+) -> None:
+    base = git(repo, "rev-parse", "main")
+    red = git_commit(repo, {TEST: "red\n"}, "test(domain): red")
+    fix = git_commit(repo, {CODE: "new\n"}, "fix(domain): clamp")
+    changed = write_fix_event(tmp_path, repo, head=fix)
+
+    loaded = load(tmp_path / "event.json", changed)
+
+    assert loaded.commits == (
+        Commit(sha=red, subject="test(domain): red", files=(TEST,), parents=(base,)),
+        Commit(sha=fix, subject="fix(domain): clamp", files=(CODE,), parents=(red,)),
+    )
+
+
+def test_load_marks_merge_commits(tmp_path: Path, repo: Path) -> None:
+    git_commit(repo, {TEST: "red\n"}, "test(domain): red")
+    git(repo, "switch", "--quiet", "main")
+    git_commit(repo, {"docs/a.md": "x\n"}, "docs: upstream")
+    git(repo, "switch", "--quiet", "fix")
+    git(repo, "merge", "--quiet", "--no-ff", "--no-edit", "main")
+    head = git_commit(repo, {CODE: "new\n"}, "fix(domain): clamp")
+    # The PR's base is main's tip, as GitHub gives it after the merge.
+    changed = write_fix_event(tmp_path, repo, head=head)
+
+    loaded = load(tmp_path / "event.json", changed)
+
+    assert [c.is_merge for c in loaded.commits] == [False, True, False]
+    assert loaded.commits[1].files == ()
+    assert check(loaded) == []
+
+
+def test_load_reads_the_code_a_merge_writes_itself(
+    tmp_path: Path,
+    repo: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    git_commit(repo, {"docs/a.md": "x\n"}, "docs: note")
+    git(repo, "switch", "--quiet", "--create", "side", "main")
+    git_commit(repo, {"docs/b.md": "y\n"}, "docs: side note")
+    git(repo, "switch", "--quiet", "fix")
+    git(repo, "merge", "--quiet", "--no-ff", "--no-commit", "side")
+    head = git_commit(repo, {CODE: "new\n"}, "Merge branch 'side' into fix")
+    changed = write_fix_event(tmp_path, repo, head=head)
+    monkeypatch.setenv("GITHUB_EVENT_PATH", str(changed.parent / "event.json"))
+
+    assert load(tmp_path / "event.json", changed).commits[-1].files == (CODE,)
+    assert main(["flujo.py", str(changed)]) == 1
+    assert f"::error title=flujo::Commit {head[:7]}" in capsys.readouterr().out
+
+
+def test_load_skips_git_when_the_rule_does_not_apply(tmp_path: Path) -> None:
+    # No repository here: a feat PR never reads its commits.
+    changed = write_event(
+        tmp_path, title="feat(domain): x (TWO-1)", body="", changed=f"{CODE}\0"
+    )
+
+    assert load(tmp_path / "event.json", changed).commits == ()
+
+
+def test_main_fails_naming_the_commit_that_mixes_test_and_code(
+    tmp_path: Path,
+    repo: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    together = git_commit(repo, {TEST: "red\n", CODE: "new\n"}, "fix(domain): clamp")
+    changed = write_fix_event(tmp_path, repo, head=together)
+    monkeypatch.setenv("GITHUB_EVENT_PATH", str(tmp_path / "event.json"))
+
+    assert main(["flujo.py", str(changed)]) == 1
+
+    out = capsys.readouterr().out
+    assert f"::error title=flujo::Commit {together[:7]}" in out
+    assert "red test goes in its own commit" in out
+
+
+def test_main_fails_when_the_commits_cannot_be_read(
+    tmp_path: Path,
+    repo: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    head = git_commit(repo, {CODE: "new\n"}, "fix(domain): clamp")
+    changed = write_fix_event(tmp_path, repo, head=head, base="0" * 40)
+    monkeypatch.setenv("GITHUB_EVENT_PATH", str(tmp_path / "event.json"))
+
+    assert main(["flujo.py", str(changed)]) == 1
+
+    out = capsys.readouterr().out
+    assert "::error title=flujo::Could not read the PR's commits" in out
+
+
+def test_main_fails_when_the_event_names_no_commits(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    changed = write_event(
+        tmp_path, title="fix(domain): clamp (TWO-1)", body="", changed=f"{CODE}\0"
+    )
+    monkeypatch.setenv("GITHUB_EVENT_PATH", str(tmp_path / "event.json"))
+
+    assert main(["flujo.py", str(changed)]) == 1
+
+    out = capsys.readouterr().out
+    assert "::error title=flujo::Could not read the PR's commits" in out

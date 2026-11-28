@@ -8,14 +8,21 @@ A PR without a Linear id is trivial by definition, so it declares no size and ne
 no review; in a sensitive path it already fails for the missing id. Dependabot only
 needs a conventional title.
 
+In a fix PR that changes code, the red test goes in its own commit before the code
+(TWO-58). The commits come from git, between the event's base and head, so the
+checkout needs the PR's history; git runs only when that rule applies.
+
 Usage: python flujo.py CHANGED_FILES  (NUL-separated; reads GITHUB_EVENT_PATH)
 """
 
 import json
 import os
 import re
+import shutil
+import subprocess
 import sys
 import unicodedata
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, cast
@@ -66,6 +73,23 @@ DEPENDABOT = "dependabot[bot]"
 CODE_PREFIXES = ("apps/", "packages/")
 CODE_SUFFIXES = (".py", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs")
 
+# PRs whose red test must come in a commit of its own, before the code.
+FIX_TITLE = re.compile(r"^fix(?:\([a-z0-9-]+\))?!?: ")
+SHORT_SHA = 7
+
+
+@dataclass(frozen=True, slots=True)
+class Commit:
+    sha: str
+    subject: str
+    # For a merge, only the files it changes itself, against every parent.
+    files: tuple[str, ...]
+    parents: tuple[str, ...]
+
+    @property
+    def is_merge(self) -> bool:
+        return len(self.parents) > 1
+
 
 @dataclass(frozen=True, slots=True)
 class PullRequest:
@@ -73,6 +97,12 @@ class PullRequest:
     body: str
     author: str
     changed_files: tuple[str, ...]
+    # Read only when the red commit rule applies; empty otherwise.
+    commits: tuple[Commit, ...] = ()
+
+
+class CommitsUnavailableError(Exception):
+    """The PR's commits could not be read, so the red commit rule cannot be judged."""
 
 
 def is_sensitive(path: str) -> bool:
@@ -200,6 +230,43 @@ def size_errors(body: str, sensitive: list[str]) -> list[str]:
     return errors
 
 
+def is_fix(title: str) -> bool:
+    """Tell whether the PR title is of type fix, with or without scope and `!`."""
+    return bool(FIX_TITLE.match(title.strip()))
+
+
+def needs_commits(title: str, changed_files: Sequence[str]) -> bool:
+    """Tell whether the red commit rule applies: a fix PR that changes code."""
+    return is_fix(title) and any(is_app_code(path) for path in changed_files)
+
+
+def red_commit_error(title: str, commits: Sequence[Commit]) -> str | None:
+    """Return why a fix PR breaks the red commit rule, or None when it keeps it.
+
+    `commits` are the PR's, parents first. Every commit that touches code must descend
+    from a commit of the PR that only touches tests: on a straight branch, the first
+    code commit comes after the red one. A merge is never the red commit, and counts as
+    touching code only through what it changes itself, so bringing main in does not
+    count. Other types are not judged.
+    """
+    if not is_fix(title):
+        return None
+    after_red: set[str] = set()
+    for commit in commits:
+        follows_red = any(parent in after_red for parent in commit.parents)
+        if not follows_red and any(is_app_code(path) for path in commit.files):
+            return (
+                f"Commit {commit.sha[:SHORT_SHA]} («{commit.subject}») touches code "
+                "without coming after a commit of the PR that only touches tests: in "
+                "a fix PR the red test goes in its own commit, before the code that "
+                "passes it."
+            )
+        tests_only = bool(commit.files) and all(is_test(p) for p in commit.files)
+        if follows_red or (tests_only and not commit.is_merge):
+            after_red.add(commit.sha)
+    return None
+
+
 def check(pr: PullRequest) -> list[str]:
     """Return the broken rules, one message each; empty when the PR passes."""
     errors: list[str] = []
@@ -213,6 +280,10 @@ def check(pr: PullRequest) -> list[str]:
         errors.append("The Linear id at the end of the title must read (TWO-n).")
     if pr.author == DEPENDABOT:
         return errors
+
+    red = red_commit_error(title, pr.commits)
+    if red:
+        errors.append(red)
 
     sensitive = sorted(path for path in pr.changed_files if is_sensitive(path))
     if LINEAR_ID.search(title):
@@ -245,19 +316,81 @@ def warnings_for(pr: PullRequest) -> list[str]:
     ]
 
 
+def _git(*args: str) -> str:
+    """Run git in the current directory, the checkout, and return its output."""
+    executable = shutil.which("git")
+    if executable is None:
+        raise CommitsUnavailableError("git is not on PATH")
+    result = subprocess.run(  # noqa: S603 - git resolved on PATH, arguments built here
+        [executable, "-c", "core.quotePath=false", *args],
+        capture_output=True,
+        check=False,
+    )
+    if result.returncode != 0:
+        error = result.stderr.decode("utf-8", "replace").strip()
+        raise CommitsUnavailableError(f"git {args[0]}: {error}")
+    return result.stdout.decode("utf-8")
+
+
+def read_commits(base: str, head: str) -> tuple[Commit, ...]:
+    """The PR's commits, parents first, with the files each one touches.
+
+    A merge's files are those it changes against every parent (`--cc`): what is written
+    into it and files both sides changed, never a file only one side brings in.
+    """
+    commits: list[Commit] = []
+    log = _git(
+        "log", "-z", "--reverse", "--topo-order", "--format=%H%x1f%P%x1f%s",
+        f"{base}..{head}",
+    )  # fmt: skip
+    for entry in log.split(chr(0)):
+        if not entry.strip():
+            continue
+        sha, parents, subject = entry.strip().split("\x1f", 2)
+        # Plumbing: no rename detection, so a moved file counts at both ends.
+        names = _git(
+            "diff-tree", "--root", "--cc", "--no-commit-id", "--name-only", "-r", "-z",
+            sha,
+        )  # fmt: skip
+        files = tuple(name for name in names.split(chr(0)) if name)
+        commits.append(
+            Commit(
+                sha=sha, subject=subject, files=files, parents=tuple(parents.split())
+            )
+        )
+    return tuple(commits)
+
+
 def load(event_path: Path, changed_path: Path) -> PullRequest:
-    """Build the PR from the GitHub event file and the list of changed files."""
+    """Build the PR from the GitHub event file and the list of changed files.
+
+    The commits are read only when the red commit rule applies.
+    Raises CommitsUnavailableError when they are needed and cannot be read.
+    """
     event = cast("dict[str, Any]", json.loads(event_path.read_text(encoding="utf-8")))
     pull = cast("dict[str, Any]", event["pull_request"])
     # NUL-separated, as `git diff --name-only -z` writes it: names may hold spaces and
     # line breaks. Bytes, so a `\r` in a name is not turned into a newline.
     raw = changed_path.read_bytes().decode("utf-8")
-    changed = [name for name in raw.split(chr(0)) if name]
+    changed = tuple(name for name in raw.split(chr(0)) if name)
+    title = str(pull["title"])
+    commits: tuple[Commit, ...] = ()
+    if needs_commits(title, changed):
+        base = cast("dict[str, Any]", pull.get("base") or {}).get("sha")
+        head = cast("dict[str, Any]", pull.get("head") or {}).get("sha")
+        if not base or not head:
+            # Locally, a branch older than TWO-58 runs a check-pr-body that sends none.
+            raise CommitsUnavailableError(
+                "the event names no base and head commits (locally, bring main into "
+                "the branch to update check-pr-body)"
+            )
+        commits = read_commits(str(base), str(head))
     return PullRequest(
-        title=str(pull["title"]),
+        title=title,
         body=str(pull.get("body") or ""),
         author=str(pull["user"]["login"]),
-        changed_files=tuple(changed),
+        changed_files=changed,
+        commits=commits,
     )
 
 
@@ -273,7 +406,14 @@ def main(argv: list[str]) -> int:
     if len(argv) != 2:
         sys.stderr.write("usage: flujo.py CHANGED_FILES_LIST\n")
         return 2
-    pr = load(Path(os.environ["GITHUB_EVENT_PATH"]), Path(argv[1]))
+    try:
+        pr = load(Path(os.environ["GITHUB_EVENT_PATH"]), Path(argv[1]))
+    except CommitsUnavailableError as error:
+        message = (
+            f"Could not read the PR's commits to check the red test commit: {error}"
+        )
+        sys.stdout.write(f"::error title=flujo::{escaped(message)}\n")
+        return 1
     for warning in warnings_for(pr):
         sys.stdout.write(f"::warning title=flujo::{escaped(warning)}\n")
     errors = check(pr)

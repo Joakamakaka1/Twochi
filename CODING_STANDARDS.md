@@ -42,7 +42,7 @@ Destilado de [Arquitectura y convenciones](docs/arquitectura/arquitectura-y-conv
 
 - Un PR, una rebanada: un refactor y una funcionalidad van en PR distintos, primero el refactor. [→](docs/arquitectura/arquitectura-y-convenciones.md#git-y-pull-requests)
 - Un bug llega con su test, primero en rojo. [→](docs/arquitectura/arquitectura-y-convenciones.md#tests)
-- El test en rojo va en su propio commit, antes del código que lo pasa; el cuerpo del PR copia la salida en rojo.
+- El test en rojo va en su propio commit, antes del código que lo pasa; el cuerpo del PR copia la salida en rojo. En un PR `fix`, el orden de los commits ya lo fuerza `flujo`.
 - El tamaño lo decide la zona, no las líneas: un cambio pequeño en zona delicada es delicado.
 - Un PR de más de unas 600 líneas sin contar lockfiles dice por qué no se partió.
 - Los tests pasan por la costura pública: caso de uso o función del motor, nunca un detalle interno. [→](docs/arquitectura/arquitectura-y-convenciones.md#tests)
