@@ -82,8 +82,13 @@ SHORT_SHA = 7
 class Commit:
     sha: str
     subject: str
+    # For a merge, only the files it changes itself, against every parent.
     files: tuple[str, ...]
-    is_merge: bool
+    parents: tuple[str, ...]
+
+    @property
+    def is_merge(self) -> bool:
+        return len(self.parents) > 1
 
 
 @dataclass(frozen=True, slots=True)
@@ -238,23 +243,26 @@ def needs_commits(title: str, changed_files: Sequence[str]) -> bool:
 def red_commit_error(title: str, commits: Sequence[Commit]) -> str | None:
     """Return why a fix PR breaks the red commit rule, or None when it keeps it.
 
-    The first commit that touches code must come after at least one commit that only
-    touches tests. Merges (bringing main in) never count, either way. Other types are
-    not judged.
+    `commits` are the PR's, parents first. Every commit that touches code must descend
+    from a commit of the PR that only touches tests: on a straight branch, the first
+    code commit comes after the red one. A merge is never the red commit, and counts as
+    touching code only through what it changes itself, so bringing main in does not
+    count. Other types are not judged.
     """
     if not is_fix(title):
         return None
+    after_red: set[str] = set()
     for commit in commits:
-        if commit.is_merge:
-            continue
-        if any(is_app_code(path) for path in commit.files):
+        follows_red = any(parent in after_red for parent in commit.parents)
+        if not follows_red and any(is_app_code(path) for path in commit.files):
             return (
                 f"Commit {commit.sha[:SHORT_SHA]} («{commit.subject}») touches code "
                 "before any commit that only touches tests: in a fix PR the red test "
                 "goes in its own commit, before the code that passes it."
             )
-        if commit.files and all(is_test(path) for path in commit.files):
-            return None
+        tests_only = bool(commit.files) and all(is_test(p) for p in commit.files)
+        if follows_red or (tests_only and not commit.is_merge):
+            after_red.add(commit.sha)
     return None
 
 
@@ -324,25 +332,31 @@ def _git(*args: str) -> str:
 
 
 def read_commits(base: str, head: str) -> tuple[Commit, ...]:
-    """The PR's commits, oldest first, with the files each one touches.
+    """The PR's commits, parents first, with the files each one touches.
 
-    A merge's files are left out: merges never count for the red commit rule.
+    A merge's files are those it changes against every parent (`--cc`): its conflict
+    resolutions and anything written into it, not what it brings in.
     """
     commits: list[Commit] = []
-    log = _git("log", "-z", "--reverse", "--format=%H%x1f%P%x1f%s", f"{base}..{head}")
+    log = _git(
+        "log", "-z", "--reverse", "--topo-order", "--format=%H%x1f%P%x1f%s",
+        f"{base}..{head}",
+    )  # fmt: skip
     for entry in log.split(chr(0)):
         if not entry.strip():
             continue
         sha, parents, subject = entry.strip().split("\x1f", 2)
-        is_merge = len(parents.split()) > 1
-        files: tuple[str, ...] = ()
-        if not is_merge:
-            # Plumbing: no rename detection, so a moved file counts at both ends.
-            names = _git(
-                "diff-tree", "--root", "--no-commit-id", "--name-only", "-r", "-z", sha
+        # Plumbing: no rename detection, so a moved file counts at both ends.
+        names = _git(
+            "diff-tree", "--root", "--cc", "--no-commit-id", "--name-only", "-r", "-z",
+            sha,
+        )  # fmt: skip
+        files = tuple(name for name in names.split(chr(0)) if name)
+        commits.append(
+            Commit(
+                sha=sha, subject=subject, files=files, parents=tuple(parents.split())
             )
-            files = tuple(name for name in names.split(chr(0)) if name)
-        commits.append(Commit(sha=sha, subject=subject, files=files, is_merge=is_merge))
+        )
     return tuple(commits)
 
 
