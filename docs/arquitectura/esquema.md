@@ -38,7 +38,7 @@ Quince tablas bastan para jugar, chatear y recordar.
 | `pets` | `id`, `couple_id`, `represents_user_id`, `caretaker_user_id`, `name`, `model_key`, `level`, `xp` | Una mascota por persona representada; la cuida la otra |
 | `pet_needs` | `pet_id`, `need`, `value` (0–100), `updated_at`; PK (`pet_id`, `need`) | Último valor y su fecha; el valor actual se calcula al leer |
 | `pet_events` | `id`, `couple_id`, `pet_id`, `actor_user_id`, `source` (ui, chat, system), `action`, `payload`, `deltas`, `rules_version`, `idempotency_key` único, `created_at` | Registro inmutable de todo lo que ocurre. En comer y jugar, `payload` guarda el objeto (`item_key`) y la afinidad vista (`affinity`); en cualquier acción que ponga enferma o cure a la mascota, `sickness` (`fell_sick` o `healed`). Los gustos descubiertos salen del último evento de comer o jugar de cada objeto, en una sola pasada por los eventos de la mascota. Un índice sobre `payload ->> 'item_key'` no sirve: bajo la RLS ese operador no es `leakproof` y Postgres no lo usa como condición de índice |
-| `persona_traits` | `id`, `couple_id`, `pet_id`, `author_user_id`, `perspective` (self, partner), `category`, `content`, `is_active` | Rasgos atómicos, cada uno con su autor |
+| `persona_traits` | `id`, `couple_id`, `pet_id`, `author_user_id`, `perspective` (self, partner), `category` (likes, dislikes, quirks, sayings, routines, inside_jokes, reactions, sensitive), `content` (de 1 a 200 caracteres), `is_active`, `idempotency_key`, `deleted_at`, `created_at`; único (`author_user_id`, `idempotency_key`) | Rasgos atómicos de la Ficha, cada uno con su autor. `self` solo en la mascota que representa a su autor y `partner` solo en la que cuida; `sensitive` solo con `self`. La leen las dos personas, salvo `sensitive`, que solo lee su autor. El autor inserta, edita (`content`) y borra (`deleted_at`); la persona representada solo cambia `is_active` de lo que escribió su pareja. Un trigger impide a cada uno tocar la columna del otro, porque el permiso por columna no distingue quién llama. Nadie borra filas |
 | `style_samples` | `id`, `pet_id`, `author_user_id`, `content`, `is_active` | Mensajes reales como ejemplo de voz |
 | `persona_versions` | `id`, `pet_id`, `version`, `rendered`, `content_hash`, `token_count` | Ficha renderizada e inmutable; cada mensaje apunta a la suya |
 | `conversations` | `id`, `couple_id`, `pet_id`, `user_id`, `started_at`, `last_message_at`, `summary`, `summary_through_message_id`, `memory_extracted_at`, `extraction_version` | Sesión de chat, su resumen rodante y la marca de si ya se extrajeron sus memorias |
@@ -103,10 +103,11 @@ La opción B son unas diez líneas en el gestor de transacciones. Como todo es `
 
 ### Privacidad entre los dos: políticas por persona
 
-Decidido el 21 nov. La política por `couple_id` no separa a las dos personas de una pareja: la frontera que importa es persona a persona. Cinco tablas guardan contenido privado y llevan además una política por persona.
+Decidido el 21 nov. La política por `couple_id` no separa a las dos personas de una pareja: la frontera que importa es persona a persona. Seis tablas guardan contenido privado y llevan además una política por persona.
 
 | Tabla | Quién puede leer la fila |
 | --- | --- |
+| `persona_traits` | Las dos personas, salvo `category = 'sensitive'`: solo su autor |
 | `conversations` | Quien conversa: `user_id` |
 | `messages` | Quien conversa: `user_id` |
 | `memories` | Quien lo contó, o cualquiera de los dos si `visibility = 'couple'` |
