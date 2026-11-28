@@ -30,10 +30,14 @@ from twochi_domain.pet import Mood
 _PROMPTS = files("twochi_agent") / "prompts"
 RULES = _PROMPTS.joinpath("reglas.md").read_text(encoding="utf-8")
 _CONTEXT = Template(_PROMPTS.joinpath("contexto.md").read_text(encoding="utf-8"))
-# The prompt's version is the hash of its files: changing a word is a new version, kept
-# in every message to compare them.
+# The prompt's version is the hash of its files, this module included (its tags,
+# labels and reminder are prompt too): changing a word is a new version, kept in every
+# message to compare them.
 PROMPT_VERSION = hashlib.sha256(
-    (RULES + "\0" + _CONTEXT.template).encode("utf-8")
+    b"\0".join(
+        (files("twochi_agent") / name).read_bytes()
+        for name in ("prompts/reglas.md", "prompts/contexto.md", "prompt.py")
+    )
 ).hexdigest()[:16]
 
 # A second try after an answer the code could not keep: which rule it broke is never
@@ -90,7 +94,8 @@ def build_prompt(request: VoiceRequest, *, retry: bool = False) -> Prompt:
     ]
     for line in request.history:
         if line.role is MessageRole.USER:
-            history.append(ModelRequest(parts=[UserPromptPart(neutralize(line.text))]))
+            said = f"<mensaje>{neutralize(line.text)}</mensaje>"
+            history.append(ModelRequest(parts=[UserPromptPart(said)]))
         else:
             history.append(ModelResponse(parts=[TextPart(neutralize(line.text))]))
     parts = [_context(request)]

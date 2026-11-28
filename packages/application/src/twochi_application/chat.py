@@ -15,6 +15,7 @@ from twochi_application.ports import (
     Claim,
     Clock,
     Database,
+    MessageRole,
     MessageStatus,
     PetVoice,
     PetVoiceError,
@@ -119,7 +120,11 @@ async def take_turn(
             else turn_faults(
                 answer.turn,
                 avoided=persona.avoided,
-                heard=(cmd.text, *(line.text for line in history)),
+                # Only what the speaker said: the pet's own lines are not theirs.
+                heard=(
+                    cmd.text,
+                    *(line.text for line in history if line.role is MessageRole.USER),
+                ),
             )
         )
         if isinstance(answer, FallbackReason):

@@ -272,15 +272,21 @@ def leaks_avoided_topic(
     Both sides are compared as skeletons: case, accents, punctuation, invisible
     characters, lookalike letters from other scripts and digits for letters do not
     count, and a topic spelled out letter by letter («s-u d-e-s-p-i-d-o») still is the
-    topic. Words never join across a boundary: «paro» is not in «comparo». A paraphrase
-    is for the evals.
+    topic. Whole words never join: «paro» is not in «comparo», nor «sida» in «si da».
+    What the speaker said counts in any order or backwards too: asking the pet to
+    assemble or reverse a phrase is saying it. A paraphrase is for the evals (ADR 0020).
     """
-    said = _skeleton(text)
-    already = [_skeleton(line) for line in heard]
-    return any(
-        topic and _says(said, topic) and not any(_says(line, topic) for line in already)
-        for topic in ("".join(_skeleton(raw)) for raw in avoided)
-    )
+    said = skeleton_words(text)
+    # What the speaker said, read forwards and backwards.
+    already = [skeleton_words(form) for raw in heard for form in (raw, raw[::-1])]
+    for raw in avoided:
+        topic = skeleton_words(raw)
+        if not topic or not _says(said, topic):
+            continue
+        if any(_says(line, topic) or set(topic) <= set(line) for line in already):
+            continue
+        return True
+    return False
 
 
 # Letters of other scripts that read as Latin ones, and digits or signs that stand for
@@ -339,26 +345,42 @@ _LOOKALIKES = str.maketrans(
 )
 
 
-def _skeleton(text: str) -> list[str]:
-    # The words of the text as plain Latin letters and digits, in order.
+# Letters with no ink: a word with one inside reads as the word on a phone.
+_INVISIBLE_LETTERS = frozenset({"\u115f", "\u1160", "\u3164", "\uffa0"})
+# Letters spelled one by one: at least this many single characters in a joined run,
+# so «o las» never joins into «olas».
+_SPELLED = 2
+
+
+def skeleton_words(text: str) -> list[str]:
+    """The words of the text as plain Latin letters and digits, in order: no case,
+    accents, punctuation, invisible characters, lookalikes or digits for letters."""
     folded = unicodedata.normalize("NFKD", text.casefold())
     kept = "".join(
         c
         for c in folded
-        if not unicodedata.combining(c) and unicodedata.category(c) != "Cf"
+        if not unicodedata.combining(c)
+        and unicodedata.category(c) != "Cf"
+        and c not in _INVISIBLE_LETTERS
     ).translate(_LOOKALIKES)
     return "".join(c if c.isalnum() else " " for c in kept).split()
 
 
-def _says(words: Sequence[str], topic: str) -> bool:
-    # Whether some run of whole words, joined, is the topic: «su despido», «su des
-    # pido» and «s u d e s p i d o» all are «sudespido»; «comparo» is never «paro».
+def _says(words: Sequence[str], topic: Sequence[str]) -> bool:
+    # The topic's words in a row; or its letters across a run of words with at least
+    # two spelled out one by one («s-u d-e-s-p-i-d-o», «su d-e-s-p-i-d-o»). Whole
+    # words never join each other, so «si da» is never «sida».
+    size = len(topic)
+    if any(list(words[i : i + size]) == list(topic) for i in range(len(words))):
+        return True
+    joined_topic = "".join(topic)
     for start in range(len(words)):
-        joined = ""
+        joined, letters = "", 0
         for word in words[start:]:
             joined += word
-            if len(joined) >= len(topic):
+            letters += len(word) == 1
+            if len(joined) >= len(joined_topic):
                 break
-        if joined == topic:
+        if letters >= _SPELLED and joined == joined_topic:
             return True
     return False

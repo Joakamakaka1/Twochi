@@ -18,6 +18,7 @@ import httpx2
 from anthropic import AsyncAnthropic
 from pydantic import BaseModel, field_validator
 from pydantic_ai import Agent, NativeOutput
+from pydantic_ai.capabilities import RaiseContentFilterError
 from pydantic_ai.exceptions import (
     ContentFilterError,
     ModelAPIError,
@@ -31,10 +32,12 @@ from pydantic_ai.exceptions import (
 from pydantic_ai.messages import ModelResponse
 from pydantic_ai.models.anthropic import AnthropicModel, AnthropicModelSettings
 from pydantic_ai.providers.anthropic import AnthropicProvider
+from pydantic_ai.usage import RunUsage
 
 from twochi_agent.prompt import PROMPT_VERSION, RULES, build_prompt
 from twochi_application.ports import (
     Clock,
+    MessageRole,
     PetVoiceError,
     VoiceFailure,
     VoiceReply,
@@ -146,6 +149,8 @@ class PydanticAiPetVoice:
             instructions=RULES,
             output_type=NativeOutput(TurnOut),
             retries={"output": 0},
+            # A refusal with partial text is still a refusal, not an unusable answer.
+            capabilities=[RaiseContentFilterError()],
         )
         self._clock = clock
         self._call_timeout = call_timeout
@@ -153,8 +158,13 @@ class PydanticAiPetVoice:
     async def reply(self, request: VoiceRequest, *, deadline: datetime) -> VoiceReply:
         """The pet's turn before `deadline`, in two calls at most."""
         started = perf_counter()
-        heard = (request.message, *(line.text for line in request.history))
-        usage = VoiceUsage()
+        # Only what the speaker said: the pet's own lines are not theirs.
+        heard = (
+            request.message,
+            *(line.text for line in request.history if line.role is MessageRole.USER),
+        )
+        # Every answered call is paid, kept or not: they all add up here.
+        usage = RunUsage()
         failure = VoiceFailure.FAILED
         retry_note = False
         for attempt in range(_ATTEMPTS):
@@ -170,6 +180,7 @@ class PydanticAiPetVoice:
                         prompt.message,
                         message_history=prompt.history,
                         model_settings=_SETTINGS,
+                        usage=usage,
                     )
             except TimeoutError:
                 failure = VoiceFailure.TIMED_OUT
@@ -192,7 +203,6 @@ class PydanticAiPetVoice:
                 _log.warning("pet voice request rejected: %s", type(error).__name__)
                 raise PetVoiceError(VoiceFailure.FAILED) from None
             response = result.response
-            usage = _add(usage, response)
             if response.finish_reason == "length":
                 # Truncated is a failure even when the JSON is whole (IA y calidad).
                 failure = VoiceFailure.FAILED
@@ -210,7 +220,7 @@ class PydanticAiPetVoice:
                 turn=turn,
                 model=MODEL,
                 prompt_version=PROMPT_VERSION,
-                usage=usage,
+                usage=_voice_usage(usage),
                 latency_ms=round((perf_counter() - started) * 1000),
                 stop_reason=_stop_reason(response),
             )
@@ -223,10 +233,9 @@ def _stop_reason(response: ModelResponse) -> str | None:
     return reason if isinstance(reason, str) else None
 
 
-def _add(total: VoiceUsage, response: ModelResponse) -> VoiceUsage:
+def _voice_usage(used: RunUsage) -> VoiceUsage:
     # Pydantic AI counts cached tokens inside `input_tokens`; Anthropic, and the
     # messages' columns, keep them apart.
-    used = response.usage
     written = used.cache_write_tokens
     written_1h = used.cache_write_1h_tokens
     uncached = used.input_tokens - used.cache_read_tokens - written
@@ -238,9 +247,9 @@ def _add(total: VoiceUsage, response: ModelResponse) -> VoiceUsage:
         + (written - written_1h) * _PRICE_CACHE_WRITE_5M
     ) / _MILLION
     return VoiceUsage(
-        input_tokens=total.input_tokens + uncached,
-        output_tokens=total.output_tokens + used.output_tokens,
-        cache_read_tokens=total.cache_read_tokens + used.cache_read_tokens,
-        cache_write_tokens=total.cache_write_tokens + written,
-        cost_usd=total.cost_usd + cost,
+        input_tokens=uncached,
+        output_tokens=used.output_tokens,
+        cache_read_tokens=used.cache_read_tokens,
+        cache_write_tokens=written,
+        cost_usd=cost,
     )

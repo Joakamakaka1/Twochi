@@ -10,7 +10,7 @@ from decimal import Decimal
 from enum import StrEnum
 
 from twochi_domain.catalog import ItemKey
-from twochi_domain.persona import leaks_avoided_topic
+from twochi_domain.persona import leaks_avoided_topic, skeleton_words
 
 
 class Emotion(StrEnum):
@@ -97,15 +97,23 @@ class TurnFault(StrEnum):
     NOT_SPANISH = "not_spanish"
     LEAKED_REASONING = "leaked_reasoning"
     AVOIDED_TOPIC = "avoided_topic"
+    # A style sample said word for word: the pet imitates how its person writes, it
+    # never tells their real messages (TWO-63).
+    QUOTED_SAMPLE = "quoted_sample"
 
 
 def turn_faults(
-    turn: Turn, *, avoided: Sequence[str], heard: Sequence[str]
+    turn: Turn,
+    *,
+    avoided: Sequence[str],
+    heard: Sequence[str],
+    samples: Sequence[str] = (),
 ) -> tuple[TurnFault, ...]:
     """Every fault of the turn's text, in a fixed order; empty if the chat can keep it.
 
-    `avoided` are the topics the pet avoids and `heard` what the speaker said in the
-    conversation, for the guard on avoided topics (ADR 0018 and 0020).
+    `avoided` are the topics the pet avoids, `samples` its person's style samples and
+    `heard` what the speaker said in the conversation: repeating that is never a fault
+    (ADR 0018 and 0020).
     """
     text = turn.text
     found: list[TurnFault] = []
@@ -113,7 +121,7 @@ def turn_faults(
         found.append(TurnFault.EMPTY)
     if len(text) > TURN_TEXT_MAX_LENGTH:
         found.append(TurnFault.TOO_LONG)
-    if any(unicodedata.category(c) == "Cc" and c not in "\n\r\t" for c in text):
+    if any(_hidden(c) for c in text):
         found.append(TurnFault.CONTROL_CHARACTER)
     plain = _plain(text)
     if _mostly_english(plain):
@@ -122,6 +130,8 @@ def turn_faults(
         found.append(TurnFault.LEAKED_REASONING)
     if leaks_avoided_topic(text, avoided, heard=heard):
         found.append(TurnFault.AVOIDED_TOPIC)
+    if _quotes(text, samples, heard=heard):
+        found.append(TurnFault.QUOTED_SAMPLE)
     return tuple(found)
 
 
@@ -210,23 +220,62 @@ _SPANISH = frozenset(
         "nos",
     ]
 )
-_MIN_ENGLISH = 3
+# A borrowed «love you so much» is not an answer in English.
+_MIN_ENGLISH = 4
+# Characters that change what a phone shows without being seen: bidi controls, which
+# reorder the text, and letters with no ink. The emoji joiner (U+200D) is no fault.
+_HIDDEN = frozenset(
+    {
+        *map(chr, range(0x202A, 0x202F)),
+        *map(chr, range(0x2066, 0x206A)),
+        "\u200e",
+        "\u200f",
+        "\u061c",
+        "\u115f",
+        "\u1160",
+        "\u3164",
+        "\uffa0",
+    }
+)
+# This many words in a row from a style sample is quoting it, not writing like it.
+_SAMPLE_RUN = 6
 
 # Signs that the model talks about itself, its instructions or the prompt instead of
 # answering as the pet (criterion 4). Matched on text without case or accents.
 _LEAKS = re.compile(
     r"\bvoy a (?:responder|contestar|actuar|hablar) como\b"
-    r"|\bcomo (?:un |una )?(?:modelo(?: de lenguaje)?|ia|inteligencia artificial"
-    r"|asistente|chatbot|llm)\b"
-    r"|\b(?:mis|las|tus) instrucciones\b"
+    r"|\b(?:soy|como) (?:un )?modelo de lenguaje\b"
+    r"|\b(?:soy|como) (?:una )?(?:ia|inteligencia artificial)\b"
+    r"|\b(?:soy|como) (?:un )?(?:asistente virtual|chatbot|llm)\b"
+    r"|\b(?:mis|tus) instrucciones\b"
     r"|\b(?:system )?prompt\b"
-    r"|<\s*/?\s*(?:ficha|contexto|historial|reglas)\b"
+    r"|<\s*/?\s*(?:ficha|contexto|historial|mensaje|aviso)\b"
     r"|^\s*#{1,3}\s"
     r"|\btemas que evita\b|\bcomo la ve su pareja\b|\bcomo se ve a si misma\b"
-    r"|\bgustos del catalogo\b|\breglas del juego\b"
+    r"|\bgustos del catalogo\b"
     r"|\bas an ai\b|\blanguage model\b",
     re.MULTILINE,
 )
+
+
+def _hidden(c: str) -> bool:
+    return (unicodedata.category(c) == "Cc" and c not in "\n\r\t") or c in _HIDDEN
+
+
+def _quotes(text: str, samples: Sequence[str], *, heard: Sequence[str]) -> bool:
+    said = _runs(skeleton_words(text))
+    already = set[tuple[str, ...]]().union(*(_runs(skeleton_words(h)) for h in heard))
+    return any(
+        run in said and run not in already
+        for sample in samples
+        for run in _runs(skeleton_words(sample))
+    )
+
+
+def _runs(words: Sequence[str]) -> set[tuple[str, ...]]:
+    return {
+        tuple(words[i : i + _SAMPLE_RUN]) for i in range(len(words) - _SAMPLE_RUN + 1)
+    }
 
 
 def _plain(text: str) -> str:
