@@ -399,3 +399,113 @@ def test_fails_aws_managed_policy_in_exclusive_attachments() -> None:
         after={"policy_arns": ["arn:aws:iam::aws:policy/AdministratorAccess"]},
     )
     assert len(violations(plan(exclusive))) == 1
+
+
+# LeaveDetectionAlone as it was before PR #10: it denied every action but the GuardDuty
+# reads, on every resource, and broke the first deploy (TWO-25).
+OLD_DETECTION_DENY = {
+    "Sid": "LeaveDetectionAlone",
+    "Effect": "Deny",
+    "NotAction": ["guardduty:Get*", "guardduty:List*", "guardduty:Describe*"],
+    "Resource": "*",
+}
+CURRENT_DETECTION_DENY = {
+    "Sid": "LeaveDetectionAlone",
+    "Effect": "Deny",
+    "Action": ["guardduty:Disable*", "guardduty:Delete*", "guardduty:Update*"],
+    "Resource": "*",
+}
+
+
+def detection_document(statement: Json) -> Json:
+    return {
+        "address": "data.aws_iam_policy_document.apply_stack",
+        "mode": "data",
+        "type": "aws_iam_policy_document",
+        "values": {
+            "statement": [
+                {
+                    "sid": statement["Sid"],
+                    "effect": statement["Effect"],
+                    "actions": statement.get("Action"),
+                    "not_actions": statement.get("NotAction"),
+                    "resources": [statement["Resource"]],
+                }
+            ]
+        },
+    }
+
+
+def test_fails_the_old_detection_deny_in_policy_json() -> None:
+    assert violations(plan(role_policy(policy(OLD_DETECTION_DENY)))) == [
+        "aws_iam_role_policy.api: statement LeaveDetectionAlone denies every action "
+        "but its NotAction on every resource."
+    ]
+
+
+def test_fails_the_old_detection_deny_in_policy_document() -> None:
+    assert violations(plan(prior=[detection_document(OLD_DETECTION_DENY)])) == [
+        "data.aws_iam_policy_document.apply_stack: statement LeaveDetectionAlone "
+        "denies every action but its NotAction on every resource."
+    ]
+
+
+def test_passes_the_current_detection_deny() -> None:
+    assert violations(plan(role_policy(policy(CURRENT_DETECTION_DENY)))) == []
+    assert violations(plan(prior=[detection_document(CURRENT_DETECTION_DENY)])) == []
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        {"Effect": "Deny", "NotAction": "s3:Get*", "NotResource": "arn:aws:s3:::a"},
+        {"Effect": "Deny", "NotAction": "s3:Get*", "Resource": ["arn:aws:s3:::a", "*"]},
+        {
+            "Effect": "Deny",
+            "NotAction": "s3:Get*",
+            "Resource": "*",
+            "Condition": {"StringNotEquals": {"aws:RequestedRegion": "eu-west-1"}},
+        },
+    ],
+)
+def test_fails_inverted_deny_on_every_resource_even_with_a_condition(
+    statement: Json,
+) -> None:
+    found = violations(plan(role_policy(policy(statement))))
+    assert len(found) == 1
+    assert "denies every action but its NotAction" in found[0]
+
+
+def test_passes_inverted_deny_on_exact_arns_and_deny_with_not_resource() -> None:
+    text = policy(
+        {
+            "Effect": "Deny",
+            "NotAction": "iam:Get*",
+            "Resource": "arn:aws:iam::1:role/x",
+        },
+        {
+            "Effect": "Deny",
+            "Action": "s3:GetObject",
+            "NotResource": "arn:aws:s3:::state/*",
+        },
+    )
+    assert violations(plan(role_policy(text))) == []
+
+
+def test_fails_inverted_deny_in_policy_document_with_not_resources() -> None:
+    document = {
+        "address": "data.aws_iam_policy_document.x",
+        "mode": "data",
+        "type": "aws_iam_policy_document",
+        "values": {
+            "statement": [
+                {
+                    "sid": "Inverted",
+                    "effect": "Deny",
+                    "not_actions": ["s3:Get*"],
+                    "not_resources": ["arn:aws:s3:::a"],
+                }
+            ]
+        },
+    }
+    assert len(violations(plan(prior=[document]))) == 1
