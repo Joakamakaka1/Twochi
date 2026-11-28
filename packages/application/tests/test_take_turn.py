@@ -573,6 +573,8 @@ async def test_a_turn_the_contract_cannot_keep_is_a_fixed_phrase(
         ("user", "failed"),
         ("pet", None),
     ]
+    # The pet's message is the fixed phrase, never what the voice returned.
+    assert kept[1]["content"] == fallback_turn(FallbackReason.VOICE_FAILED).text
 
 
 async def test_the_voice_gets_what_is_left_of_the_turns_budget(
@@ -584,3 +586,39 @@ async def test_the_voice_gets_what_is_left_of_the_turns_budget(
     await turn(db, couple.actor(couple.bruno), couple.pet_of_alice.id, voice)
 
     assert voice.deadlines == [T0 + TURN_BUDGET]
+
+
+class LateClock:
+    """T0 for the first transaction; every later reading is almost at the end of the
+    turn's budget, as if the lock and the first transaction had taken nearly all of
+    it."""
+
+    def __init__(self) -> None:
+        self.readings = 0
+
+    def now(self) -> datetime:
+        self.readings += 1
+        if self.readings == 1:
+            return T0
+        return T0 + TURN_BUDGET - timedelta(milliseconds=100)
+
+
+async def test_a_voice_that_outlasts_what_is_left_of_the_budget_times_out(
+    couples: Couples, db: PostgresDatabase
+) -> None:
+    couple = await couples.create()
+    # A voice that never answers: only the use case's own timeout ends the call.
+    silent = FakePetVoice(HELLO, gate=asyncio.Event())
+    command = TakeTurn(
+        actor=couple.actor(couple.bruno),
+        pet_id=couple.pet_of_alice.id,
+        client_message_id=str(uuid4()),
+        text="Hola, ¿qué tal?",
+    )
+
+    # With a fresh TURN_BUDGET of timeout it would wait 25 s; what is left is 0.1 s.
+    result = await asyncio.wait_for(
+        take_turn(command, db=db, voice=silent, clock=LateClock()), timeout=5
+    )
+
+    assert result.fallback is FallbackReason.TIMED_OUT
