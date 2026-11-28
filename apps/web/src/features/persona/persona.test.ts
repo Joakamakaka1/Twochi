@@ -2,17 +2,23 @@ import { MutationObserver, QueryClient } from "@tanstack/react-query";
 import { describe, expect, it } from "vitest";
 
 import { ApiError, AUTH_HEADER, createApi } from "../../shared";
-import type { Persona, PersonaTrait } from "../../shared";
+import type { Persona, PersonaTrait, StyleSample } from "../../shared";
 import {
+  addSampleMutation,
   addTraitMutation,
   changeTraitMutation,
+  cleanSampleText,
   cleanTraitText,
+  deleteSampleMutation,
   deleteTraitMutation,
   draftProblem,
+  missingForVoice,
   PERSONA_KEY,
   personaNotice,
   personaTabs,
   readPersona,
+  sampleDraftProblem,
+  styleSamplesSection,
 } from "./persona";
 
 const ALI = "00000000-0000-4000-8000-0000000fa11c";
@@ -29,6 +35,19 @@ function trait(overrides: Partial<PersonaTrait> & Pick<PersonaTrait, "id">): Per
     ...overrides,
   };
 }
+
+function sample(id: string, content = "jajaja vale, tú pagas"): StyleSample {
+  return { id, content, created_at: "2026-11-28T12:00:00Z" };
+}
+
+// What the API says the Ficha holds and asks for.
+const LIMITS = {
+  trait_max_length: 200,
+  style_sample_max_length: 300,
+  style_sample_max_count: 20,
+  own_traits_recommended: 5,
+  style_samples_recommended: 10,
+} as const;
 
 // What the API says Alice may add on each pet: the engine decides it.
 const SELF_CATEGORIES = [
@@ -72,13 +91,16 @@ const ALICES: Persona = {
     ],
     add_categories: PARTNER_CATEGORIES,
   },
-  trait_max_length: 200,
+  // Her own, which only she sees.
+  style_samples: [sample("s1"), sample("s2", "me muero de sueño")],
+  ...LIMITS,
 };
 
 const UNBORN: Persona = {
   about_me: { pet_id: null, traits: [], add_categories: null },
   about_partner: { pet_id: null, traits: [], add_categories: null },
-  trait_max_length: 200,
+  style_samples: [],
+  ...LIMITS,
 };
 
 interface Sent {
@@ -403,5 +425,173 @@ describe("deleting a trait", () => {
     const failure = await observer.mutate({ traitId: "t2" }).catch((error: unknown) => error);
 
     expect(failure).toMatchObject({ status: 404, code: "not_found" });
+  });
+});
+
+// Style samples and what is missing for a good voice (TWO-63).
+
+const own = (n: number): PersonaTrait[] =>
+  Array.from({ length: n }, (_, i) => trait({ id: `own-${String(i)}`, content: `Rasgo ${String(i)}` }));
+const samples = (n: number): StyleSample[] => Array.from({ length: n }, (_, i) => sample(`s-${String(i)}`));
+
+function withMine(traits: PersonaTrait[], pasted: StyleSample[]): Persona {
+  return { ...ALICES, about_me: { ...ALICES.about_me, traits }, style_samples: pasted };
+}
+
+describe("missingForVoice", () => {
+  it("counts your own traits and samples against what the API recommends", () => {
+    // Alice has two traits of her own that are not sensitive, and two samples.
+    expect(missingForVoice(ALICES)).toEqual({
+      done: false,
+      lines: ["Faltan 3 rasgos tuyos", "Faltan 8 muestras de estilo"],
+    });
+  });
+
+  it("leaves out sensitive topics and what your partner says of you", () => {
+    const more = withMine(
+      [
+        ...ALICES.about_me.traits,
+        trait({ id: "t8", category: "sensitive", content: "Su despido" }),
+        trait({ id: "t9", perspective: "partner", content: "Ronca", action: "switch" }),
+      ],
+      ALICES.style_samples,
+    );
+
+    expect(missingForVoice(more)).toEqual(missingForVoice(ALICES));
+  });
+
+  it("changes as you add traits and samples, one at a time in words", () => {
+    expect(missingForVoice(withMine(own(4), samples(9)))).toEqual({
+      done: false,
+      lines: ["Falta 1 rasgo tuyo", "Falta 1 muestra de estilo"],
+    });
+    expect(missingForVoice(withMine(own(5), samples(9)))?.lines).toEqual(["Falta 1 muestra de estilo"]);
+    expect(missingForVoice(withMine(own(5), samples(10)))).toEqual({
+      done: true,
+      lines: ["Tu ficha ya tiene lo que tu mascota necesita para sonar a ti."],
+    });
+  });
+
+  it("follows what the API recommends, not numbers of its own", () => {
+    const stricter = { ...withMine(own(5), samples(10)), own_traits_recommended: 6 };
+
+    expect(missingForVoice(stricter)?.lines).toEqual(["Falta 1 rasgo tuyo"]);
+  });
+
+  it("says nothing until the pet is born", () => {
+    expect(missingForVoice(UNBORN)).toBeNull();
+  });
+});
+
+describe("styleSamplesSection", () => {
+  it("lists your samples in order and where to add another", () => {
+    expect(styleSamplesSection(ALICES)).toEqual({
+      add: { petId: ALI },
+      samples: ALICES.style_samples,
+      count: "2 de 20",
+      full: null,
+      maxLength: 300,
+    });
+  });
+
+  it("has no room once it holds as many as fit, and says why", () => {
+    const section = styleSamplesSection(withMine([], samples(20)));
+
+    expect(section.add).toBeNull();
+    expect(section.full).toBe("Ya tienes 20, el máximo. Borra una para añadir otra.");
+  });
+
+  it("has nowhere to add until the pet is born", () => {
+    expect(styleSamplesSection(UNBORN)).toMatchObject({ add: null, samples: [], full: null });
+  });
+});
+
+describe("cleanSampleText", () => {
+  it("turns a pasted message into one line, trimmed", () => {
+    expect(cleanSampleText("  vale\r\nmañana hablamos  ")).toBe("vale mañana hablamos");
+  });
+
+  it("keeps the joiners inside emoji, as the API does", () => {
+    const shrug = "🤷\u200d\u2640\ufe0f pues vale";
+
+    expect(cleanSampleText(shrug)).toBe(shrug);
+  });
+
+  it("drops the other zero-width marks, direction controls and controls", () => {
+    expect(cleanSampleText("a\u200bb\u200cc\u200fd\u202ee\u0000f")).toBe("abcdef");
+  });
+});
+
+describe("sampleDraftProblem", () => {
+  it("asks for something to save, and joiners alone are nothing", () => {
+    expect(sampleDraftProblem("   ", 300)).toBe("Pega el mensaje antes de guardarlo.");
+    expect(sampleDraftProblem(" \u200d\u200d ", 300)).toBe("Pega el mensaje antes de guardarlo.");
+  });
+
+  it("keeps a sample to the length the API gives, counted as the API counts", () => {
+    expect(sampleDraftProblem("x".repeat(301), 300)).toBe(
+      "Una muestra es un mensaje corto: como mucho 300 caracteres.",
+    );
+    expect(sampleDraftProblem("😴".repeat(300), 300)).toBeNull();
+  });
+});
+
+function sampling(api: ReturnType<typeof createApi>) {
+  const queryClient = seeded();
+  const observer = new MutationObserver(queryClient, { ...addSampleMutation(api, queryClient), retryDelay: 0 });
+  return { queryClient, observer };
+}
+
+function unsampling(api: ReturnType<typeof createApi>) {
+  const queryClient = seeded();
+  const observer = new MutationObserver(queryClient, { ...deleteSampleMutation(api, queryClient), retryDelay: 0 });
+  return { queryClient, observer };
+}
+
+describe("adding a style sample", () => {
+  const added = sample("s9", "buah, qué fuerte");
+  const body = { content: "buah, qué fuerte", idempotency_key: "k-1" };
+
+  it("posts it on the pet, on one line and trimmed, and reads the Ficha again", async () => {
+    const { api, sent } = apiAnswering(() => Response.json(added, { status: 201 }));
+    const { queryClient, observer } = sampling(api);
+
+    const result = await observer.mutate({ petId: ALI, body: { ...body, content: " buah,\nqué fuerte " } });
+
+    expect(result).toEqual(added);
+    expect(sent).toEqual([{ request: `POST https://twochi.test/api/pets/${ALI}/style-samples`, body }]);
+    expect(queryClient.getQueryState(PERSONA_KEY)?.isInvalidated).toBe(true);
+  });
+
+  it("sends it again with the same key when the API may not have stored it", async () => {
+    const { api, sent } = apiAnswering(problem(503, "database_unavailable"), () =>
+      Response.json(added, { status: 201 }),
+    );
+    const { observer } = sampling(api);
+
+    await observer.mutate({ petId: ALI, body });
+
+    expect(sent.map((each) => each.body)).toEqual([body, body]);
+  });
+
+  it("fails with the problem's code when there is no room", async () => {
+    const { api } = apiAnswering(problem(422, "style_samples_full"));
+    const { observer } = sampling(api);
+
+    const failure = await observer.mutate({ petId: ALI, body }).catch((error: unknown) => error);
+
+    expect(failure).toMatchObject({ status: 422, code: "style_samples_full" });
+  });
+});
+
+describe("deleting a style sample", () => {
+  it("deletes it and reads the Ficha again", async () => {
+    const { api, sent } = apiAnswering(() => new Response(null, { status: 204 }));
+    const { queryClient, observer } = unsampling(api);
+
+    await observer.mutate({ sampleId: "s1" });
+
+    expect(sent).toEqual([{ request: "DELETE https://twochi.test/api/style-samples/s1", body: null }]);
+    expect(queryClient.getQueryState(PERSONA_KEY)?.isInvalidated).toBe(true);
   });
 });
