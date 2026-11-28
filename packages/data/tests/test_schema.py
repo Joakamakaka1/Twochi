@@ -102,3 +102,79 @@ async def test_a_taste_belongs_to_a_pet_of_its_own_couple(couples: Couples) -> N
             ours.id,
             theirs.pet_of_alice.id,
         )
+
+
+INSERT_TRAIT = (
+    "insert into app.persona_traits (couple_id, pet_id, author_user_id, "
+    "perspective, category, content, idempotency_key) "
+    "values ($1, $2, $3, $4, $5, $6, $7)"
+)
+
+
+async def add_trait(
+    couples: Couples,
+    couple: TestCouple,
+    *,
+    perspective: str = "self",
+    category: str = "likes",
+    content: str = "Odia el cilantro",
+    key: str = "k-1",
+    pet: object = None,
+) -> None:
+    """A trait on Alice's pet, by Alice (self) or by Bruno (partner)."""
+    author = couple.alice if perspective == "self" else couple.bruno
+    await couples.admin.execute(
+        INSERT_TRAIT,
+        couple.id,
+        pet or couple.pet_of_alice.id,
+        author,
+        perspective,
+        category,
+        content,
+        key,
+    )
+
+
+@pytest.mark.parametrize(
+    "content", ["", "   ", "x" * 201], ids=["empty", "blank", "long"]
+)
+async def test_a_trait_is_one_short_sentence(couples: Couples, content: str) -> None:
+    couple = await couples.create()
+
+    with pytest.raises(Exception, match="check constraint"):
+        await add_trait(couples, couple, content=content)
+
+
+async def test_a_trait_has_one_of_the_fixed_categories(couples: Couples) -> None:
+    couple = await couples.create()
+
+    with pytest.raises(Exception, match="check constraint"):
+        await add_trait(couples, couple, category="secrets")
+
+
+async def test_a_sensitive_topic_is_only_the_persons_own(couples: Couples) -> None:
+    couple = await couples.create()
+    await add_trait(couples, couple, category="sensitive", key="own")
+
+    with pytest.raises(Exception, match="check constraint"):
+        await add_trait(
+            couples, couple, perspective="partner", category="sensitive", key="theirs"
+        )
+
+
+async def test_an_author_never_repeats_a_key(couples: Couples) -> None:
+    couple = await couples.create()
+    await add_trait(couples, couple, key="once")
+    # The other person may use the same key: keys are per author.
+    await add_trait(couples, couple, perspective="partner", key="once")
+
+    with pytest.raises(Exception, match="duplicate key"):
+        await add_trait(couples, couple, key="once")
+
+
+async def test_a_trait_belongs_to_a_pet_of_its_own_couple(couples: Couples) -> None:
+    ours = await couples.create()
+    theirs = await couples.create()
+
+    with pytest.raises(Exception, match="foreign key"):
+        await add_trait(couples, ours, pet=theirs.pet_of_alice.id)

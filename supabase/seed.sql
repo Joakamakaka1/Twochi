@@ -66,3 +66,50 @@ from (values
   ('00000000-0000-4000-8000-0000000fb20b'::uuid, 'video_games', 2),
   ('00000000-0000-4000-8000-0000000fb20b'::uuid, 'ball', -2)
 ) as t (pet_id, item_key, affinity);
+
+-- A fictional Ficha (spec TWO-60): each person says how they are and how they see the
+-- other, Alice has a sensitive topic only she reads, and she switched off one of
+-- Bruno's traits about her. The order of the rows is the order written.
+insert into app.persona_traits (
+  couple_id, pet_id, author_user_id, perspective, category, content, is_active,
+  idempotency_key, created_at
+)
+select '00000000-0000-4000-8000-0000000c0de1', t.pet_id, t.author_user_id,
+       t.perspective, t.category, t.content, t.is_active, 'seed-' || t.n,
+       now() - make_interval(mins => 100 - t.n)
+from (values
+  -- About Alice, on Ali: what she says of herself.
+  (1, '00000000-0000-4000-8000-0000000fa11c'::uuid,
+   '00000000-0000-4000-8000-00000000a11c'::uuid, 'self', 'likes',
+   'Le encanta la tortilla con cebolla', true),
+  (2, '00000000-0000-4000-8000-0000000fa11c'::uuid,
+   '00000000-0000-4000-8000-00000000a11c'::uuid, 'self', 'dislikes',
+   'Odia el brócoli hervido', true),
+  (3, '00000000-0000-4000-8000-0000000fa11c'::uuid,
+   '00000000-0000-4000-8000-00000000a11c'::uuid, 'self', 'sayings',
+   'Dice «madre mía» cuando algo le sorprende', true),
+  (4, '00000000-0000-4000-8000-0000000fa11c'::uuid,
+   '00000000-0000-4000-8000-00000000a11c'::uuid, 'self', 'sensitive',
+   'No le gusta hablar del trabajo los domingos', true),
+  -- About Alice, on Ali: how Bruno sees her.
+  (5, '00000000-0000-4000-8000-0000000fa11c'::uuid,
+   '00000000-0000-4000-8000-00000000b20b'::uuid, 'partner', 'quirks',
+   'Canta en la ducha aunque no se sepa la letra', true),
+  (6, '00000000-0000-4000-8000-0000000fa11c'::uuid,
+   '00000000-0000-4000-8000-00000000b20b'::uuid, 'partner', 'reactions',
+   'Con hambre se pone gruñona y dice que se muere', false),
+  -- About Bruno, on Bru: what he says of himself.
+  (7, '00000000-0000-4000-8000-0000000fb20b'::uuid,
+   '00000000-0000-4000-8000-00000000b20b'::uuid, 'self', 'routines',
+   'Se toma un café antes de decir nada por la mañana', true),
+  (8, '00000000-0000-4000-8000-0000000fb20b'::uuid,
+   '00000000-0000-4000-8000-00000000b20b'::uuid, 'self', 'inside_jokes',
+   'Llama «el bicho» a la aspiradora', true),
+  -- About Bruno, on Bru: how Alice sees him.
+  (9, '00000000-0000-4000-8000-0000000fb20b'::uuid,
+   '00000000-0000-4000-8000-00000000a11c'::uuid, 'partner', 'likes',
+   'Se pierde en las tiendas de videojuegos', true),
+  (10, '00000000-0000-4000-8000-0000000fb20b'::uuid,
+   '00000000-0000-4000-8000-00000000a11c'::uuid, 'partner', 'sayings',
+   'Contesta «ahora voy» y tarda media hora', true)
+) as t (n, pet_id, author_user_id, perspective, category, content, is_active);

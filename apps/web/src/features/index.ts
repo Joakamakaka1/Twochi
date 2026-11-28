@@ -2,4 +2,5 @@
 export { AuthGate, createSupabaseAuth, SignOutButton } from "./auth";
 export type { AuthPort, SupabaseAuthConfig } from "./auth";
 export { HomeScreen } from "./care";
-export { TastesScreen } from "./tastes";
+export { PersonaScreen } from "./persona";
+export { TastesSection } from "./tastes";

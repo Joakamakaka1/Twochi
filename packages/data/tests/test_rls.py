@@ -7,11 +7,20 @@ from uuid import UUID
 import pytest
 from conftest import ADMIN_URL, API_URL, Couples, TestCouple
 
-from twochi_data.sql import Connection, bool_at, connect, text_at
+from twochi_data.sql import Connection, bool_at, connect, text_at, uuid_at
+from twochi_domain.ids import UserId
 
 pytestmark = pytest.mark.anyio
 
-TABLES = ["couples", "profiles", "pets", "pet_needs", "pet_events", "item_affinities"]
+TABLES = [
+    "couples",
+    "profiles",
+    "pets",
+    "pet_needs",
+    "pet_events",
+    "item_affinities",
+    "persona_traits",
+]
 
 # Local Supabase's superuser (fixed local credentials, never a deployed database).
 SUPERUSER_URL = ADMIN_URL.replace("postgres:postgres@", "supabase_admin:postgres@", 1)
@@ -48,7 +57,8 @@ async def visible_rows(couple: TestCouple, table: str, *, aal: str) -> object:
 
 
 async def add_event(couples: Couples, couple: TestCouple) -> None:
-    """An event and a taste on Alice's pet, so every table has a row of the couple."""
+    """An event, a taste and a trait on Alice's pet, so every table has a row of the
+    couple that Bruno may read."""
     await couples.admin.execute(
         "insert into app.pet_events "
         "(couple_id, pet_id, source, action, rules_version, idempotency_key) "
@@ -63,6 +73,38 @@ async def add_event(couples: Couples, couple: TestCouple) -> None:
         couple.id,
         couple.pet_of_alice.id,
     )
+    await add_trait(couples, couple, category="likes", key="seed")
+
+
+async def add_trait(
+    couples: Couples, couple: TestCouple, *, category: str, key: str
+) -> UUID:
+    """A trait Alice wrote about herself, on the pet that represents her."""
+    rows = await couples.admin.fetch(
+        "insert into app.persona_traits (couple_id, pet_id, author_user_id, "
+        "perspective, category, content, idempotency_key) "
+        "values ($1, $2, $3, 'self', $4, 'Odia el cilantro', $5) returning id",
+        couple.id,
+        couple.pet_of_alice.id,
+        couple.alice,
+        category,
+        key,
+    )
+    return uuid_at(rows[0], "id")
+
+
+async def add_partner_trait(couples: Couples, couple: TestCouple) -> UUID:
+    """A trait Bruno wrote about Alice, on the pet that represents her."""
+    rows = await couples.admin.fetch(
+        "insert into app.persona_traits (couple_id, pet_id, author_user_id, "
+        "perspective, category, content, idempotency_key) "
+        "values ($1, $2, $3, 'partner', 'quirks', 'Canta en la ducha', 'b') "
+        "returning id",
+        couple.id,
+        couple.pet_of_alice.id,
+        couple.bruno,
+    )
+    return uuid_at(rows[0], "id")
 
 
 @pytest.mark.parametrize("table", TABLES)
@@ -298,6 +340,7 @@ GRANTS = {
     "pet_needs": {"SELECT", "UPDATE"},
     "pet_events": {"SELECT", "INSERT"},
     "item_affinities": {"SELECT", "INSERT", "UPDATE"},
+    "persona_traits": {"SELECT", "INSERT", "UPDATE"},
 }
 
 PRIVILEGES = ["SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE"]
@@ -331,6 +374,7 @@ UPDATABLE_COLUMNS = {
     "pets": {"asleep", "sick_since"},
     "pet_needs": {"value", "updated_at"},
     "item_affinities": {"affinity", "updated_at"},
+    "persona_traits": {"content", "is_active", "deleted_at"},
 }
 
 
@@ -438,3 +482,263 @@ async def test_a_couple_never_rates_another_couples_pet(couples: Couples) -> Non
     with pytest.raises(Exception, match="row-level security"):
         await as_authenticated(claims, RATE, theirs.id, theirs.pet_of_alice.id)
     assert await as_authenticated(claims, RERATE, theirs.pet_of_alice.id) == 0
+
+
+# The Ficha (spec TWO-60): both people read the traits of the couple, but a sensitive
+# topic only its author. Each person writes their own; the person a pet represents
+# only switches off what their partner wrote of them.
+
+WRITE_TRAIT = """
+with added as (
+  insert into app.persona_traits
+    (couple_id, pet_id, author_user_id, perspective, category, content,
+     idempotency_key)
+  values ($1, $2, $3, $4, $5, 'Siempre llega tarde', gen_random_uuid()::text)
+  returning 1
+)
+select count(*) as value from added
+"""
+
+READ_TRAIT = "select count(*) as value from app.persona_traits where id = $1"
+
+EDIT_TRAIT = """
+with changed as (
+  update app.persona_traits set content = 'Ya no' where id = $1 returning 1
+)
+select count(*) as value from changed
+"""
+
+SWITCH_TRAIT = """
+with changed as (
+  update app.persona_traits set is_active = false where id = $1 returning 1
+)
+select count(*) as value from changed
+"""
+
+DELETE_TRAIT = """
+with changed as (
+  update app.persona_traits set deleted_at = now() where id = $1 returning 1
+)
+select count(*) as value from changed
+"""
+
+
+async def write_trait(
+    couple: TestCouple,
+    writer: UserId,
+    pet: UUID,
+    perspective: str,
+    *,
+    category: str = "likes",
+    aal: str = "aal2",
+    author: UUID | None = None,
+) -> object:
+    return await as_authenticated(
+        couple.actor(writer, aal=aal).claims,
+        WRITE_TRAIT,
+        couple.id,
+        pet,
+        author or writer,
+        perspective,
+        category,
+    )
+
+
+async def test_only_its_author_reads_a_sensitive_topic(couples: Couples) -> None:
+    couple = await couples.create()
+    sensitive = await add_trait(couples, couple, category="sensitive", key="s")
+
+    by_alice = await as_authenticated(
+        couple.actor(couple.alice).claims, READ_TRAIT, sensitive
+    )
+    by_bruno = await as_authenticated(
+        couple.actor(couple.bruno).claims, READ_TRAIT, sensitive
+    )
+
+    assert (by_alice, by_bruno) == (1, 0)
+
+
+async def test_both_people_read_a_trait_that_is_not_sensitive(
+    couples: Couples,
+) -> None:
+    couple = await couples.create()
+    trait = await add_trait(couples, couple, category="routines", key="r")
+
+    by_bruno = await as_authenticated(
+        couple.actor(couple.bruno).claims, READ_TRAIT, trait
+    )
+
+    assert by_bruno == 1
+
+
+async def test_each_person_writes_how_they_are_and_how_they_see_their_partner(
+    couples: Couples,
+) -> None:
+    couple = await couples.create()
+    alis = couple.pet_of_alice.id
+
+    assert await write_trait(couple, couple.alice, alis, "self") == 1
+    assert await write_trait(couple, couple.bruno, alis, "partner") == 1
+
+
+@pytest.mark.parametrize(
+    ("writer", "perspective"),
+    [("bruno", "self"), ("alice", "partner")],
+    ids=["caretaker-as-self", "represented-as-partner"],
+)
+async def test_nobody_writes_a_perspective_that_is_not_theirs(
+    couples: Couples, writer: str, perspective: str
+) -> None:
+    couple = await couples.create()
+    who = couple.alice if writer == "alice" else couple.bruno
+
+    with pytest.raises(Exception, match="row-level security"):
+        await write_trait(couple, who, couple.pet_of_alice.id, perspective)
+
+
+async def test_nobody_writes_a_trait_in_someone_elses_name(couples: Couples) -> None:
+    couple = await couples.create()
+
+    with pytest.raises(Exception, match="row-level security"):
+        await write_trait(
+            couple, couple.bruno, couple.pet_of_alice.id, "self", author=couple.alice
+        )
+
+
+async def test_the_partner_never_writes_a_sensitive_topic(couples: Couples) -> None:
+    couple = await couples.create()
+
+    with pytest.raises(Exception, match="check constraint"):
+        await write_trait(
+            couple,
+            couple.bruno,
+            couple.pet_of_alice.id,
+            "partner",
+            category="sensitive",
+        )
+
+
+async def test_the_author_edits_and_deletes_their_trait(couples: Couples) -> None:
+    couple = await couples.create()
+    trait = await add_partner_trait(couples, couple)
+    bruno = couple.actor(couple.bruno).claims
+
+    assert await as_authenticated(bruno, EDIT_TRAIT, trait) == 1
+    assert await as_authenticated(bruno, DELETE_TRAIT, trait) == 1
+
+
+async def test_the_represented_person_switches_off_what_their_partner_wrote(
+    couples: Couples,
+) -> None:
+    couple = await couples.create()
+    trait = await add_partner_trait(couples, couple)
+
+    switched = await as_authenticated(
+        couple.actor(couple.alice).claims, SWITCH_TRAIT, trait
+    )
+
+    assert switched == 1
+
+
+@pytest.mark.parametrize("query", [EDIT_TRAIT, DELETE_TRAIT], ids=["edit", "delete"])
+async def test_the_represented_person_never_edits_what_their_partner_wrote(
+    couples: Couples, query: str
+) -> None:
+    couple = await couples.create()
+    trait = await add_partner_trait(couples, couple)
+
+    with pytest.raises(Exception, match="Only the author"):
+        await as_authenticated(couple.actor(couple.alice).claims, query, trait)
+
+
+async def test_the_author_never_switches_their_own_trait(couples: Couples) -> None:
+    couple = await couples.create()
+    by_bruno = await add_partner_trait(couples, couple)
+    by_alice = await add_trait(couples, couple, category="likes", key="own")
+
+    with pytest.raises(Exception, match="Only the person a trait is about"):
+        await as_authenticated(
+            couple.actor(couple.bruno).claims, SWITCH_TRAIT, by_bruno
+        )
+    with pytest.raises(Exception, match="Only the person a trait is about"):
+        await as_authenticated(
+            couple.actor(couple.alice).claims, SWITCH_TRAIT, by_alice
+        )
+
+
+async def test_the_caretaker_never_touches_what_the_person_wrote_of_themselves(
+    couples: Couples,
+) -> None:
+    couple = await couples.create()
+    trait = await add_trait(couples, couple, category="likes", key="own")
+    bruno = couple.actor(couple.bruno).claims
+
+    for query in (EDIT_TRAIT, SWITCH_TRAIT, DELETE_TRAIT):
+        assert await as_authenticated(bruno, query, trait) == 0
+
+
+async def test_only_its_author_reads_a_deleted_trait(couples: Couples) -> None:
+    couple = await couples.create()
+    trait = await add_partner_trait(couples, couple)
+    await as_authenticated(couple.actor(couple.bruno).claims, DELETE_TRAIT, trait)
+
+    by_bruno = await as_authenticated(
+        couple.actor(couple.bruno).claims, READ_TRAIT, trait
+    )
+    by_alice = await as_authenticated(
+        couple.actor(couple.alice).claims, READ_TRAIT, trait
+    )
+
+    # The author still finds it, so deleting it again is a no-op and not a 404.
+    assert (by_bruno, by_alice) == (1, 0)
+
+
+async def test_a_deleted_trait_never_changes_again(couples: Couples) -> None:
+    couple = await couples.create()
+    trait = await add_partner_trait(couples, couple)
+    await as_authenticated(couple.actor(couple.bruno).claims, DELETE_TRAIT, trait)
+
+    assert (
+        await as_authenticated(couple.actor(couple.bruno).claims, EDIT_TRAIT, trait)
+        == 0
+    )
+    assert (
+        await as_authenticated(couple.actor(couple.alice).claims, SWITCH_TRAIT, trait)
+        == 0
+    )
+
+
+async def test_a_token_without_the_second_factor_writes_no_trait(
+    couples: Couples,
+) -> None:
+    couple = await couples.create()
+    trait = await add_partner_trait(couples, couple)
+
+    with pytest.raises(Exception, match="row-level security"):
+        await write_trait(
+            couple, couple.alice, couple.pet_of_alice.id, "self", aal="aal1"
+        )
+    for query, who in ((EDIT_TRAIT, couple.bruno), (SWITCH_TRAIT, couple.alice)):
+        claims = couple.actor(who, aal="aal1").claims
+        assert await as_authenticated(claims, query, trait) == 0
+
+
+async def test_a_couple_never_writes_another_couples_traits(couples: Couples) -> None:
+    ours = await couples.create()
+    theirs = await couples.create()
+    trait = await add_partner_trait(couples, theirs)
+    # Our Bruno's claims on their pet and their trait.
+    claims = ours.actor(ours.bruno).claims
+
+    with pytest.raises(Exception, match="row-level security"):
+        await as_authenticated(
+            claims,
+            WRITE_TRAIT,
+            theirs.id,
+            theirs.pet_of_alice.id,
+            ours.bruno,
+            "partner",
+            "likes",
+        )
+    for query in (EDIT_TRAIT, SWITCH_TRAIT, DELETE_TRAIT):
+        assert await as_authenticated(claims, query, trait) == 0

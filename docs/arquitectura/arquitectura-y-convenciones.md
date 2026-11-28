@@ -155,7 +155,7 @@ El contrato es el OpenAPI que genera FastAPI, y los cambios de API y de esquema 
 - Rutas: bajo `/api`, con sustantivos en plural y en inglés: `POST /api/pets/{pet_id}/turns`, `POST /api/pets/{pet_id}/care-actions`.
 - JSON en `snake_case` de punta a punta. Es lo que emite Pydantic y lo que llega por Realtime, así que el front no mantiene dos estilos.
 - Errores: `application/problem+json` (RFC 9457) con un `code` estable, como `limit_exceeded`. El paso de excepción a HTTP vive en un único fichero de `apps/api`.
-- Idempotencia: toda escritura lleva su clave (`client_message_id`, `idempotency_key`), como ya fija Datos y vectores. Reintentar devuelve la respuesta original, o un 409 si la primera petición sigue en curso.
+- Idempotencia: toda escritura lleva su clave (`client_message_id`, `idempotency_key`), como ya fija Datos y vectores. Reintentar devuelve la respuesta original, o un 409 si la primera petición sigue en curso. Las escrituras que fijan un valor no llevan clave ([ADR 0017](../adr/0017-writes-that-set-a-value-need-no-key.md)).
 - Sin `/v1`. Front y API se despliegan juntos, pero la PWA instalada puede servir un bundle antiguo. Un campo o una ruta se retira en un despliegue posterior al que deja de usarlo.
 - El contrato del turno va en inglés: `emotion`, `animation`, `text` y `proposed_actions`, en ese orden por el SSE.
 

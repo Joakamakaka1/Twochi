@@ -5,4 +5,5 @@ from uuid import UUID
 
 CoupleId = NewType("CoupleId", UUID)
 PetId = NewType("PetId", UUID)
+TraitId = NewType("TraitId", UUID)
 UserId = NewType("UserId", UUID)

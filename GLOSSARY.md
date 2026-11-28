@@ -16,11 +16,20 @@ La persona que cuida una mascota: siempre la pareja de la persona representada.
 _Evitar_: dueño
 
 **Ficha** (`Persona`):
-Lo que el juego sabe de una persona para que su mascota hable como ella: rasgos, gustos y ejemplos de voz.
+Lo que el juego sabe de una persona para que su mascota hable como ella: rasgos, gustos y muestras de estilo. Es también la pantalla donde cada persona la escribe, desde la cabecera, con dos pestañas: «Cómo soy yo» y «Cómo te veo».
 _Evitar_: perfil, persona
 
 **Rasgo** (`PersonaTrait`):
-Un dato atómico de la ficha, con su autor y su perspectiva: lo dice la propia persona o su pareja.
+Un dato atómico de la ficha, de una frase, con su autor y su perspectiva: lo dice la propia persona o su pareja. Va en una de las categorías fijas: gustos (`likes`), disgustos (`dislikes`), manías (`quirks`), expresiones típicas (`sayings`), rutinas (`routines`), bromas internas (`inside_jokes`), reacciones (`reactions`) y temas sensibles (`sensitive`). Lo edita y lo borra solo quien lo escribió; la persona representada puede desactivar (`is_active`) los que su pareja escribió de ella.
+
+**Perspectiva** (`perspective`):
+Quién dice un rasgo de la persona a la que caricaturiza la mascota. «Cómo soy yo» (`self`) es lo que la persona dice de sí misma; «cómo te veo» (`partner`), lo que dice su pareja. Si chocan, gana `self`.
+
+**Tema sensible** (`sensitive`):
+Un rasgo que la mascota esquiva con humor suave porque a su persona le duele. Solo lo escribe la propia persona, con perspectiva `self`, y solo lo ve ella.
+
+**Muestra de estilo** (`StyleSample`):
+Un mensaje real y corto de una persona, que su mascota toma como ejemplo de cómo escribe. Solo lo ve quien lo pega.
 
 **Lista de altas** (`signup_allowlist`):
 Los correos que pueden registrarse, cada uno con su pareja, su nombre visible y la mascota que lo representará. La rellena `just provision` desde un fichero local; fuera de ella nadie se registra.
@@ -73,7 +82,7 @@ Por qué el motor no aplica una acción de cuidado: no eres el cuidador (`not_ca
 Una caricia que sube el cariño. Con tres caricias efectivas en la última hora, la siguiente se acepta pero no sube nada y no cuenta como efectiva.
 
 **Acción** (`Action`):
-Un cambio de estado que el motor valida y aplica, venga de la interfaz o propuesto en el chat.
+Un cambio de estado que el motor valida y aplica. Siempre lo pide el cuidador: desde la interfaz o tocando el botón de una acción propuesta en el chat.
 
 **Catálogo** (`catalog`):
 Las comidas y las actividades que el cuidador puede elegir, las mismas para las dos mascotas y versionadas con las reglas del juego. En la v1 todas son gratis e ilimitadas.
@@ -91,7 +100,7 @@ Cuánto le gusta a una mascota una comida o una actividad, de −2 a 2. La pone 
 _Evitar_: preferencia, valoración
 
 **Tus gustos** (`tastes`):
-La pantalla donde cada persona puntúa, con cinco caras, la afinidad de la mascota que la representa con cada objeto del catálogo. Se abre desde la cabecera y solo enseña los gustos propios: los de la mascota que cuidas se descubren cuidándola.
+La sección de la pestaña «Cómo soy yo» de la Ficha donde cada persona puntúa, con cinco caras, la afinidad de la mascota que la representa con cada objeto del catálogo. Solo enseña los gustos propios: los de la mascota que cuidas se descubren cuidándola.
 
 **Gusto descubierto** (`discovered`):
 Una comida o una actividad que el cuidador ya ha dado a su mascota, con la reacción que vio la última vez. El cuidador no ve la afinidad: la descubre cuidando. Sale del último evento que dio ese objeto, nunca de los gustos puntuados, así que si la persona representada cambia un gusto, la bandeja sigue con la cara vista hasta que se le vuelve a dar.
@@ -120,11 +129,24 @@ Una respuesta de la mascota en el chat: emoción, animación, texto y acciones p
 _Evitar_: mensaje de la IA
 
 **Acción propuesta** (`proposed_actions`):
-Una acción que la mascota sugiere en su turno y que el motor puede aplicar o rechazar.
+Lo que la mascota pide en su turno («¿me haces tortilla?»), que llega como un botón («Darle tortilla») para el cuidador. Si lo toca, se aplica como cualquier acción de cuidado, con sus rechazos. El motor solo decide en seco qué botones se muestran: nunca aplica una propuesta en el turno ([ADR 0016](docs/adr/0016-proposed-actions-are-buttons-the-caretaker-taps.md)).
+_Evitar_: acción automática
+
+**Resumen de sesión** (`summary`):
+El resumen rodante de una conversación, que sustituye en el prompt a los mensajes más antiguos para que la mascota no pierda el hilo.
+
+**Frase fija** (`fallback`):
+Lo que dice la mascota cuando el turno no sale (el modelo falla, tarda o rechaza, o se alcanza un tope): una frase escrita de antemano, una por caso, que no cambia nada del juego.
+
+**«Eso no lo diría»** (`feedback`, `not_me`):
+La marca que pone una persona en una respuesta de la mascota que no suena a su persona, con una nota opcional. Su contraria es «me encanta» (`love_it`). Cada una queda como un caso para las evals y solo la ve quien la marcó.
 
 **Memoria** (`Memory`):
 Una frase atómica que la mascota recuerda de lo que le contaron, con quién la contó y quién puede verla.
-_Evitar_: recuerdo (reservado al álbum), contexto
+_Evitar_: recuerdo (salvo en la pantalla Recuerdos; el resto del uso, reservado al álbum), contexto
+
+**Recuerdos** (la pantalla):
+La pantalla donde cada persona ve las memorias que la mascota que cuida guarda de lo que le contó, para compartirlas u olvidarlas, y en solo lectura lo que su pareja compartió con su propia mascota.
 
 **Visibilidad** (`visibility`):
 Quién puede ver una memoria: solo quien la contó (`speaker`) o los dos (`couple`).

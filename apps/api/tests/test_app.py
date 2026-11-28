@@ -341,7 +341,7 @@ def test_every_api_collection_is_a_plural_noun() -> None:
     collections = collections_of(paths)
     singular = {c for c in collections if not c.endswith("s")} - singular_allowed
 
-    assert {"homes", "pets", "tastes"} <= collections
+    assert {"homes", "pets", "tastes", "personas", "persona-traits"} <= collections
     assert singular == set()
 
 
@@ -767,3 +767,415 @@ def test_the_home_contract_names_the_catalogue_in_the_tastes_discovered() -> Non
     }
     # The care response's pet is the same as ever: its reaction is what discovers.
     assert "discovered" not in schemas["PetOut"]["properties"]
+
+
+# The Ficha: «Cómo soy yo» and «Cómo te veo» (spec TWO-60). Who may change what is the
+# use cases' job (test_persona.py); here, the contract and the problems.
+
+
+def my_persona(client: TestClient, auth: str | None) -> Any:
+    headers = {} if auth is None else {"X-Twochi-Auth": auth}
+    return client.get("/api/personas/me", headers=headers)
+
+
+def add_trait(
+    client: TestClient, auth: str | None, pet_id: object, body: object
+) -> Any:
+    headers = {} if auth is None else {"X-Twochi-Auth": auth}
+    return client.post(f"/api/pets/{pet_id}/persona-traits", json=body, headers=headers)
+
+
+def change_trait(
+    client: TestClient, auth: str | None, trait_id: object, body: object
+) -> Any:
+    headers = {} if auth is None else {"X-Twochi-Auth": auth}
+    return client.patch(f"/api/persona-traits/{trait_id}", json=body, headers=headers)
+
+
+def delete_trait(client: TestClient, auth: str | None, trait_id: object) -> Any:
+    headers = {} if auth is None else {"X-Twochi-Auth": auth}
+    return client.delete(f"/api/persona-traits/{trait_id}", headers=headers)
+
+
+ALL_CATEGORIES = [
+    "likes",
+    "dislikes",
+    "quirks",
+    "sayings",
+    "routines",
+    "inside_jokes",
+    "reactions",
+    "sensitive",
+]
+PARTNER_CATEGORIES = [c for c in ALL_CATEGORIES if c != "sensitive"]
+
+
+def trait_body(
+    content: str = "Odia el cilantro", category: str = "likes", key: str | None = None
+) -> dict[str, str]:
+    return {
+        "category": category,
+        "content": content,
+        "idempotency_key": key or str(uuid.uuid4()),
+    }
+
+
+@pytest.mark.anyio
+async def test_a_trait_added_shows_in_both_peoples_ficha(
+    couples: Couples, game: TestClient
+) -> None:
+    couple = await couples.create()
+    alice, bruno = token_of(couple, couple.alice), token_of(couple, couple.bruno)
+
+    added = add_trait(
+        game, alice, couple.pet_of_alice.id, trait_body("  Canta en la ducha  ")
+    )
+
+    assert added.status_code == 201
+    trait = added.json()
+    assert set(trait) == {
+        "id",
+        "category",
+        "perspective",
+        "content",
+        "is_active",
+        "created_at",
+        "action",
+    }
+    assert trait["content"] == "Canta en la ducha"
+    assert trait["perspective"] == "self"
+    assert trait["is_active"] is True
+    assert trait["created_at"] == "2026-11-22T12:00:00Z"
+    # What each person may do with it is the server's call: Alice wrote it, Bruno reads.
+    assert trait["action"] == "edit"
+    assert my_persona(game, alice).json() == {
+        "about_me": {
+            "pet_id": str(couple.pet_of_alice.id),
+            "traits": [trait],
+            "add_categories": ALL_CATEGORIES,
+        },
+        "about_partner": {
+            "pet_id": str(couple.pet_of_bruno.id),
+            "traits": [],
+            "add_categories": PARTNER_CATEGORIES,
+        },
+        "trait_max_length": 200,
+    }
+    assert my_persona(game, bruno).json() == {
+        "about_me": {
+            "pet_id": str(couple.pet_of_bruno.id),
+            "traits": [],
+            "add_categories": ALL_CATEGORIES,
+        },
+        "about_partner": {
+            "pet_id": str(couple.pet_of_alice.id),
+            "traits": [trait | {"action": "read"}],
+            "add_categories": PARTNER_CATEGORIES,
+        },
+        "trait_max_length": 200,
+    }
+
+
+@pytest.mark.anyio
+async def test_a_sensitive_topic_never_reaches_the_partner(
+    couples: Couples, game: TestClient
+) -> None:
+    couple = await couples.create()
+    alice, bruno = token_of(couple, couple.alice), token_of(couple, couple.bruno)
+    sensitive = add_trait(
+        game, alice, couple.pet_of_alice.id, trait_body("Su abuela", "sensitive")
+    ).json()
+
+    alices = my_persona(game, alice).json()
+    brunos = my_persona(game, bruno).json()
+
+    assert alices["about_me"]["traits"] == [sensitive]
+    assert brunos["about_partner"]["traits"] == []
+    assert "Su abuela" not in json.dumps(brunos)
+    edit = change_trait(game, bruno, sensitive["id"], {"content": "Otra cosa"})
+    assert edit.status_code == 404
+    assert edit.json()["code"] == "not_found"
+    assert delete_trait(game, bruno, sensitive["id"]).status_code == 404
+
+
+@pytest.mark.anyio
+async def test_the_author_edits_and_deletes_and_the_represented_person_switches(
+    couples: Couples, game: TestClient
+) -> None:
+    couple = await couples.create()
+    alice, bruno = token_of(couple, couple.alice), token_of(couple, couple.bruno)
+    # Bruno writes how he sees Alice.
+    trait = add_trait(game, bruno, couple.pet_of_alice.id, trait_body()).json()
+    assert trait["perspective"] == "partner"
+
+    edited = change_trait(game, bruno, trait["id"], {"content": "Ama el cilantro"})
+    switched = change_trait(game, alice, trait["id"], {"is_active": False})
+
+    assert edited.status_code == 200
+    assert edited.json()["content"] == "Ama el cilantro"
+    assert switched.status_code == 200
+    assert switched.json()["is_active"] is False
+    assert edited.json()["action"] == "edit"
+    assert switched.json()["action"] == "switch"
+    seen_by_bruno = my_persona(game, bruno).json()["about_partner"]["traits"]
+    assert [each["is_active"] for each in seen_by_bruno] == [False]
+
+    deleted = delete_trait(game, bruno, trait["id"])
+
+    assert deleted.status_code == 204
+    assert my_persona(game, alice).json()["about_me"]["traits"] == []
+
+
+@pytest.mark.anyio
+async def test_a_change_the_caller_may_not_make_is_a_403_problem(
+    couples: Couples, game: TestClient
+) -> None:
+    couple = await couples.create()
+    alice = token_of(couple, couple.alice)
+    trait = add_trait(
+        game, token_of(couple, couple.bruno), couple.pet_of_alice.id, trait_body()
+    ).json()
+
+    responses = [
+        change_trait(game, alice, trait["id"], {"content": "No es verdad"}),
+        delete_trait(game, alice, trait["id"]),
+    ]
+
+    for response in responses:
+        assert response.status_code == 403
+        assert response.headers["content-type"] == "application/problem+json"
+        assert response.json()["code"] == "trait_change_refused"
+
+
+@pytest.mark.anyio
+async def test_a_sensitive_topic_about_the_partner_is_a_422_problem(
+    couples: Couples, game: TestClient
+) -> None:
+    couple = await couples.create()
+
+    response = add_trait(
+        game,
+        token_of(couple, couple.alice),
+        couple.pet_of_bruno.id,
+        trait_body(category="sensitive"),
+    )
+
+    assert response.status_code == 422
+    assert response.json()["code"] == "category_not_allowed"
+
+
+@pytest.mark.anyio
+async def test_the_same_key_adds_one_trait_and_another_trait_with_it_is_refused(
+    couples: Couples, game: TestClient
+) -> None:
+    couple = await couples.create()
+    alice = token_of(couple, couple.alice)
+    pet = couple.pet_of_alice.id
+
+    first = add_trait(game, alice, pet, trait_body(key="tap-1"))
+    retried = add_trait(game, alice, pet, trait_body(key="tap-1"))
+    reused = add_trait(game, alice, pet, trait_body(category="quirks", key="tap-1"))
+
+    assert retried.json() == first.json()
+    assert reused.status_code == 422
+    assert reused.json()["code"] == "idempotency_key_reused"
+    assert len(my_persona(game, alice).json()["about_me"]["traits"]) == 1
+
+
+@pytest.mark.anyio
+async def test_another_couples_pet_and_traits_are_404_problems(
+    couples: Couples, game: TestClient
+) -> None:
+    ours = await couples.create()
+    theirs = await couples.create()
+    their_trait = add_trait(
+        game, token_of(theirs, theirs.bruno), theirs.pet_of_alice.id, trait_body()
+    ).json()
+    ours_bruno = token_of(ours, ours.bruno)
+
+    responses = [
+        add_trait(game, ours_bruno, theirs.pet_of_alice.id, trait_body()),
+        change_trait(game, ours_bruno, their_trait["id"], {"content": "x"}),
+        delete_trait(game, ours_bruno, their_trait["id"]),
+    ]
+
+    assert [r.status_code for r in responses] == [404, 404, 404]
+    assert {r.json()["code"] for r in responses} == {"not_found"}
+
+
+@pytest.mark.anyio
+async def test_the_ficha_has_no_pets_until_both_people_arrive(
+    couples: Couples, game: TestClient
+) -> None:
+    couple = await couples.create(with_pets=False)
+
+    response = my_persona(game, token_of(couple, couple.alice))
+
+    assert response.json() == {
+        "about_me": {"pet_id": None, "traits": [], "add_categories": None},
+        "about_partner": {"pet_id": None, "traits": [], "add_categories": None},
+        "trait_max_length": 200,
+    }
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"category": "likes", "content": "", "idempotency_key": "k"},
+        {"category": "likes", "content": "   ", "idempotency_key": "k"},
+        {"category": "likes", "content": "x" * 201, "idempotency_key": "k"},
+        {"category": "likes", "content": "una\nlinea", "idempotency_key": "k"},
+        {"category": "likes", "content": "nul\u0000", "idempotency_key": "k"},
+        {"category": "secrets", "content": "x", "idempotency_key": "k"},
+        {"category": "likes", "content": "x"},
+        {"category": "likes", "content": "x", "idempotency_key": "nul\u0000"},
+    ],
+    ids=[
+        "empty",
+        "blank",
+        "long",
+        "newline",
+        "nul",
+        "unknown-category",
+        "no-key",
+        "bad-key",
+    ],
+)
+def test_an_invalid_trait_is_a_422_problem(game: TestClient, body: object) -> None:
+    response = add_trait(game, token(), USER_ID, body)
+
+    assert response.status_code == 422
+    assert response.headers["content-type"] == "application/problem+json"
+    assert response.json()["code"] == "invalid_request"
+
+
+# Characters that would make a trait look empty, split or reversed in the Ficha: C1
+# controls, zero-width marks, direction controls and the Unicode line separators.
+HIDDEN_CHARACTERS = pytest.mark.parametrize(
+    "content",
+    [
+        "a\u0085b",
+        "a\u009fb",
+        "\u200b",
+        "a\u200db",
+        "a\u200fb",
+        "a\u202ab",
+        "abc\u202e",
+        "a\u2066b",
+        "a\u2069b",
+        "a\u2028b",
+        "a\u2029b",
+    ],
+    ids=[
+        "c1-nel",
+        "c1-last",
+        "zero-width-space",
+        "zero-width-joiner",
+        "rtl-mark",
+        "ltr-embedding",
+        "rtl-override",
+        "ltr-isolate",
+        "pop-isolate",
+        "line-separator",
+        "paragraph-separator",
+    ],
+)
+
+
+@HIDDEN_CHARACTERS
+def test_a_trait_with_hidden_characters_is_a_422_problem(
+    game: TestClient, content: str
+) -> None:
+    added = add_trait(game, token(), USER_ID, trait_body(content))
+    changed = change_trait(game, token(), USER_ID, {"content": content})
+
+    for response in (added, changed):
+        assert response.status_code == 422
+        assert response.json()["code"] == "invalid_request"
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {},
+        {"content": "x", "is_active": False},
+        {"content": ""},
+        {"is_active": "false"},
+        {"content": None},
+    ],
+    ids=["nothing", "both", "empty", "text-boolean", "null"],
+)
+def test_a_change_names_one_valid_field(game: TestClient, body: object) -> None:
+    response = change_trait(game, token(), USER_ID, body)
+
+    assert response.status_code == 422
+    assert response.json()["code"] == "invalid_request"
+
+
+def get_persona_route(client: TestClient, auth: str | None) -> Any:
+    return my_persona(client, auth)
+
+
+def post_trait(client: TestClient, auth: str | None) -> Any:
+    return add_trait(client, auth, USER_ID, trait_body())
+
+
+def patch_trait(client: TestClient, auth: str | None) -> Any:
+    return change_trait(client, auth, USER_ID, {"is_active": True})
+
+
+def delete_trait_route(client: TestClient, auth: str | None) -> Any:
+    return delete_trait(client, auth, USER_ID)
+
+
+PERSONA_ROUTES = pytest.mark.parametrize(
+    "call",
+    [get_persona_route, post_trait, patch_trait, delete_trait_route],
+    ids=["get", "post", "patch", "delete"],
+)
+
+
+@PERSONA_ROUTES
+def test_the_ficha_needs_a_token(game: TestClient, call: Callable[..., Any]) -> None:
+    response = call(game, None)
+
+    assert response.status_code == 401
+    assert response.json()["code"] == "unauthenticated"
+
+
+@PERSONA_ROUTES
+def test_the_ficha_needs_the_second_factor(
+    game: TestClient, call: Callable[..., Any]
+) -> None:
+    response = call(game, token(aal="aal1"))
+
+    assert response.status_code == 403
+    assert response.json()["code"] == "mfa_required"
+
+
+def test_the_ficha_contract_names_the_categories_and_perspectives() -> None:
+    verifier = TokenVerifier(
+        issuer=ISSUER, audience=AUDIENCE, signing_key=lambda _token: public_jwk()
+    )
+    app = create_app(verifier, db=PostgresDatabase(None), clock=FixedClock(NOW))
+    schemas: dict[str, Any] = app.openapi()["components"]["schemas"]
+
+    assert schemas["TraitCategory"]["enum"] == [
+        "likes",
+        "dislikes",
+        "quirks",
+        "sayings",
+        "routines",
+        "inside_jokes",
+        "reactions",
+        "sensitive",
+    ]
+    assert schemas["Perspective"]["enum"] == ["self", "partner"]
+    assert schemas["TraitAction"]["enum"] == ["edit", "switch", "read"]
+    assert schemas["PersonaOut"]["required"] == [
+        "about_me",
+        "about_partner",
+        "trait_max_length",
+    ]
+    assert "action" in schemas["TraitOut"]["required"]
+    assert "add_categories" in schemas["PersonaSideOut"]["required"]

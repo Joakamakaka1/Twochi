@@ -16,6 +16,7 @@ from twochi_application.actors import UserActor
 from twochi_application.ports import DatabaseUnavailableError
 from twochi_data.affinities import PostgresAffinityRepository
 from twochi_data.events import PostgresPetEventRepository
+from twochi_data.persona import PostgresPersonaTraitRepository
 from twochi_data.pets import PostgresPetRepository
 from twochi_data.sql import (
     CONNECT_ERRORS,
@@ -35,6 +36,7 @@ class PostgresTransaction:
         self._pets = PostgresPetRepository(connection)
         self._events = PostgresPetEventRepository(connection)
         self._affinities = PostgresAffinityRepository(connection)
+        self._traits = PostgresPersonaTraitRepository(connection)
 
     @property
     def pets(self) -> PostgresPetRepository:
@@ -47,6 +49,10 @@ class PostgresTransaction:
     @property
     def affinities(self) -> PostgresAffinityRepository:
         return self._affinities
+
+    @property
+    def traits(self) -> PostgresPersonaTraitRepository:
+        return self._traits
 
 
 class PostgresDatabase:

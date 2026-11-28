@@ -16,6 +16,12 @@
   font-weight: var(--weight-strong);
 }
 
+/* A kind of the catalogue: smaller than the section's own heading. */
+.kind {
+  font-size: var(--text-md);
+  color: var(--color-ink-soft);
+}
+
 .section {
   display: flex;
   flex-direction: column;
