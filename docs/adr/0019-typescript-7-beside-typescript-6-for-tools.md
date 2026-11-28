@@ -40,7 +40,9 @@ Si algún día el lint y `tsc` discrepan (una regla que se queja de un tipo que 
 
 ### Dependabot ya no los actualiza: los vigila un job semanal
 
-Las tareas de actualización de Dependabot [ignoran las dependencias con alias `npm:`](https://github.com/dependabot/dependabot-core/pull/15070). Ninguno de los dos compiladores recibirá PR de versión ni de seguridad. Según ese mismo cambio, el grafo de dependencias sí resuelve los alias, así que las alertas deberían llegar. Está sin comprobar en este repo: tras fusionar, el SBOM del grafo (`gh api repos/{owner}/{repo}/dependency-graph/sbom`) debe listar `typescript` 7.0.2 y 6.0.3.
+Las tareas de actualización de Dependabot [ignoran las dependencias con alias `npm:`](https://github.com/dependabot/dependabot-core/pull/15070). Ninguno de los dos compiladores recibirá PR de versión ni de seguridad. Las alertas sí llegan. Para pnpm, el grafo de dependencias sale del [análisis estático del lockfile](https://docs.github.com/en/code-security/supply-chain-security/understanding-your-software-supply-chain/dependency-graph-supported-package-ecosystems), que guarda los nombres reales. Comprobado el 28 de noviembre con `gh api repos/{owner}/{repo}/dependency-graph/compare/main...two-80-typescript-7`: el grafo ve `typescript` 7.0.2 y `@typescript/typescript6` 6.0.2 en `pnpm-lock.yaml`, junto al `typescript` 6.0.3 que ya estaba, y las alertas del repo están activadas.
+
+Aun así, esto relaja un control. El job semanal de abajo lo compensa solo en parte: no ve avisos de seguridad, puede tardar unos 14 días en avisar y no abre la subida. Por eso, según el [ADR 0014](0014-game-first-care-is-v1-and-the-ai-merges.md), este cambio lo fusiona una persona.
 
 Para que no se queden atrás:
 
@@ -48,7 +50,7 @@ Para que no se queden atrás:
 - Ejecuta `just typescript-watch` (`.github/scripts/typescript_watch.py`), que compara las versiones del lockfile con npm. No necesita `pnpm install`. Mira tres paquetes: TypeScript 7, `@typescript/typescript6` y el TypeScript 6 que este resuelve dentro (`typescript@^6`, solo la línea 6). Solo cuenta una versión estable que npm siga listando (su mapa `time` conserva las retiradas) y que lleve publicada al menos los siete días de `minimumReleaseAge`, el mismo plazo que pnpm y Dependabot.
 - Si alguno está atrás, el job falla y GitHub manda un correo a quien cambió por última vez su línea `cron`, como con `backup.yml`. El fallo dice qué subir y cómo: el alias en los dos `package.json` o, para el TypeScript 6 interno, `pnpm -r update typescript`. Esto último se comprobó con pnpm 12 sobre una copia del workspace con el TS 6 interno rebajado a 6.0.2: lo sube a 6.0.3 y no toca los `package.json`.
 - Quien recibe el aviso, o el orquestador cuando atiende la tanda de Dependabot, abre la subida como cualquier PR de dependencias, con `just check` completo.
-- Si un workspace deja de instalar los alias, el job falla y pide retirar esta vigilancia.
+- Si ya ningún workspace instala los alias, el job falla y pide retirar esta vigilancia. Si solo uno vuelve a un `typescript` normal, el job no falla: Dependabot vuelve a cubrir ese workspace y el job sigue vigilando el otro.
 
 `.github/dependabot.yml` no cambia. Dependabot ya se salta los alias, y un `ignore` explícito podría tapar sus actualizaciones de seguridad si algún día empieza a entenderlos.
 
