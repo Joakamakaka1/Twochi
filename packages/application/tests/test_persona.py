@@ -12,7 +12,7 @@ from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 import pytest
-from conftest import API_URL, Couples, TestCouple
+from conftest import ADMIN_URL, API_URL, Couples, TestCouple
 
 from twochi_application.actors import UserActor
 from twochi_application.care import IdempotencyKeyReusedError, PetNotFoundError
@@ -38,6 +38,7 @@ from twochi_application.persona import (
 )
 from twochi_application.testing import FixedClock
 from twochi_data.database import PostgresDatabase
+from twochi_data.sql import connect
 from twochi_domain.ids import PetId, StyleSampleId, TraitId
 from twochi_domain.persona import (
     STYLE_SAMPLE_MAX_COUNT,
@@ -712,3 +713,56 @@ async def test_before_the_pets_are_born_there_are_no_samples(
     assert (await persona(db, alice)).style_samples == ()
     with pytest.raises(PetNotFoundError):
         await add_sample(db, alice, couple.pet_of_alice.id)
+
+
+async def test_two_samples_at_once_never_pass_the_cap(couples: Couples) -> None:
+    couple = await couples.create()
+    alice = couple.actor(couple.alice)
+    pet = couple.pet_of_alice.id
+    first_db = PostgresDatabase(API_URL, require_tls=False)
+    second_db = PostgresDatabase(API_URL, require_tls=False)
+    try:
+        for n in range(STYLE_SAMPLE_MAX_COUNT - 1):
+            await add_sample(first_db, alice, pet, content=f"mensaje {n}")
+        results = await asyncio.gather(
+            add_sample(first_db, alice, pet, content="uno"),
+            add_sample(second_db, alice, pet, content="otro"),
+            return_exceptions=True,
+        )
+        view = await persona(first_db, alice)
+    finally:
+        await first_db.close()
+        await second_db.close()
+
+    assert sorted(type(result).__name__ for result in results) == [
+        "StyleSample",
+        "StyleSamplesFullError",
+    ]
+    assert len(view.style_samples) == STYLE_SAMPLE_MAX_COUNT
+
+
+async def test_a_sample_deleted_meanwhile_is_still_deleted_without_a_404(
+    couples: Couples, db: PostgresDatabase
+) -> None:
+    couple = await couples.create()
+    alice = couple.actor(couple.alice)
+    added = await add_sample(db, alice, couple.pet_of_alice.id)
+    # The first delete holds the row: the second has read it as not deleted, and its
+    # update waits, then finds it deleted, as on a double tap or a retry in flight.
+    holder = await connect(ADMIN_URL)
+    try:
+        async with holder.transaction():
+            await holder.execute(
+                "select 1 from app.style_samples where id = $1 for update", added.id
+            )
+            pending = asyncio.ensure_future(delete_sample(db, alice, added.id))
+            await asyncio.sleep(0.5)
+            await holder.execute(
+                "update app.style_samples set deleted_at = now() where id = $1",
+                added.id,
+            )
+        await pending
+    finally:
+        await holder.close()
+
+    assert (await persona(db, alice)).style_samples == ()

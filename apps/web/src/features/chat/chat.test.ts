@@ -109,3 +109,13 @@ describe("cleaning a message", () => {
     expect(cleanMessageText("Ho\u200bla\u202e\x1b\x85\nqué tal\x00")).toBe("Hola\nqué tal");
   });
 });
+
+describe("the one rule for written text, in a message", () => {
+  it("drops every format character and keeps the lines", () => {
+    expect(cleanMessageText("a\u2060\nb\ufeff\u{e0041}")).toBe("a\nb");
+  });
+
+  it("cannot be sent with nothing to read", () => {
+    expect(draftOf("\ufe0f", MAX).canSend).toBe(false);
+  });
+});

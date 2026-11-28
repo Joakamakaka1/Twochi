@@ -1678,3 +1678,76 @@ def test_a_style_sample_with_hidden_characters_is_a_422_problem(
 
     assert response.status_code == 422
     assert response.json()["code"] == "invalid_request"
+
+
+# Every invisible character, not only the first list (TWO-63's review): format
+# characters (Cf) anywhere but the joiner of a sample, and a text with nothing to read,
+# for the traits, the chat and the style samples alike.
+INVISIBLE = pytest.mark.parametrize(
+    "content",
+    [
+        "a\u2060b",
+        "a\ufeffb",
+        "a\U000e0041b",
+        "a\u00adb",
+        "a\u180eb",
+        "\ufe0f",
+        "\u0301",
+    ],
+    ids=[
+        "word-joiner",
+        "byte-order-mark",
+        "tag",
+        "soft-hyphen",
+        "mongolian-vowel-separator",
+        "only-a-variation-selector",
+        "only-a-combining-mark",
+    ],
+)
+
+
+@INVISIBLE
+def test_a_trait_with_any_invisible_character_is_a_422_problem(
+    game: TestClient, content: str
+) -> None:
+    added = add_trait(game, token(), USER_ID, trait_body(content))
+    changed = change_trait(game, token(), USER_ID, {"content": content})
+
+    for response in (added, changed):
+        assert response.status_code == 422
+        assert response.json()["code"] == "invalid_request"
+
+
+@INVISIBLE
+def test_a_turn_with_any_invisible_character_is_a_422_problem(
+    chat: TestClient, content: str
+) -> None:
+    response = talk(chat, token(), USER_ID, say(content))
+
+    assert response.status_code == 422
+    assert response.json()["code"] == "invalid_request"
+
+
+@INVISIBLE
+def test_a_style_sample_with_any_invisible_character_is_a_422_problem(
+    game: TestClient, content: str
+) -> None:
+    response = add_sample(game, token(), USER_ID, sample_body(content))
+
+    assert response.status_code == 422
+    assert response.json()["code"] == "invalid_request"
+
+
+@pytest.mark.anyio
+async def test_emoji_with_their_variation_selectors_still_pass(
+    couples: Couples, game: TestClient
+) -> None:
+    couple = await couples.create()
+    alice = token_of(couple, couple.alice)
+    heart = "Dice «te quiero» con \u2764\ufe0f"
+
+    trait = add_trait(game, alice, couple.pet_of_alice.id, trait_body(heart))
+    sample = add_sample(game, alice, couple.pet_of_alice.id, sample_body(heart))
+
+    assert (trait.status_code, sample.status_code) == (201, 201)
+    assert trait.json()["content"] == sample.json()["content"] == heart

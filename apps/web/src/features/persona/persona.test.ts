@@ -489,7 +489,7 @@ describe("styleSamplesSection", () => {
     expect(styleSamplesSection(ALICES)).toEqual({
       add: { petId: ALI },
       samples: ALICES.style_samples,
-      count: "2 de 20",
+      count: "2 de 20 mensajes",
       full: null,
       maxLength: 300,
     });
@@ -499,7 +499,7 @@ describe("styleSamplesSection", () => {
     const section = styleSamplesSection(withMine([], samples(20)));
 
     expect(section.add).toBeNull();
-    expect(section.full).toBe("Ya tienes 20, el máximo. Borra una para añadir otra.");
+    expect(section.full).toBe("Ya tienes 20, el máximo. Borra uno para añadir otro.");
   });
 
   it("has nowhere to add until the pet is born", () => {
@@ -594,5 +594,20 @@ describe("deleting a style sample", () => {
 
     expect(sent).toEqual([{ request: "DELETE https://twochi.test/api/style-samples/s1", body: null }]);
     expect(queryClient.getQueryState(PERSONA_KEY)?.isInvalidated).toBe(true);
+  });
+});
+
+describe("the one rule for written text", () => {
+  it("drops every format character from a trait, not only the first list", () => {
+    expect(cleanTraitText("a\u2060b\ufeffc\u{e0041}d\u00ade\u180ef")).toBe("abcdef");
+  });
+
+  it("drops them from a sample too, but the joiner of its emoji", () => {
+    expect(cleanSampleText("🤷\u200d\u2640\ufe0f\u2060\ufeff")).toBe("🤷\u200d\u2640\ufe0f");
+  });
+
+  it("counts a draft with nothing to read as empty", () => {
+    expect(draftProblem("\ufe0f", 200)).toBe("Escribe el rasgo antes de guardarlo.");
+    expect(sampleDraftProblem("\u0301", 300)).toBe("Pega el mensaje antes de guardarlo.");
   });
 });
