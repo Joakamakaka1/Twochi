@@ -5,15 +5,14 @@ import { ApiError, AUTH_HEADER, createApi } from "../../shared";
 import type { Persona, PersonaTrait } from "../../shared";
 import {
   addTraitMutation,
-  categoriesFor,
   changeTraitMutation,
+  cleanTraitText,
   deleteTraitMutation,
   draftProblem,
   PERSONA_KEY,
   personaNotice,
   personaTabs,
   readPersona,
-  TRAIT_MAX_LENGTH,
 } from "./persona";
 
 const ALI = "00000000-0000-4000-8000-0000000fa11c";
@@ -26,9 +25,23 @@ function trait(overrides: Partial<PersonaTrait> & Pick<PersonaTrait, "id">): Per
     content: "Odia el cilantro",
     is_active: true,
     created_at: "2026-11-28T12:00:00Z",
+    action: "edit",
     ...overrides,
   };
 }
+
+// What the API says Alice may add on each pet: the engine decides it.
+const SELF_CATEGORIES = [
+  "likes",
+  "dislikes",
+  "quirks",
+  "sayings",
+  "routines",
+  "inside_jokes",
+  "reactions",
+  "sensitive",
+] as const;
+const PARTNER_CATEGORIES = SELF_CATEGORIES.filter((category) => category !== "sensitive");
 
 // Alice's Ficha: what she says of herself and what Bruno says of her, on Ali; what she
 // says of Bruno and what he says of himself, on Bru.
@@ -39,22 +52,33 @@ const ALICES: Persona = {
       trait({ id: "t1", category: "sayings", content: "Dice «madre mía»" }),
       trait({ id: "t2", category: "likes", content: "Le encanta la tortilla" }),
       trait({ id: "t3", category: "sensitive", content: "El trabajo los domingos" }),
-      trait({ id: "t4", perspective: "partner", category: "quirks", content: "Canta en la ducha" }),
-      trait({ id: "t5", perspective: "partner", category: "reactions", content: "Gruñe con hambre", is_active: false }),
+      trait({ id: "t4", perspective: "partner", category: "quirks", content: "Canta en la ducha", action: "switch" }),
+      trait({
+        id: "t5",
+        perspective: "partner",
+        category: "reactions",
+        content: "Gruñe con hambre",
+        is_active: false,
+        action: "switch",
+      }),
     ],
+    add_categories: [...SELF_CATEGORIES],
   },
   about_partner: {
     pet_id: BRU,
     traits: [
       trait({ id: "t6", perspective: "partner", category: "sayings", content: "«Ahora voy»", is_active: false }),
-      trait({ id: "t7", perspective: "self", category: "routines", content: "Café antes de hablar" }),
+      trait({ id: "t7", perspective: "self", category: "routines", content: "Café antes de hablar", action: "read" }),
     ],
+    add_categories: PARTNER_CATEGORIES,
   },
+  trait_max_length: 200,
 };
 
 const UNBORN: Persona = {
-  about_me: { pet_id: null, traits: [] },
-  about_partner: { pet_id: null, traits: [] },
+  about_me: { pet_id: null, traits: [], add_categories: null },
+  about_partner: { pet_id: null, traits: [], add_categories: null },
+  trait_max_length: 200,
 };
 
 interface Sent {
@@ -102,26 +126,6 @@ describe("readPersona", () => {
   });
 });
 
-describe("categoriesFor", () => {
-  it("offers every category, in order, for how you are", () => {
-    expect(categoriesFor("self")).toEqual([
-      "likes",
-      "dislikes",
-      "quirks",
-      "sayings",
-      "routines",
-      "inside_jokes",
-      "reactions",
-      "sensitive",
-    ]);
-  });
-
-  it("leaves the sensitive topics out of how you see your partner", () => {
-    expect(categoriesFor("partner")).not.toContain("sensitive");
-    expect(categoriesFor("partner")).toHaveLength(7);
-  });
-});
-
 describe("personaTabs", () => {
   const [me, partner] = personaTabs(ALICES);
 
@@ -134,7 +138,7 @@ describe("personaTabs", () => {
     const mine = me?.sections[0];
 
     expect(mine?.title).toBe("Tus rasgos");
-    expect(mine?.add).toEqual({ petId: ALI, categories: categoriesFor("self") });
+    expect(mine?.add).toEqual({ petId: ALI, categories: SELF_CATEGORIES });
     expect(mine?.groups.map((group) => [group.title, group.rows.map((row) => row.trait.id)])).toEqual([
       ["Gustos", ["t2"]],
       ["Expresiones típicas", ["t1"]],
@@ -165,7 +169,7 @@ describe("personaTabs", () => {
     const mine = partner?.sections[0];
 
     expect(mine?.title).toBe("Lo que dices de tu pareja");
-    expect(mine?.add).toEqual({ petId: BRU, categories: categoriesFor("partner") });
+    expect(mine?.add).toEqual({ petId: BRU, categories: PARTNER_CATEGORIES });
     const rows = mine?.groups.flatMap((group) => group.rows) ?? [];
     expect(rows.map((row) => [row.trait.id, row.action, row.note])).toEqual([
       ["t6", "edit", "Tu pareja lo ha desactivado"],
@@ -183,8 +187,9 @@ describe("personaTabs", () => {
 
   it("says what each empty section is waiting for", () => {
     const [emptyMe, emptyPartner] = personaTabs({
-      about_me: { pet_id: ALI, traits: [] },
-      about_partner: { pet_id: BRU, traits: [] },
+      about_me: { pet_id: ALI, traits: [], add_categories: [...SELF_CATEGORIES] },
+      about_partner: { pet_id: BRU, traits: [], add_categories: PARTNER_CATEGORIES },
+      trait_max_length: 200,
     });
 
     expect(emptyMe?.sections.map((section) => [section.groups, section.empty])).toEqual([
@@ -195,6 +200,21 @@ describe("personaTabs", () => {
       "Aún no has escrito nada de tu pareja.",
       "Tu pareja aún no ha escrito nada de sí.",
     ]);
+  });
+
+  it("does what the API says with each trait and offers what it says to add, whatever the perspective", () => {
+    const [ownTab] = personaTabs({
+      ...ALICES,
+      about_me: {
+        pet_id: ALI,
+        traits: [trait({ id: "t8", perspective: "partner", action: "read" })],
+        add_categories: ["quirks"],
+      },
+    });
+
+    const fromPartner = ownTab?.sections[1]?.groups.flatMap((group) => group.rows) ?? [];
+    expect(fromPartner.map((row) => row.action)).toEqual(["read"]);
+    expect(ownTab?.sections[0]?.add).toEqual({ petId: ALI, categories: ["quirks"] });
   });
 
   it("has nowhere to add until the pets are born", () => {
@@ -216,15 +236,26 @@ describe("personaNotice", () => {
 
 describe("draftProblem", () => {
   it("asks for something to save", () => {
-    expect(draftProblem("   ")).toBe("Escribe el rasgo antes de guardarlo.");
+    expect(draftProblem(" \n\t ", 200)).toBe("Escribe el rasgo antes de guardarlo.");
   });
 
-  it("keeps a trait to one sentence", () => {
-    expect(draftProblem("x".repeat(TRAIT_MAX_LENGTH + 1))).toBe("Un rasgo es una frase: como mucho 200 caracteres.");
+  it("keeps a trait to the length the API gives", () => {
+    expect(draftProblem("x".repeat(31), 30)).toBe("Un rasgo es una frase: como mucho 30 caracteres.");
   });
 
   it("accepts a sentence, counted without the spaces around it", () => {
-    expect(draftProblem(`  ${"x".repeat(TRAIT_MAX_LENGTH)}  `)).toBeNull();
+    expect(draftProblem(`  ${"x".repeat(30)}  `, 30)).toBeNull();
+  });
+
+  it("counts characters as the API does, not UTF-16 units", () => {
+    expect(draftProblem("😍".repeat(30), 30)).toBeNull();
+    expect(draftProblem("😍".repeat(31), 30)).not.toBeNull();
+  });
+});
+
+describe("cleanTraitText", () => {
+  it("turns a pasted text into one line, trimmed", () => {
+    expect(cleanTraitText("  Ronca\tbajito\r\ncuando\nduerme ")).toBe("Ronca bajito cuando duerme");
   });
 });
 
@@ -258,11 +289,11 @@ describe("adding a trait", () => {
   const added = trait({ id: "t9", content: "Ronca bajito" });
   const body = { category: "quirks", content: "Ronca bajito", idempotency_key: "k-1" } as const;
 
-  it("posts it on the pet, trimmed, and reads the Ficha again", async () => {
+  it("posts it on the pet, on one line and trimmed, and reads the Ficha again", async () => {
     const { api, sent } = apiAnswering(() => Response.json(added, { status: 201 }));
     const { queryClient, observer } = adding(api);
 
-    const result = await observer.mutate({ petId: ALI, body: { ...body, content: "  Ronca bajito " } });
+    const result = await observer.mutate({ petId: ALI, body: { ...body, content: "  Ronca\nbajito " } });
 
     expect(result).toEqual(added);
     expect(sent).toEqual([{ request: `POST https://twochi.test/api/pets/${ALI}/persona-traits`, body }]);
@@ -304,6 +335,15 @@ describe("changing a trait", () => {
       { request: "PATCH https://twochi.test/api/persona-traits/t2", body: { content: "Le encanta la paella" } },
     ]);
     expect(queryClient.getQueryState(PERSONA_KEY)?.isInvalidated).toBe(true);
+  });
+
+  it("sends a pasted text as one line", async () => {
+    const { api, sent } = apiAnswering(() => Response.json(trait({ id: "t2" })));
+    const { observer } = changing(api);
+
+    await observer.mutate({ traitId: "t2", body: { content: "Le encanta\nla paella" } });
+
+    expect(sent.map((each) => each.body)).toEqual([{ content: "Le encanta la paella" }]);
   });
 
   it("patches whether it is active", async () => {
