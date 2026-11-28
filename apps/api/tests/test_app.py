@@ -1406,7 +1406,10 @@ def test_the_turn_contract_names_the_emotions_and_the_clips() -> None:
         "text",
         "proposed_actions",
     ]
-    assert schemas["TurnIn"]["properties"]["text"]["maxLength"] == 1000
+    assert schemas["TurnIn"]["properties"]["text"] == {
+        "$ref": "#/components/schemas/MessageText"
+    }
+    assert schemas["MessageText"]["maxLength"] == 1000
 
 
 def test_no_route_returns_the_rendered_ficha() -> None:

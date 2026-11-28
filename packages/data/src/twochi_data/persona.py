@@ -66,6 +66,14 @@ from added t
 join app.pets p on p.id = t.pet_id
 """
 
+# Through the function scoped to the caretaker and the render (ADR 0018): the only
+# query that sees a partner's sensitive topics, and only to render the Ficha.
+_FOR_TURN = """
+select id, pet_id, represents_user_id, author_user_id, perspective, category, content,
+       is_active, created_at, deleted_at
+from app.persona_traits_for_turn($1)
+"""
+
 _EDIT = """
 update app.persona_traits set content = $2
 where id = $1 and deleted_at is null
@@ -130,6 +138,12 @@ class PostgresPersonaTraitRepository:
     async def delete(self, trait_id: TraitId, *, at: datetime) -> bool:
         """Mark a trait not deleted as deleted; False if none changed."""
         return _changed(await self._connection.execute(_DELETE, trait_id, at))
+
+    async def for_turn(self, pet_id: PetId) -> Sequence[PersonaTrait]:
+        """Every active trait of the pet, sensitive topics included, only for its
+        caretaker and only to render the Ficha for the voice (ADR 0018)."""
+        rows = await self._connection.fetch(_FOR_TURN, pet_id)
+        return tuple(_to_trait(row) for row in rows)
 
 
 def _changed(status: str) -> bool:

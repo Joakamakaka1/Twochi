@@ -1,0 +1,179 @@
+"""The chat (GLOSSARY.md, «Conversación» and «Turno»): the caretaker writes and the pet
+answers with its voice. Three short transactions, and the voice outside all of them
+(Arquitectura y convenciones, «Un caso de uso de principio a fin»)."""
+
+import asyncio
+from dataclasses import dataclass, replace
+from datetime import datetime
+
+from twochi_application.actors import UserActor
+from twochi_application.care import IdempotencyKeyReusedError, PetNotFoundError
+from twochi_application.fallbacks import FallbackReason, fallback_turn
+from twochi_application.ports import (
+    ChatMessage,
+    Clock,
+    Database,
+    MessageStatus,
+    PetVoice,
+    PetVoiceError,
+    StoredClaim,
+    Transaction,
+    VoiceFailure,
+    VoiceReply,
+    VoiceRequest,
+)
+from twochi_domain.chat import (
+    CONVERSATION_IDLE,
+    HISTORY_LIMIT,
+    TURN_BUDGET,
+    ChatMode,
+    chat_mode,
+    claim_stale,
+)
+from twochi_domain.errors import TwochiError
+from twochi_domain.ids import PetId
+from twochi_domain.persona import PetPeople, leaks_avoided_topic, render_persona
+from twochi_domain.pet import Pet, read_pet
+from twochi_domain.turn import Turn
+
+
+@dataclass(frozen=True, slots=True)
+class TakeTurn:
+    """A message to a pet; its key makes a retry never pay another answer."""
+
+    actor: UserActor
+    pet_id: PetId
+    client_message_id: str
+    text: str
+
+
+@dataclass(frozen=True, slots=True)
+class TurnResult:
+    """The pet's turn and the chat's mode. `fallback` says why the turn is a fixed
+    phrase instead of the voice's, when it is."""
+
+    turn: Turn
+    mode: ChatMode
+    fallback: FallbackReason | None = None
+
+
+class TurnInProgressError(TwochiError):
+    """A message with this key is still waiting for the pet's answer."""
+
+
+async def take_turn(
+    cmd: TakeTurn, *, db: Database, voice: PetVoice, clock: Clock
+) -> TurnResult:
+    """Answer the caretaker's message with the pet's voice, once per key.
+
+    The first transaction locks the pet, as care actions do (ADR 0009): a duplicate
+    waits there and then finds the claim. The voice answers with no transaction open,
+    and the third transaction stores its turn if the message still waits. The turn
+    never changes the pet, and its proposals are never applied (ADR 0016).
+    """
+    user = cmd.actor.user_id
+    async with db.transaction(cmd.actor) as tx:
+        now = clock.now()
+        pet = await tx.pets.lock(cmd.pet_id)
+        # The mirror (TWO-70) is not open yet: only the caretaker talks.
+        if pet is None or chat_mode(_people(pet), user) is not ChatMode.NORMAL:
+            raise PetNotFoundError
+        stored = await tx.chat.claim_of(user, cmd.client_message_id)
+        if stored is not None:
+            return await _replay(tx, stored, cmd, now=now)
+        conversation = await tx.chat.open_conversation(
+            pet.id, user, ChatMode.NORMAL, since=now - CONVERSATION_IDLE
+        ) or await tx.chat.start_conversation(pet.id, user, ChatMode.NORMAL, at=now)
+        persona = render_persona(
+            await tx.traits.for_turn(pet.id), await tx.affinities.tastes(pet.id)
+        )
+        version = await tx.persona_versions.resolve(pet.id, persona, at=now)
+        history = await tx.chat.recent(conversation, limit=HISTORY_LIMIT)
+        claim = await tx.chat.claim(
+            conversation, user, cmd.client_message_id, cmd.text, at=now
+        )
+        if claim is None:
+            # The key was taken on another pet meanwhile: not this request's to answer.
+            raise TurnInProgressError
+    request = VoiceRequest(
+        pet=read_pet(pet, now=now),
+        persona=persona,
+        history=history,
+        message=cmd.text,
+        now=now,
+    )
+    answer = await _ask(voice, request, deadline=now + TURN_BUDGET)
+    async with db.transaction(cmd.actor) as tx:
+        if isinstance(answer, FallbackReason):
+            reason = answer
+        elif leaks_avoided_topic(answer.turn.text, persona.avoided):
+            # Whatever the model said, the code never lets an avoided topic through.
+            reason = FallbackReason.AVOIDED_TOPIC
+        else:
+            # Proposals become buttons with TWO-67, filtered by the engine; none yet.
+            turn = replace(answer.turn, proposed_actions=())
+            kept = replace(answer, turn=turn)
+            if await tx.chat.complete(claim, user, kept, version, at=clock.now()):
+                return TurnResult(turn=turn, mode=ChatMode.NORMAL)
+            # Given up as lost while the voice answered: its retry got the fixed phrase.
+            return _fallback(FallbackReason.VOICE_FAILED)
+        await tx.chat.fail(claim.message_id)
+    return _fallback(reason)
+
+
+async def list_open_messages(
+    actor: UserActor, pet_id: PetId, *, db: Database, clock: Clock
+) -> tuple[ChatMessage, ...]:
+    """The messages of the caretaker's open conversation with the pet, oldest first;
+    none once it closed."""
+    user = actor.user_id
+    async with db.transaction(actor) as tx:
+        people = await tx.pets.people(pet_id)
+        if people is None or chat_mode(people, user) is not ChatMode.NORMAL:
+            raise PetNotFoundError
+        now = clock.now()
+        conversation = await tx.chat.open_conversation(
+            pet_id, user, ChatMode.NORMAL, since=now - CONVERSATION_IDLE
+        )
+        return () if conversation is None else await tx.chat.messages(conversation)
+
+
+async def _replay(
+    tx: Transaction, stored: StoredClaim, cmd: TakeTurn, *, now: datetime
+) -> TurnResult:
+    # Only the same text to the same pet is a retry of that message.
+    if (stored.pet_id, stored.text) != (cmd.pet_id, cmd.text):
+        raise IdempotencyKeyReusedError
+    if stored.status is MessageStatus.PENDING:
+        if not claim_stale(stored.created_at, now):
+            raise TurnInProgressError
+        await tx.chat.fail(stored.message_id)
+    if stored.status is MessageStatus.DONE and stored.reply is not None:
+        return TurnResult(turn=stored.reply, mode=ChatMode.NORMAL)
+    return _fallback(FallbackReason.VOICE_FAILED)
+
+
+async def _ask(
+    voice: PetVoice, request: VoiceRequest, *, deadline: datetime
+) -> VoiceReply | FallbackReason:
+    # The voice keeps to the deadline itself; the timeout is the use case's own guard.
+    try:
+        async with asyncio.timeout(TURN_BUDGET.total_seconds()):
+            return await voice.reply(request, deadline=deadline)
+    except PetVoiceError as error:
+        if error.reason is VoiceFailure.TIMED_OUT:
+            return FallbackReason.TIMED_OUT
+        return FallbackReason.VOICE_FAILED
+    except TimeoutError:
+        return FallbackReason.TIMED_OUT
+
+
+def _fallback(reason: FallbackReason) -> TurnResult:
+    return TurnResult(turn=fallback_turn(reason), mode=ChatMode.NORMAL, fallback=reason)
+
+
+def _people(pet: Pet) -> PetPeople:
+    return PetPeople(
+        represents_user_id=pet.represents_user_id,
+        caretaker_user_id=pet.caretaker_user_id,
+    )

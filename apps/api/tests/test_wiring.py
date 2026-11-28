@@ -6,8 +6,8 @@ default, so a deployment that forgets the setting never gets it: the chat answer
 
 import pytest
 from pydantic import ValidationError
-from twochi_agent.dev_voice import DevPetVoice, DevVoiceInProductionError
 
+from twochi_agent.dev_voice import DevPetVoice, DevVoiceInProductionError
 from twochi_api.wiring import ApiSettings, build_voice
 
 URL = "https://example-project.supabase.co"

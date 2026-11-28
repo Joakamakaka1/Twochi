@@ -533,6 +533,128 @@
           }
         }
       }
+    },
+    "/api/pets/{pet_id}/turns": {
+      "post": {
+        "summary": "Turn",
+        "operationId": "turn_api_pets__pet_id__turns_post",
+        "parameters": [
+          {
+            "name": "pet_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Pet Id"
+            }
+          },
+          {
+            "name": "X-Twochi-Auth",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Twochi-Auth"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TurnIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TurnOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/pets/{pet_id}/messages": {
+      "get": {
+        "summary": "Messages",
+        "operationId": "messages_api_pets__pet_id__messages_get",
+        "parameters": [
+          {
+            "name": "pet_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Pet Id"
+            }
+          },
+          {
+            "name": "X-Twochi-Auth",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Twochi-Auth"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessagesOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -561,6 +683,20 @@
         ],
         "title": "Affinity",
         "description": "How much a pet likes an item, from -2 to 2; what was never rated is neutral."
+      },
+      "Animation": {
+        "type": "string",
+        "enum": [
+          "idle",
+          "happy",
+          "sad",
+          "eat",
+          "sleep",
+          "angry",
+          "surprised"
+        ],
+        "title": "Animation",
+        "description": "The pet's clips, named as the rigged model names them. The front's type comes\nfrom this list, through the API's contract."
       },
       "CareAction": {
         "type": "string",
@@ -669,6 +805,28 @@
         ],
         "title": "CareActionOut",
         "description": "Applied with its deltas, or refused with its reason; the pet as it is now.\n\n`reaction` comes with feeding and playing; `sickness` when the action left the pet\nsick or healed it."
+      },
+      "ChatMode": {
+        "type": "string",
+        "enum": [
+          "normal",
+          "mirror"
+        ],
+        "title": "ChatMode",
+        "description": "The caretaker talks to the pet (`normal`); the person it represents tries how it\nsounds (`mirror`)."
+      },
+      "Emotion": {
+        "type": "string",
+        "enum": [
+          "happy",
+          "sad",
+          "angry",
+          "surprised",
+          "calm",
+          "sleepy"
+        ],
+        "title": "Emotion",
+        "description": "How the pet feels as it answers."
       },
       "FoodKey": {
         "type": "string",
@@ -844,6 +1002,110 @@
         ],
         "title": "HomePetOut",
         "description": "The pet the caller cares for, with the tastes they discovered: for each item they\ngave, the affinity seen the last time. Never the pet's tastes (ADR 0015)."
+      },
+      "MessageOut": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "role": {
+            "$ref": "#/components/schemas/MessageRole"
+          },
+          "text": {
+            "type": "string",
+            "title": "Text"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MessageStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "emotion": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Emotion"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "animation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Animation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "role",
+          "text",
+          "status",
+          "emotion",
+          "animation",
+          "created_at"
+        ],
+        "title": "MessageOut",
+        "description": "A message of the open conversation. `status` comes on the caller's messages;\n`emotion` and `animation` on the pet's answers."
+      },
+      "MessageRole": {
+        "type": "string",
+        "enum": [
+          "user",
+          "pet"
+        ],
+        "title": "MessageRole",
+        "description": "Who says a message: the person who talks, or the pet."
+      },
+      "MessageStatus": {
+        "type": "string",
+        "enum": [
+          "pending",
+          "done",
+          "failed"
+        ],
+        "title": "MessageStatus",
+        "description": "Where a person's message is: waiting for the voice, answered or not."
+      },
+      "MessageText": {
+        "type": "string",
+        "maxLength": 1000,
+        "minLength": 1,
+        "pattern": "^[^\\x00]+$"
+      },
+      "MessagesOut": {
+        "properties": {
+          "messages": {
+            "items": {
+              "$ref": "#/components/schemas/MessageOut"
+            },
+            "type": "array",
+            "title": "Messages"
+          }
+        },
+        "type": "object",
+        "required": [
+          "messages"
+        ],
+        "title": "MessagesOut",
+        "description": "The caller's open conversation with the pet, oldest first; empty once closed."
       },
       "Mood": {
         "type": "string",
@@ -1067,6 +1329,34 @@
           "nonce"
         ],
         "title": "PingResponse"
+      },
+      "ProposedActionOut": {
+        "properties": {
+          "action": {
+            "$ref": "#/components/schemas/CareAction"
+          },
+          "item_key": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FoodKey"
+              },
+              {
+                "$ref": "#/components/schemas/ActivityKey"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Item Key"
+          }
+        },
+        "type": "object",
+        "required": [
+          "action",
+          "item_key"
+        ],
+        "title": "ProposedActionOut",
+        "description": "A button the caretaker may tap: the care action, ready for its route."
       },
       "ReactionOut": {
         "properties": {
@@ -1370,6 +1660,64 @@
         ],
         "title": "TraitOut",
         "description": "A trait as the caller sees it, and what the engine lets them do with it: edit\nit (and delete it), switch it, or only read it."
+      },
+      "TurnIn": {
+        "properties": {
+          "client_message_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,64}$",
+            "title": "Client Message Id"
+          },
+          "text": {
+            "$ref": "#/components/schemas/MessageText"
+          }
+        },
+        "type": "object",
+        "required": [
+          "client_message_id",
+          "text"
+        ],
+        "title": "TurnIn",
+        "description": "A message to the pet; the front reuses its key when it retries that message."
+      },
+      "TurnOut": {
+        "properties": {
+          "emotion": {
+            "$ref": "#/components/schemas/Emotion"
+          },
+          "animation": {
+            "$ref": "#/components/schemas/Animation"
+          },
+          "text": {
+            "type": "string",
+            "title": "Text"
+          },
+          "proposed_actions": {
+            "items": {
+              "$ref": "#/components/schemas/ProposedActionOut"
+            },
+            "type": "array",
+            "title": "Proposed Actions"
+          },
+          "mode": {
+            "$ref": "#/components/schemas/ChatMode"
+          },
+          "fallback": {
+            "type": "boolean",
+            "title": "Fallback"
+          }
+        },
+        "type": "object",
+        "required": [
+          "emotion",
+          "animation",
+          "text",
+          "proposed_actions",
+          "mode",
+          "fallback"
+        ],
+        "title": "TurnOut",
+        "description": "The pet's turn, in the contract's order, and the chat's mode. `fallback` is true\nwhen the pet answers with a fixed phrase instead of its voice."
       },
       "ValidationError": {
         "properties": {

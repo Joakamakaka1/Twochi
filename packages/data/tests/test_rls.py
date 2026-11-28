@@ -87,7 +87,7 @@ async def add_chat(couples: Couples, couple: TestCouple) -> UUID:
         "with version as ("
         "  insert into app.persona_versions "
         "    (couple_id, pet_id, version, rendered, content_hash) "
-        "  values ($1, $2, 1, '# Ficha', 'hash') returning id"
+        "  values ($1, $2, 1, '# Ficha', repeat('a', 64)) returning id"
         "), conversation as ("
         "  insert into app.conversations (couple_id, pet_id, user_id, mode) "
         "  values ($1, $2, $3, 'normal') returning id"
@@ -424,7 +424,7 @@ async def test_the_engine_updates_only_the_state_it_owns(table: str) -> None:
             "select column_name::text as name from information_schema.columns "
             "where table_schema = 'app' and table_name = $1 "
             "and has_column_privilege('authenticated', "
-            "  format('app.%I', table_name), column_name, 'UPDATE')",
+            "  format('%I.%I', table_schema, table_name), column_name, 'UPDATE')",
             table,
         )
     finally:
@@ -884,7 +884,7 @@ async def test_no_token_reads_the_rendered_ficha(couples: Couples) -> None:
 VERSION = """
 with added as (
   insert into app.persona_versions (couple_id, pet_id, version, rendered, content_hash)
-  values ($1, $2, 7, '# Ficha', 'other') returning id
+  values ($1, $2, 7, '# Ficha', repeat('b', 64)) returning id
 )
 select count(*) as value from added
 """
