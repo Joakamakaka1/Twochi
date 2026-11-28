@@ -364,7 +364,11 @@ def load(event_path: Path, changed_path: Path) -> PullRequest:
         base = cast("dict[str, Any]", pull.get("base") or {}).get("sha")
         head = cast("dict[str, Any]", pull.get("head") or {}).get("sha")
         if not base or not head:
-            raise CommitsUnavailableError("the event names no base and head commits")
+            # Locally, a branch older than TWO-58 runs a check-pr-body that sends none.
+            raise CommitsUnavailableError(
+                "the event names no base and head commits (locally, bring main into "
+                "the branch to update check-pr-body)"
+            )
         commits = read_commits(str(base), str(head))
     return PullRequest(
         title=title,
