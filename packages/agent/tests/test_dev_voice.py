@@ -5,8 +5,8 @@ from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 import pytest
-from twochi_agent.dev_voice import DevPetVoice
 
+from twochi_agent.dev_voice import DevPetVoice
 from twochi_application.ports import HistoryLine, MessageRole, VoiceRequest
 from twochi_domain.ids import CoupleId, PetId, UserId
 from twochi_domain.needs import Need, NeedState
