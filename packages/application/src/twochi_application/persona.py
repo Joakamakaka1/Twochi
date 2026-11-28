@@ -11,13 +11,25 @@ from twochi_domain.errors import TwochiError
 from twochi_domain.ids import PetId, TraitId
 from twochi_domain.persona import (
     PersonaTrait,
+    Perspective,
+    TraitAction,
     TraitCategory,
+    categories_for,
     category_allowed,
     may_edit,
     may_switch,
     perspective_of,
+    trait_action,
     visible_to,
 )
+
+
+@dataclass(frozen=True, slots=True)
+class SeenTrait:
+    """A trait and what the actor may do with it, as the engine decides."""
+
+    trait: PersonaTrait
+    action: TraitAction
 
 
 @dataclass(frozen=True, slots=True)
@@ -25,10 +37,13 @@ class PersonaSide:
     """The traits about one person, as the actor sees them, in the order written.
 
     `pet_id` is the pet that represents that person: None until it is born.
+    `add_categories` are the categories the actor may write on it, or None while there
+    is no pet to write on.
     """
 
     pet_id: PetId | None
-    traits: Sequence[PersonaTrait]
+    traits: Sequence[SeenTrait]
+    add_categories: tuple[TraitCategory, ...] | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -94,25 +109,37 @@ async def get_persona(actor: UserActor, *, db: Database) -> PersonaView:
         about_me = await tx.traits.about(mine) if mine is not None else ()
         about_partner = await tx.traits.about(partners) if partners is not None else ()
     return PersonaView(
-        about_me=PersonaSide(mine, _visible(about_me, actor)),
-        about_partner=PersonaSide(partners, _visible(about_partner, actor)),
+        about_me=_side(mine, about_me, Perspective.SELF, actor),
+        about_partner=_side(partners, about_partner, Perspective.PARTNER, actor),
     )
 
 
-def _visible(
-    traits: Sequence[PersonaTrait], actor: UserActor
-) -> tuple[PersonaTrait, ...]:
+def _side(
+    pet_id: PetId | None,
+    traits: Sequence[PersonaTrait],
+    perspective: Perspective,
+    actor: UserActor,
+) -> PersonaSide:
     # RLS already hides a partner's sensitive topics; the domain's rule says it again.
-    return tuple(trait for trait in traits if visible_to(trait, actor.user_id))
+    seen = tuple(
+        _seen_by(trait, actor) for trait in traits if visible_to(trait, actor.user_id)
+    )
+    categories = None if pet_id is None else categories_for(perspective)
+    return PersonaSide(pet_id=pet_id, traits=seen, add_categories=categories)
+
+
+def _seen_by(trait: PersonaTrait, actor: UserActor) -> SeenTrait:
+    return SeenTrait(trait=trait, action=trait_action(trait, actor.user_id))
 
 
 async def add_persona_trait(
     cmd: AddPersonaTrait, *, db: Database, clock: Clock
-) -> PersonaTrait:
+) -> SeenTrait:
     """Add a trait once per key, with the perspective the actor has on the pet.
 
-    A retry with the key returns the trait it added, as it is now. The key used for
-    another pet or category is refused, as for care actions.
+    A retry with the key returns the trait it added. The key is refused, as for care
+    actions, when it already named another trait: another pet, category or content,
+    or one since deleted.
     """
     author = cmd.actor.user_id
     async with db.transaction(cmd.actor) as tx:
@@ -133,16 +160,19 @@ async def add_persona_trait(
             new, at=clock.now(), idempotency_key=cmd.idempotency_key
         )
         if added is not None:
-            return added
+            return _seen_by(added, cmd.actor)
         stored = await tx.traits.by_key(author, cmd.idempotency_key)
-    if stored is None or (stored.pet_id, stored.category) != (cmd.pet_id, cmd.category):
+    if (
+        stored is None
+        or stored.deleted_at is not None
+        or (stored.pet_id, stored.category, stored.content)
+        != (cmd.pet_id, cmd.category, cmd.content)
+    ):
         raise IdempotencyKeyReusedError
-    return stored
+    return _seen_by(stored, cmd.actor)
 
 
-async def change_persona_trait(
-    cmd: ChangePersonaTrait, *, db: Database
-) -> PersonaTrait:
+async def change_persona_trait(cmd: ChangePersonaTrait, *, db: Database) -> SeenTrait:
     """Edit a trait's content, if the actor wrote it, or switch it, if it is about the
     actor and their partner wrote it. Each change writes only its own column."""
     user = cmd.actor.user_id
@@ -160,7 +190,7 @@ async def change_persona_trait(
             if not await tx.traits.switch(trait.id, active=cmd.is_active):
                 raise TraitNotFoundError
             trait = replace(trait, is_active=cmd.is_active)
-    return trait
+    return _seen_by(trait, cmd.actor)
 
 
 async def delete_persona_trait(
