@@ -211,7 +211,8 @@ describe("personaTabs", () => {
     const [emptyMe, emptyPartner] = personaTabs({
       about_me: { pet_id: ALI, traits: [], add_categories: [...SELF_CATEGORIES] },
       about_partner: { pet_id: BRU, traits: [], add_categories: PARTNER_CATEGORIES },
-      trait_max_length: 200,
+      style_samples: [],
+      ...LIMITS,
     });
 
     expect(emptyMe?.sections.map((section) => [section.groups, section.empty])).toEqual([

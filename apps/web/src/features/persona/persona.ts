@@ -4,11 +4,13 @@ import type { MutationKey, QueryClient } from "@tanstack/react-query";
 import { apiError, isStillWanted, LeftBehindError, retryApiRead, retryApiWrite, texts } from "../../shared";
 import type {
   ApiClient,
+  NewStyleSampleBody,
   NewTraitBody,
   Persona,
   PersonaSide,
   PersonaTrait,
   Perspective,
+  StyleSample,
   TraitAction,
   TraitCategory,
   TraitChange,
@@ -221,5 +223,113 @@ export function changeTraitMutation(api: ApiClient, queryClient: QueryClient) {
 export function deleteTraitMutation(api: ApiClient, queryClient: QueryClient) {
   return personaWrite(queryClient, ["persona", "delete"], (deletion: TraitDeletion) =>
     sendTraitDeletion(api, deletion),
+  );
+}
+
+// Style samples (GLOSSARY.md, «Muestra de estilo»): real messages of one's own, which
+// only their author sees, and what the Ficha still needs for a good voice (TWO-63).
+
+export interface VoiceMissing {
+  done: boolean;
+  // One line for each thing still missing, or what the Ficha says once nothing is.
+  lines: string[];
+}
+
+/**
+ * What is missing for the pet to sound like its person: traits of one's own that are
+ * not sensitive topics, and style samples, against what the API recommends. Nothing
+ * until the pet is born.
+ */
+export function missingForVoice(persona: Persona): VoiceMissing | null {
+  if (persona.about_me.pet_id === null) return null;
+  const ownTraits = persona.about_me.traits.filter(
+    (trait) => trait.perspective === "self" && trait.action === "edit" && trait.category !== "sensitive",
+  ).length;
+  const traitsLeft = persona.own_traits_recommended - ownTraits;
+  const samplesLeft = persona.style_samples_recommended - persona.style_samples.length;
+  const lines = [
+    ...(traitsLeft > 0 ? [texts.persona.missing.traits(traitsLeft)] : []),
+    ...(samplesLeft > 0 ? [texts.persona.missing.samples(samplesLeft)] : []),
+  ];
+  return lines.length === 0 ? { done: true, lines: [texts.persona.missing.done] } : { done: false, lines };
+}
+
+export interface SampleSection {
+  // Where «añadir» writes; null before the pet is born or once there is no room.
+  add: { petId: string } | null;
+  samples: StyleSample[];
+  count: string;
+  // Why there is nowhere to add, once it holds as many as fit; else null.
+  full: string | null;
+  maxLength: number;
+}
+
+/** The caller's own style samples, in the order pasted, and whether another fits. */
+export function styleSamplesSection(persona: Persona): SampleSection {
+  const petId = persona.about_me.pet_id;
+  const max = persona.style_sample_max_count;
+  const full = persona.style_samples.length >= max;
+  return {
+    add: petId === null || full ? null : { petId },
+    samples: persona.style_samples,
+    count: texts.persona.samples.count(persona.style_samples.length, max),
+    full: petId !== null && full ? texts.persona.samples.full(max) : null,
+    maxLength: persona.style_sample_max_length,
+  };
+}
+
+// As HIDDEN, but keeping the zero-width joiner (U+200D), which joins the parts of many
+// emoji: the API takes it in a sample (apps/api, StyleSampleContent).
+// eslint-disable-next-line no-control-regex -- matching control characters is the point
+const HIDDEN_IN_SAMPLE = /[\u0000-\u001f\u007f-\u009f\u200b\u200c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
+// Something to read besides joiners and spaces.
+const VISIBLE = /[^\s\u200d]/u;
+
+/** A pasted message as it is sent: on one line, without invisible characters, trimmed. */
+export function cleanSampleText(text: string): string {
+  return text.replace(LINE_BREAKS, " ").replace(HIDDEN_IN_SAMPLE, "").trim();
+}
+
+/** Why a sample cannot be saved yet, or null: counted in characters, as the API counts. */
+export function sampleDraftProblem(text: string, maxLength: number): string | null {
+  const clean = cleanSampleText(text);
+  if (!VISIBLE.test(clean)) return texts.persona.samples.draftProblems.empty;
+  if (Array.from(clean).length > maxLength) return texts.persona.samples.draftProblems.too_long(maxLength);
+  return null;
+}
+
+/** A sample to add on the pet that represents the caller; its key goes with every retry. */
+export interface NewSample {
+  petId: string;
+  body: NewStyleSampleBody;
+}
+
+export interface SampleDeletion {
+  sampleId: string;
+}
+
+export async function sendNewStyleSample(api: ApiClient, { petId, body }: NewSample): Promise<StyleSample> {
+  const { data, error, response } = await api.POST("/api/pets/{pet_id}/style-samples", {
+    params: { path: { pet_id: petId } },
+    body: { ...body, content: cleanSampleText(body.content) },
+  });
+  if (data === undefined) throw apiError(response.status, error);
+  return data;
+}
+
+export async function sendStyleSampleDeletion(api: ApiClient, { sampleId }: SampleDeletion): Promise<void> {
+  const { error, response } = await api.DELETE("/api/style-samples/{sample_id}", {
+    params: { path: { sample_id: sampleId } },
+  });
+  if (!response.ok) throw apiError(response.status, error);
+}
+
+export function addSampleMutation(api: ApiClient, queryClient: QueryClient) {
+  return personaWrite(queryClient, ["persona", "addSample"], (sample: NewSample) => sendNewStyleSample(api, sample));
+}
+
+export function deleteSampleMutation(api: ApiClient, queryClient: QueryClient) {
+  return personaWrite(queryClient, ["persona", "deleteSample"], (deletion: SampleDeletion) =>
+    sendStyleSampleDeletion(api, deletion),
   );
 }
