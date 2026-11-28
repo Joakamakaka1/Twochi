@@ -1,9 +1,10 @@
 """`just check-pr-body`: a draft PR body judged as CI's `flujo` will judge it (TWO-26).
 
 It hands `flujo` what the CI job hands it: the changed files as `git diff --name-only
---no-renames -z` writes them, against the PR's base, and an event file with the title
-and the body. It runs the base's copy of flujo.py, as CI does, and this checkout's only
-while the base has none. So neither flujo.py nor CI change.
+--no-renames -z` writes them, against the PR's base, an event file with the title, the
+body and the base and head commits, and the checkout as its directory, so it can read
+the PR's commits (TWO-58). It runs the base's copy of flujo.py, as CI does, and this
+checkout's only while the base has none. So neither flujo.py nor CI change.
 
 The base is a branch on origin: main, or the branch below for a stacked PR (`--base`).
 It is fetched first, so the verdict is against the base CI will see; without the
@@ -19,7 +20,6 @@ Usage: python check_pr_body.py BODY_FILE [TITLE] [--base BRANCH]
 
 import argparse
 import json
-import os
 import shutil
 import subprocess
 import sys
@@ -94,12 +94,21 @@ def run(
         repo, "diff", "--name-only", "--no-renames", "-z", f"{tracked}...HEAD"
     )
     flujo = _flujo_source(repo, tracked)
+    # As in CI's event: the base branch's tip and the PR's head, for the commits.
+    base_sha = _git(repo, "rev-parse", tracked).decode("utf-8").strip()
+    head_sha = _git(repo, "rev-parse", "HEAD").decode("utf-8").strip()
     sys.stdout.write(f"Title: {title}\n")
 
     with tempfile.TemporaryDirectory() as temp:
         folder = Path(temp)
         event = {
-            "pull_request": {"title": title, "body": body, "user": {"login": AUTHOR}}
+            "pull_request": {
+                "title": title,
+                "body": body,
+                "user": {"login": AUTHOR},
+                "base": {"sha": base_sha},
+                "head": {"sha": head_sha},
+            }
         }
         (folder / "event.json").write_text(json.dumps(event), encoding="utf-8")
         (folder / "changed.bin").write_bytes(changed)
@@ -112,7 +121,9 @@ def run(
                 str(folder / "flujo.py"),
                 str(folder / "changed.bin"),
             ],
-            env=os.environ | {"GITHUB_EVENT_PATH": str(folder / "event.json")},
+            # flujo reads the commits with git in its cwd, the checkout, as in CI.
+            cwd=repo,
+            env=git_environment() | {"GITHUB_EVENT_PATH": str(folder / "event.json")},
             capture_output=True,
             text=True,
             encoding="utf-8",
