@@ -36,7 +36,7 @@ Riesgo aceptado: un test debilitado dentro de un ticket que sí declara el cambi
 
 ### Identidad propia del agente
 
-El agente actúa en GitHub como una GitHub App propia, con permisos de contenidos, pull requests, checks y workflows, sin Administration. Con Workflows puede empujar ramas que cambian `.github/workflows/`; su fusión espera a la persona porque están en la lista de controles. Riesgo aceptado: un workflow de una rama corre antes de la revisión con los secretos del repositorio que no protege un entorno.
+El agente actúa en GitHub como una GitHub App propia, con permisos de contenidos y pull requests, sin Workflows, Checks ni Administration. Sin Workflows no puede crear ni cambiar un workflow: si pudiera, un workflow de una rama sin PR podría pintar en verde el check obligatorio sobre el commit de otro PR, porque GitHub lo firma igual como GitHub Actions y una cuenta personal no tiene reglas por ruta. Los PR que tocan `.github/workflows/` los prepara el agente en una rama local y la persona los empuja con un token de un solo uso, en la misma entrada en que los aprueba. La App se instala solo en los repositorios que ya tienen su puerta.
 
 Cuando la App funcione, la sesión de `gh` del dueño se cierra en la máquina donde trabajan los agentes. La persona administra el repositorio, el ruleset y sus aprobaciones desde la web.
 
