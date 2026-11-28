@@ -94,6 +94,18 @@ describe("the stage driver", () => {
     expect(scene.played).toEqual(["idle", "happy", "angry"]);
   });
 
+  it("performs a turn's clip as a reaction, and goes back to rest after it", () => {
+    const scene = fakeScene();
+    const driver = createStageDriver();
+    driver.attach(scene);
+    driver.rest("idle");
+
+    driver.perform("surprised");
+    expect(scene.played).toEqual(["idle", "surprised"]);
+    vi.advanceTimersByTime(REACTION_MS);
+    expect(scene.played).toEqual(["idle", "surprised", "idle"]);
+  });
+
   it("does not go back to rest once stopped", () => {
     const scene = fakeScene();
     const driver = createStageDriver();

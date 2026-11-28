@@ -47,14 +47,20 @@ class HomeOut(BaseModel):
     """The pet the caller cares for, or null until both people have arrived."""
 
     pet: HomePetOut | None
+    # Whether the chat answers: false while the API runs without a voice, as in
+    # production before the real one (TWO-65). Casa shows no way into it then.
+    chat_available: bool = False
 
 
-def home_out(home: Home) -> HomeOut:
+def home_out(home: Home, *, chat_available: bool) -> HomeOut:
     """Map the use case's result to the response."""
     if home.pet is None:
-        return HomeOut(pet=None)
+        return HomeOut(pet=None, chat_available=chat_available)
     pet = pet_out(home.pet)
-    return HomeOut(pet=HomePetOut(**dict(pet), discovered=dict(home.discovered)))
+    return HomeOut(
+        pet=HomePetOut(**dict(pet), discovered=dict(home.discovered)),
+        chat_available=chat_available,
+    )
 
 
 def pet_out(reading: PetReading) -> PetOut:

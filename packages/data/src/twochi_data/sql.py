@@ -128,6 +128,11 @@ def text_at(row: Row, key: str) -> str:
     return _typed(row, key, str)
 
 
+def optional_text_at(row: Row, key: str) -> str | None:
+    """A nullable `text` column."""
+    return None if row[key] is None else text_at(row, key)
+
+
 def int_at(row: Row, key: str) -> int:
     """An integer column, such as a `count(*)`."""
     return _typed(row, key, int)

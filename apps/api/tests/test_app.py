@@ -16,9 +16,11 @@ from jwt.algorithms import ECAlgorithm
 
 from twochi_api.app import create_app
 from twochi_api.auth import TokenVerifier
-from twochi_application.testing import FixedClock
+from twochi_application.ports import PetVoice
+from twochi_application.testing import FakePetVoice, FixedClock
 from twochi_data.database import PostgresDatabase
 from twochi_domain.needs import Need
+from twochi_domain.turn import Animation, Emotion, Turn
 
 ISSUER = "https://example-project.supabase.co/auth/v1"
 AUDIENCE = "authenticated"
@@ -62,13 +64,17 @@ NOW = datetime(2026, 11, 22, 12, 0, tzinfo=UTC)
 
 
 def app_with(
-    lookup: Callable[[str], jwt.PyJWK], *, database_url: str | None = API_URL
+    lookup: Callable[[str], jwt.PyJWK],
+    *,
+    database_url: str | None = API_URL,
+    voice: PetVoice | None = None,
 ) -> TestClient:
     verifier = TokenVerifier(issuer=ISSUER, audience=AUDIENCE, signing_key=lookup)
     app = create_app(
         verifier,
         db=PostgresDatabase(database_url, require_tls=False),
         clock=FixedClock(NOW),
+        voice=voice,
     )
     # Unexpected errors must still answer with a problem, so they are not re-raised.
     return TestClient(app, raise_server_exceptions=False)
@@ -273,7 +279,7 @@ async def test_home_has_no_pet_until_both_people_arrive(
     response = home(game, token_of(couple, couple.bruno))
 
     assert response.status_code == 200
-    assert response.json() == {"pet": None}
+    assert response.json() == {"pet": None, "chat_available": False}
 
 
 def test_home_needs_a_token(game: TestClient) -> None:
@@ -320,7 +326,7 @@ async def test_home_never_shows_another_couples_pet(
     response = home(game, forged_mix)
 
     assert response.status_code == 200
-    assert response.json() == {"pet": None}
+    assert response.json() == {"pet": None, "chat_available": False}
 
 
 def collections_of(paths: Iterable[str]) -> set[str]:
@@ -342,6 +348,7 @@ def test_every_api_collection_is_a_plural_noun() -> None:
     singular = {c for c in collections if not c.endswith("s")} - singular_allowed
 
     assert {"homes", "pets", "tastes", "personas", "persona-traits"} <= collections
+    assert {"/api/pets/{pet_id}/turns", "/api/pets/{pet_id}/messages"} <= set(paths)
     assert singular == set()
 
 
@@ -1179,3 +1186,281 @@ def test_the_ficha_contract_names_the_categories_and_perspectives() -> None:
     ]
     assert "action" in schemas["TraitOut"]["required"]
     assert "add_categories" in schemas["PersonaSideOut"]["required"]
+
+
+# The chat (TWO-64): one turn in JSON and the open conversation's messages.
+
+HELLO = Turn(Emotion.HAPPY, Animation.HAPPY, "¡Hola! ¿Me has traído tortilla?")
+
+
+@pytest.fixture
+def chat() -> Iterator[TestClient]:
+    with app_with(lambda _token: public_jwk(), voice=FakePetVoice(HELLO)) as client:
+        yield client
+
+
+def talk(client: TestClient, auth: str | None, pet_id: object, body: object) -> Any:
+    headers = {} if auth is None else {"X-Twochi-Auth": auth}
+    return client.post(f"/api/pets/{pet_id}/turns", json=body, headers=headers)
+
+
+def open_messages(client: TestClient, auth: str | None, pet_id: object) -> Any:
+    headers = {} if auth is None else {"X-Twochi-Auth": auth}
+    return client.get(f"/api/pets/{pet_id}/messages", headers=headers)
+
+
+def say(text: str = "Hola, ¿qué tal?", key: str = "m-1") -> dict[str, str]:
+    return {"client_message_id": key, "text": text}
+
+
+@pytest.mark.anyio
+async def test_a_turn_answers_with_the_pets_turn_and_the_mode(
+    couples: Couples, chat: TestClient
+) -> None:
+    couple = await couples.create()
+
+    response = talk(chat, token_of(couple, couple.bruno), couple.pet_of_alice.id, say())
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "emotion": "happy",
+        "animation": "happy",
+        "text": HELLO.text,
+        "proposed_actions": [],
+        "mode": "normal",
+        "fallback": False,
+    }
+
+
+@pytest.mark.anyio
+async def test_the_open_conversation_lists_its_messages(
+    couples: Couples, chat: TestClient
+) -> None:
+    couple = await couples.create()
+    auth = token_of(couple, couple.bruno)
+    talk(chat, auth, couple.pet_of_alice.id, say("  Hola  "))
+
+    response = open_messages(chat, auth, couple.pet_of_alice.id)
+
+    assert response.status_code == 200
+    assert response.json()["message_max_length"] == 1000
+    listed = response.json()["messages"]
+    assert [(m["role"], m["text"], m["status"]) for m in listed] == [
+        ("user", "Hola", "done"),
+        ("pet", HELLO.text, None),
+    ]
+    assert listed[1]["animation"] == "happy"
+    assert listed[1]["emotion"] == "happy"
+    assert set(listed[0]) == {
+        "id",
+        "role",
+        "text",
+        "status",
+        "emotion",
+        "animation",
+        "created_at",
+    }
+
+
+@pytest.mark.anyio
+async def test_only_the_caretaker_has_the_chat_and_the_rest_get_a_404(
+    couples: Couples, chat: TestClient
+) -> None:
+    ours = await couples.create()
+    theirs = await couples.create()
+    pet = ours.pet_of_alice.id
+
+    for auth in (token_of(ours, ours.alice), token_of(theirs, theirs.bruno)):
+        for response in (talk(chat, auth, pet, say()), open_messages(chat, auth, pet)):
+            assert response.status_code == 404
+            assert response.json()["code"] == "not_found"
+
+
+@pytest.mark.anyio
+async def test_a_message_still_in_flight_is_a_409_problem(
+    couples: Couples, chat: TestClient
+) -> None:
+    couple = await couples.create()
+    await couples.admin.execute(
+        "with conversation as ("
+        "  insert into app.conversations (couple_id, pet_id, user_id, mode, "
+        "    started_at, last_message_at) "
+        "  values ($1, $2, $3, 'normal', $4, $4) returning id"
+        ") insert into app.messages (couple_id, conversation_id, user_id, role, "
+        "  content, status, client_message_id, created_at) "
+        "select $1, id, $3, 'user', 'Hola, ¿qué tal?', 'pending', 'm-1', $4 "
+        "from conversation",
+        couple.id,
+        couple.pet_of_alice.id,
+        couple.bruno,
+        NOW,
+    )
+
+    response = talk(chat, token_of(couple, couple.bruno), couple.pet_of_alice.id, say())
+
+    assert response.status_code == 409
+    assert response.headers["content-type"] == "application/problem+json"
+    assert response.json()["code"] == "turn_in_progress"
+
+
+@pytest.mark.anyio
+async def test_a_key_reused_for_another_text_is_a_422_problem(
+    couples: Couples, chat: TestClient
+) -> None:
+    couple = await couples.create()
+    auth = token_of(couple, couple.bruno)
+    talk(chat, auth, couple.pet_of_alice.id, say("Hola"))
+
+    response = talk(chat, auth, couple.pet_of_alice.id, say("Adiós"))
+
+    assert response.status_code == 422
+    assert response.json()["code"] == "idempotency_key_reused"
+
+
+def test_a_message_over_a_thousand_characters_is_its_own_problem(
+    chat: TestClient,
+) -> None:
+    response = talk(chat, token(), USER_ID, say("a" * 1001))
+
+    assert response.status_code == 422
+    assert response.headers["content-type"] == "application/problem+json"
+    assert response.json()["code"] == "message_too_long"
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        say(""),
+        say("   "),
+        say("Hola\x00"),
+        say("Hola\u200b"),
+        say("Hola\u202e"),
+        say("Hola\x1b"),
+        # Inside: at the end, strip() would take it as space before the pattern looks.
+        say("Ho\x85la"),
+        say(key="no spaces"),
+        {"text": "Hola"},
+        {"client_message_id": "m-1"},
+    ],
+    ids=[
+        "empty",
+        "blank",
+        "nul",
+        "zero-width",
+        "direction",
+        "c0",
+        "c1",
+        "bad-key",
+        "no-key",
+        "no-text",
+    ],
+)
+def test_an_invalid_turn_is_a_422_problem(chat: TestClient, body: object) -> None:
+    response = talk(chat, token(), USER_ID, body)
+
+    assert response.status_code == 422
+    assert response.json()["code"] == "invalid_request"
+
+
+def test_without_a_voice_the_chat_is_unavailable(game: TestClient) -> None:
+    response = talk(game, token(), USER_ID, say())
+
+    assert response.status_code == 503
+    assert response.json()["code"] == "chat_unavailable"
+
+
+def post_turn(client: TestClient, auth: str | None) -> Any:
+    return talk(client, auth, USER_ID, say())
+
+
+def get_messages(client: TestClient, auth: str | None) -> Any:
+    return open_messages(client, auth, USER_ID)
+
+
+CHAT_ROUTES = pytest.mark.parametrize(
+    "call", [post_turn, get_messages], ids=["turns", "messages"]
+)
+
+
+@CHAT_ROUTES
+def test_the_chat_needs_a_token(chat: TestClient, call: Callable[..., Any]) -> None:
+    response = call(chat, None)
+
+    assert response.status_code == 401
+    assert response.json()["code"] == "unauthenticated"
+
+
+@CHAT_ROUTES
+def test_the_chat_needs_the_second_factor(
+    chat: TestClient, call: Callable[..., Any]
+) -> None:
+    response = call(chat, token(aal="aal1"))
+
+    assert response.status_code == 403
+    assert response.json()["code"] == "mfa_required"
+
+
+def test_the_turn_contract_names_the_emotions_and_the_clips() -> None:
+    verifier = TokenVerifier(
+        issuer=ISSUER, audience=AUDIENCE, signing_key=lambda _token: public_jwk()
+    )
+    app = create_app(verifier, db=PostgresDatabase(None), clock=FixedClock(NOW))
+    schemas: dict[str, Any] = app.openapi()["components"]["schemas"]
+
+    assert schemas["Emotion"]["enum"] == [e.value for e in Emotion]
+    assert schemas["Animation"]["enum"] == [
+        "idle",
+        "happy",
+        "sad",
+        "eat",
+        "sleep",
+        "angry",
+        "surprised",
+    ]
+    assert schemas["TurnOut"]["required"][:4] == [
+        "emotion",
+        "animation",
+        "text",
+        "proposed_actions",
+    ]
+    assert schemas["TurnIn"]["properties"]["text"] == {
+        "$ref": "#/components/schemas/MessageText"
+    }
+    assert schemas["MessageText"]["maxLength"] == 1000
+
+
+def test_no_route_returns_the_rendered_ficha() -> None:
+    verifier = TokenVerifier(
+        issuer=ISSUER, audience=AUDIENCE, signing_key=lambda _token: public_jwk()
+    )
+    app = create_app(verifier, db=PostgresDatabase(None), clock=FixedClock(NOW))
+    document = json.dumps(app.openapi())
+
+    assert "rendered" not in document
+    assert "persona_version" not in document
+
+
+@pytest.mark.anyio
+async def test_casa_says_whether_the_chat_answers(
+    couples: Couples, chat: TestClient, game: TestClient
+) -> None:
+    couple = await couples.create()
+    auth = token_of(couple, couple.bruno)
+
+    assert home(chat, auth).json()["chat_available"] is True
+    assert home(game, auth).json()["chat_available"] is False
+
+
+@pytest.mark.anyio
+async def test_a_message_of_exactly_a_thousand_characters_goes_through(
+    couples: Couples, chat: TestClient
+) -> None:
+    couple = await couples.create()
+    # 998 + the line break + "b": exactly 1000 once trimmed.
+    text = "  " + "a" * 998 + "\nb  "
+
+    response = talk(
+        chat, token_of(couple, couple.bruno), couple.pet_of_alice.id, say(text)
+    )
+
+    assert response.status_code == 200

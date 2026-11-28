@@ -7,9 +7,10 @@ import type { StageDriver } from "./stageDriver";
 
 /**
  * The pet's stage: it plays the rest that fits the pet on the scene given to `attach`
- * (a callback ref), `react` plays the reaction to a care result and `tickle` a giggle.
+ * (a callback ref), `react` plays the reaction to a care result, `tickle` a giggle and
+ * `perform` a chat turn's clip.
  */
-export function usePetStage(pet: Pick<Pet, "mood" | "asleep">): Pick<StageDriver, "attach" | "react" | "tickle"> {
+export function usePetStage(pet: Pick<Pet, "mood" | "asleep">): Pick<StageDriver, "attach" | "react" | "tickle" | "perform"> {
   const [driver] = useState(createStageDriver);
   const rest = restAnimation(pet);
   useEffect(() => {

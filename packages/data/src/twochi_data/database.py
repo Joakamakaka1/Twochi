@@ -15,6 +15,7 @@ from contextlib import asynccontextmanager
 from twochi_application.actors import UserActor
 from twochi_application.ports import DatabaseUnavailableError
 from twochi_data.affinities import PostgresAffinityRepository
+from twochi_data.chat import PostgresChatRepository, PostgresPersonaVersionRepository
 from twochi_data.events import PostgresPetEventRepository
 from twochi_data.persona import PostgresPersonaTraitRepository
 from twochi_data.pets import PostgresPetRepository
@@ -37,6 +38,8 @@ class PostgresTransaction:
         self._events = PostgresPetEventRepository(connection)
         self._affinities = PostgresAffinityRepository(connection)
         self._traits = PostgresPersonaTraitRepository(connection)
+        self._persona_versions = PostgresPersonaVersionRepository(connection)
+        self._chat = PostgresChatRepository(connection)
 
     @property
     def pets(self) -> PostgresPetRepository:
@@ -53,6 +56,14 @@ class PostgresTransaction:
     @property
     def traits(self) -> PostgresPersonaTraitRepository:
         return self._traits
+
+    @property
+    def persona_versions(self) -> PostgresPersonaVersionRepository:
+        return self._persona_versions
+
+    @property
+    def chat(self) -> PostgresChatRepository:
+        return self._chat
 
 
 class PostgresDatabase:

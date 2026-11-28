@@ -102,7 +102,7 @@ function touchesOverTheApi(casa: Casa = {}) {
     },
   });
   const queryClient = new QueryClient();
-  queryClient.setQueryData<Home>(HOME_KEY, { pet: { ...BRU, discovered: {} } });
+  queryClient.setQueryData<Home>(HOME_KEY, { pet: { ...BRU, discovered: {} }, chat_available: false });
   const observer = new MutationObserver(queryClient, careActionMutation(api, BRU.id, queryClient));
   observer.subscribe(() => undefined);
   const onOutcome = vi.fn((action: CareAction, result: CareActionResult) => {

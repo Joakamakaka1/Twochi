@@ -158,6 +158,40 @@ export interface paths {
         patch: operations["change_trait_api_persona_traits__trait_id__patch"];
         trace?: never;
     };
+    "/api/pets/{pet_id}/turns": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Turn */
+        post: operations["turn_api_pets__pet_id__turns_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/pets/{pet_id}/messages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Messages */
+        get: operations["messages_api_pets__pet_id__messages_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -174,6 +208,13 @@ export interface components {
          * @enum {integer}
          */
         Affinity: -2 | -1 | 0 | 1 | 2;
+        /**
+         * Animation
+         * @description The pet's clips, named as the rigged model names them. The front's type comes
+         *     from this list, through the API's contract.
+         * @enum {string}
+         */
+        Animation: "idle" | "happy" | "sad" | "eat" | "sleep" | "angry" | "surprised";
         /**
          * CareAction
          * @description What the caretaker can do to their pet from the interface.
@@ -211,6 +252,19 @@ export interface components {
             pet: components["schemas"]["PetOut"];
         };
         /**
+         * ChatMode
+         * @description The caretaker talks to the pet (`normal`); the person it represents tries how it
+         *     sounds (`mirror`).
+         * @enum {string}
+         */
+        ChatMode: "normal" | "mirror";
+        /**
+         * Emotion
+         * @description How the pet feels as it answers.
+         * @enum {string}
+         */
+        Emotion: "happy" | "sad" | "angry" | "surprised" | "calm" | "sleepy";
+        /**
          * FoodKey
          * @description A food: given in the kitchen, it raises hunger.
          * @enum {string}
@@ -232,6 +286,11 @@ export interface components {
          */
         HomeOut: {
             pet: components["schemas"]["HomePetOut"] | null;
+            /**
+             * Chat Available
+             * @default false
+             */
+            chat_available: boolean;
         };
         /**
          * HomePetOut
@@ -273,6 +332,49 @@ export interface components {
                 drawing?: components["schemas"]["Affinity"];
                 puzzle?: components["schemas"]["Affinity"];
             };
+        };
+        /**
+         * MessageOut
+         * @description A message of the open conversation. `status` comes on the caller's messages;
+         *     `emotion` and `animation` on the pet's answers.
+         */
+        MessageOut: {
+            /** Id */
+            id: number;
+            role: components["schemas"]["MessageRole"];
+            /** Text */
+            text: string;
+            status: components["schemas"]["MessageStatus"] | null;
+            emotion: components["schemas"]["Emotion"] | null;
+            animation: components["schemas"]["Animation"] | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+        };
+        /**
+         * MessageRole
+         * @description Who says a message: the person who talks, or the pet.
+         * @enum {string}
+         */
+        MessageRole: "user" | "pet";
+        /**
+         * MessageStatus
+         * @description Where a person's message is: waiting for the voice, answered or not.
+         * @enum {string}
+         */
+        MessageStatus: "pending" | "done" | "failed";
+        MessageText: string;
+        /**
+         * MessagesOut
+         * @description The caller's open conversation with the pet, oldest first; empty once closed.
+         */
+        MessagesOut: {
+            /** Messages */
+            messages: components["schemas"]["MessageOut"][];
+            /** Message Max Length */
+            message_max_length: number;
         };
         /**
          * Mood
@@ -369,6 +471,15 @@ export interface components {
             user_id: string;
             /** Nonce */
             nonce: string;
+        };
+        /**
+         * ProposedActionOut
+         * @description A button the caretaker may tap: the care action, ready for its route.
+         */
+        ProposedActionOut: {
+            action: components["schemas"]["CareAction"];
+            /** Item Key */
+            item_key: components["schemas"]["FoodKey"] | components["schemas"]["ActivityKey"] | null;
         };
         /**
          * ReactionOut
@@ -496,6 +607,31 @@ export interface components {
              */
             created_at: string;
             action: components["schemas"]["TraitAction"];
+        };
+        /**
+         * TurnIn
+         * @description A message to the pet; the front reuses its key when it retries that message.
+         */
+        TurnIn: {
+            /** Client Message Id */
+            client_message_id: string;
+            text: components["schemas"]["MessageText"];
+        };
+        /**
+         * TurnOut
+         * @description The pet's turn, in the contract's order, and the chat's mode. `fallback` is true
+         *     when the pet answers with a fixed phrase instead of its voice.
+         */
+        TurnOut: {
+            emotion: components["schemas"]["Emotion"];
+            animation: components["schemas"]["Animation"];
+            /** Text */
+            text: string;
+            /** Proposed Actions */
+            proposed_actions: components["schemas"]["ProposedActionOut"][];
+            mode: components["schemas"]["ChatMode"];
+            /** Fallback */
+            fallback: boolean;
         };
         /** ValidationError */
         ValidationError: {
@@ -833,6 +969,76 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TraitOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    turn_api_pets__pet_id__turns_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Twochi-Auth"?: string | null;
+            };
+            path: {
+                pet_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TurnIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TurnOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    messages_api_pets__pet_id__messages_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Twochi-Auth"?: string | null;
+            };
+            path: {
+                pet_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MessagesOut"];
                 };
             };
             /** @description Validation Error */

@@ -9,6 +9,15 @@ from pydantic import BaseModel, Field
 from twochi_api import problems
 from twochi_api.auth import AUTH_HEADER, Principal, TokenVerifier
 from twochi_api.care import CareActionIn, CareActionOut, care_command, care_out
+from twochi_api.chat import (
+    ChatUnavailableError,
+    MessagesOut,
+    TurnIn,
+    TurnOut,
+    messages_out,
+    turn_command,
+    turn_out,
+)
 from twochi_api.home import HomeOut, home_out
 from twochi_api.persona import (
     PersonaOut,
@@ -30,6 +39,7 @@ from twochi_api.tastes import (
 )
 from twochi_application.actors import UserActor
 from twochi_application.care import apply_care_action
+from twochi_application.chat import list_open_messages, take_turn
 from twochi_application.home import get_home
 from twochi_application.persona import (
     DeletePersonaTrait,
@@ -38,10 +48,10 @@ from twochi_application.persona import (
     delete_persona_trait,
     get_persona,
 )
-from twochi_application.ports import Clock, Database
+from twochi_application.ports import Clock, Database, PetVoice
 from twochi_application.tastes import get_my_tastes, rate_taste
 from twochi_domain.catalog import ActivityKey, FoodKey
-from twochi_domain.ids import TraitId, UserId
+from twochi_domain.ids import PetId, TraitId, UserId
 
 
 class Health(BaseModel):
@@ -57,8 +67,17 @@ class PingResponse(BaseModel):
     nonce: str
 
 
-def create_app(verifier: TokenVerifier, *, db: Database, clock: Clock) -> FastAPI:
-    """Build the API around a configured token verifier and the adapters it needs."""
+def create_app(
+    verifier: TokenVerifier,
+    *,
+    db: Database,
+    clock: Clock,
+    voice: PetVoice | None = None,
+) -> FastAPI:
+    """Build the API around a configured token verifier and the adapters it needs.
+
+    Without a voice, the chat answers 503 and every other route still works.
+    """
     app = FastAPI(
         title="Twochi API",
         openapi_url="/api/openapi.json",
@@ -90,7 +109,8 @@ def create_app(verifier: TokenVerifier, *, db: Database, clock: Clock) -> FastAP
     async def home(  # pyright: ignore[reportUnusedFunction]
         who: Annotated[Principal, Depends(principal)],
     ) -> HomeOut:
-        return home_out(await get_home(_actor(who), db=db, clock=clock))
+        home = await get_home(_actor(who), db=db, clock=clock)
+        return home_out(home, chat_available=voice is not None)
 
     # A refusal is a 200 with `applied: false`: the front animates it.
     @app.post("/api/pets/{pet_id}/care-actions")
@@ -156,6 +176,28 @@ def create_app(verifier: TokenVerifier, *, db: Database, clock: Clock) -> FastAP
         command = DeletePersonaTrait(actor=_actor(who), trait_id=TraitId(trait_id))
         await delete_persona_trait(command, db=db, clock=clock)
         return Response(status_code=204)
+
+    # One turn of the chat, in JSON (the SSE comes with TWO-71). A retry with the key
+    # gets the stored turn, or a 409 while the first is still in flight.
+    @app.post("/api/pets/{pet_id}/turns")
+    async def turn(  # pyright: ignore[reportUnusedFunction]
+        pet_id: UUID,
+        body: TurnIn,
+        who: Annotated[Principal, Depends(principal)],
+    ) -> TurnOut:
+        if voice is None:
+            raise ChatUnavailableError
+        command = turn_command(_actor(who), pet_id, body)
+        return turn_out(await take_turn(command, db=db, voice=voice, clock=clock))
+
+    # Only the caller's open conversation; the full history comes with TWO-68.
+    @app.get("/api/pets/{pet_id}/messages")
+    async def messages(  # pyright: ignore[reportUnusedFunction]
+        pet_id: UUID,
+        who: Annotated[Principal, Depends(principal)],
+    ) -> MessagesOut:
+        found = await list_open_messages(_actor(who), PetId(pet_id), db=db, clock=clock)
+        return messages_out(found)
 
     return app
 

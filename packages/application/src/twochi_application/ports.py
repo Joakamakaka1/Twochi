@@ -4,21 +4,26 @@ from collections.abc import Mapping, Sequence
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 from datetime import datetime
+from decimal import Decimal
+from enum import StrEnum
 from typing import Protocol
 
 from twochi_application.actors import UserActor
 from twochi_domain.care import Applied, CareAction, Reaction, SicknessChange
 from twochi_domain.catalog import Affinity, ItemKey
+from twochi_domain.chat import ChatMode
 from twochi_domain.errors import TwochiError
-from twochi_domain.ids import PetId, TraitId, UserId
+from twochi_domain.ids import ConversationId, PersonaVersionId, PetId, TraitId, UserId
 from twochi_domain.needs import Need
 from twochi_domain.persona import (
     PersonaTrait,
     Perspective,
     PetPeople,
+    RenderedPersona,
     TraitCategory,
 )
-from twochi_domain.pet import Pet
+from twochi_domain.pet import Pet, PetReading
+from twochi_domain.turn import Animation, Emotion, Turn
 
 
 class Clock(Protocol):
@@ -117,6 +122,218 @@ class PersonaTraitRepository(Protocol):
         """Mark a trait not deleted as deleted; False if none changed."""
         ...
 
+    async def for_turn(self, pet_id: PetId) -> Sequence[PersonaTrait]:
+        """Every active trait of the pet, sensitive topics included, only for its
+        caretaker and only to render the Ficha for the voice (ADR 0018); empty for
+        anyone else. Never for a route that shows traits."""
+        ...
+
+
+class PersonaVersionRepository(Protocol):
+    """The rendered Fichas, one per content, immutable and numbered per pet."""
+
+    async def resolve(
+        self, pet_id: PetId, rendered: RenderedPersona, *, at: datetime
+    ) -> PersonaVersionId:
+        """The version with this content, stored as the pet's next one if new. The pet
+        must be locked, so two turns never number the same version."""
+        ...
+
+
+class MessageRole(StrEnum):
+    """Who says a message: the person who talks, or the pet."""
+
+    USER = "user"
+    PET = "pet"
+
+
+class MessageStatus(StrEnum):
+    """Where a person's message is: waiting for the voice, answered or not."""
+
+    PENDING = "pending"
+    DONE = "done"
+    FAILED = "failed"
+
+
+@dataclass(frozen=True, slots=True)
+class HistoryLine:
+    """One message of the open conversation, as the voice hears it: only its text."""
+
+    role: MessageRole
+    text: str
+
+
+@dataclass(frozen=True, slots=True)
+class ChatMessage:
+    """A message as its speaker reads it back. `status` is a person's message's;
+    `emotion` and `animation` come with the pet's answers."""
+
+    id: int
+    role: MessageRole
+    text: str
+    status: MessageStatus | None
+    emotion: Emotion | None
+    animation: Animation | None
+    created_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class StoredClaim:
+    """A message found by its key: where it was said, what, how it went, and the pet's
+    answer once done."""
+
+    message_id: int
+    conversation_id: ConversationId
+    pet_id: PetId
+    text: str
+    status: MessageStatus
+    created_at: datetime
+    reply: Turn | None
+
+
+@dataclass(frozen=True, slots=True)
+class Claim:
+    """A person's message just claimed as pending, in its conversation."""
+
+    message_id: int
+    conversation_id: ConversationId
+
+
+class VoiceFailure(StrEnum):
+    """Why the voice gave no turn; each one becomes a fixed phrase."""
+
+    FAILED = "failed"
+    TIMED_OUT = "timed_out"
+
+
+class PetVoiceError(TwochiError):
+    """The voice gave no turn. Its adapter translates the provider's errors to it."""
+
+    def __init__(self, reason: VoiceFailure) -> None:
+        super().__init__(reason.value)
+        self.reason = reason
+
+
+@dataclass(frozen=True, slots=True)
+class VoiceRequest:
+    """What the voice hears: the pet as it is now, the Ficha, the open conversation
+    and the new message. The Ficha carries the represented person's sensitive topics,
+    only as topics the pet avoids, and the code drops an answer that repeats one
+    (ADR 0018); the rest is what the person who reads the answer may see."""
+
+    pet: PetReading
+    persona: RenderedPersona
+    history: tuple[HistoryLine, ...]
+    message: str
+    now: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class VoiceUsage:
+    """What a turn cost, for its message to keep."""
+
+    input_tokens: int = 0
+    output_tokens: int = 0
+    cache_read_tokens: int = 0
+    cache_write_tokens: int = 0
+    cost_usd: Decimal = Decimal(0)
+
+
+@dataclass(frozen=True, slots=True)
+class VoiceReply:
+    """The pet's turn and what produced it, to reproduce and cost it."""
+
+    turn: Turn
+    model: str
+    prompt_version: str
+    usage: VoiceUsage
+    latency_ms: int
+    stop_reason: str | None = None
+    trace_id: str | None = None
+
+
+class PetVoice(Protocol):
+    """Generates the pet's turn: across the network, it costs money and it varies."""
+
+    async def reply(self, request: VoiceRequest, *, deadline: datetime) -> VoiceReply:
+        """The pet's turn before `deadline`, in two calls at most; PetVoiceError if
+        none came."""
+        ...
+
+
+class ChatRepository(Protocol):
+    """The actor's own conversations and messages, as RLS lets only them read."""
+
+    async def claim_of(
+        self, user: UserId, client_message_id: str
+    ) -> StoredClaim | None:
+        """The message the person sent with this key, if any."""
+        ...
+
+    async def open_conversation(
+        self, pet_id: PetId, user: UserId, mode: ChatMode, *, since: datetime
+    ) -> ConversationId | None:
+        """The person's latest conversation with the pet in this mode, if its last
+        message came at or after `since`."""
+        ...
+
+    async def start_conversation(
+        self, pet_id: PetId, user: UserId, mode: ChatMode, *, at: datetime
+    ) -> ConversationId:
+        """A new conversation of the person with the pet."""
+        ...
+
+    async def recent(
+        self, conversation_id: ConversationId, *, limit: int
+    ) -> tuple[HistoryLine, ...]:
+        """The conversation's last answered messages each way, oldest first."""
+        ...
+
+    async def messages(
+        self, conversation_id: ConversationId
+    ) -> tuple[ChatMessage, ...]:
+        """Every message of the conversation, oldest first."""
+        ...
+
+    async def claim(
+        self,
+        conversation_id: ConversationId,
+        user: UserId,
+        client_message_id: str,
+        text: str,
+        *,
+        at: datetime,
+    ) -> Claim | None:
+        """Store the person's message as pending; None if they already used the key."""
+        ...
+
+    async def complete(
+        self,
+        claim: Claim,
+        user: UserId,
+        reply: VoiceReply,
+        persona_version: PersonaVersionId,
+        *,
+        at: datetime,
+    ) -> bool:
+        """Mark a pending message done and store the pet's answer to it; False, and
+        nothing stored, if it no longer waits (given up as lost meanwhile)."""
+        ...
+
+    async def fail(
+        self,
+        claim: Claim,
+        user: UserId,
+        turn: Turn,
+        persona_version: PersonaVersionId | None,
+        *,
+        at: datetime,
+    ) -> bool:
+        """Mark a pending message failed and store the fixed phrase as the pet's answer
+        to it; False, and nothing stored, if it no longer waits or already has an
+        answer."""
+        ...
+
 
 class PetEventRepository(Protocol):
     """The immutable record of what happens to the pets the actor may see."""
@@ -179,6 +396,12 @@ class Transaction(Protocol):
 
     @property
     def traits(self) -> PersonaTraitRepository: ...
+
+    @property
+    def persona_versions(self) -> PersonaVersionRepository: ...
+
+    @property
+    def chat(self) -> ChatRepository: ...
 
 
 class Database(Protocol):

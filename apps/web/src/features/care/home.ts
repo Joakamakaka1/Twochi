@@ -46,6 +46,7 @@ export function homeAfterCare(home: Home | undefined, result: CareActionResult):
   const discovered = home.pet?.discovered ?? {};
   const { reaction } = result;
   return {
+    ...home,
     pet: {
       ...result.pet,
       discovered: reaction === null ? discovered : { ...discovered, [reaction.item_key]: reaction.affinity },

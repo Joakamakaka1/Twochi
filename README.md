@@ -3,3 +3,19 @@
 A couple's virtual pet game: each pet is a loving caricature of one partner, cared for by the other.
 
 Architecture and conventions: [docs/arquitectura](docs/arquitectura/).
+
+## Running it locally
+
+1. `just up` starts local Supabase with the seed's fictional couple (`alice@twochi.test` and `bruno@twochi.test`, password `twochi-local`).
+2. Start the API against it. `TWOCHI_ENVIRONMENT=local` turns on the development voice for the chat; without it the API runs as production, and the chat stays off.
+
+   ```sh
+   TWOCHI_ENVIRONMENT=local \
+   TWOCHI_SUPABASE_URL=http://127.0.0.1:55321 \
+   TWOCHI_DATABASE_URL=postgresql://twochi_api:twochi-api-local@127.0.0.1:55322/postgres \
+   TWOCHI_DATABASE_REQUIRE_TLS=false \
+   uv run --locked uvicorn twochi_api.main:app --port 8000
+   ```
+
+   In a slot (`just slot`), take the ports from that slot's `supabase/config.toml` (`[api]` and `[db]`).
+3. Start the front with `VITE_SUPABASE_URL`, `VITE_SUPABASE_PUBLISHABLE_KEY` (from `supabase status`) and `TWOCHI_DEV_API_URL` pointing at the API, then `pnpm --filter @twochi/web exec vite`.
