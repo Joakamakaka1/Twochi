@@ -32,7 +32,7 @@
   gap: var(--space-2);
 }
 
-/* Between Casa and «Tus gustos»: small, next to the way out. */
+/* Between Casa and the Ficha: small, next to the way out. */
 .switch {
   --button-fill: var(--color-secondary);
   --button-edge: var(--color-secondary-edge);

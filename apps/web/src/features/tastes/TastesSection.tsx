@@ -1,13 +1,14 @@
 import { texts } from "../../shared";
 import { FACES, tasteSections, tastesNotice } from "./tastes";
-import styles from "./TastesScreen.module.css";
+import styles from "./TastesSection.module.css";
 import { useRateTaste, useTastes } from "./useTastes";
 
 // Why the faces are off until the pet is born, read with each of them.
 const NOTICE_ID = "tastes-notice";
 
-// «Tus gustos»: the catalogue by kind, five faces per item. Each tap saves at once.
-export function TastesScreen() {
+// «Tus gustos», a section of the Ficha's «Cómo soy yo»: the catalogue by kind, five faces
+// per item. Each tap saves at once.
+export function TastesSection() {
   const tastes = useTastes();
   const rating = useRateTaste();
 
@@ -25,8 +26,8 @@ export function TastesScreen() {
 
   const notice = tastesNotice(tastes.data);
   return (
-    <div className={styles.screen}>
-      <h1>{texts.tastes.title}</h1>
+    <section aria-labelledby="tastes-title" className={styles.screen}>
+      <h2 id="tastes-title">{texts.tastes.title}</h2>
       <p className={styles.intro}>{texts.tastes.intro}</p>
       {notice !== null && (
         <p id={NOTICE_ID} className={styles.notice}>
@@ -37,7 +38,9 @@ export function TastesScreen() {
 
       {tasteSections(tastes.data.tastes).map((section) => (
         <section key={section.kind} aria-labelledby={`tastes-${section.kind}`} className={styles.section}>
-          <h2 id={`tastes-${section.kind}`}>{section.title}</h2>
+          <h3 id={`tastes-${section.kind}`} className={styles.kind}>
+            {section.title}
+          </h3>
           <ul className={styles.items}>
             {section.items.map((item) => (
               <li key={item.key} className={styles.item}>
@@ -73,6 +76,6 @@ export function TastesScreen() {
           </ul>
         </section>
       ))}
-    </div>
+    </section>
   );
 }

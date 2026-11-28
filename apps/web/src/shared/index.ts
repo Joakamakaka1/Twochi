@@ -30,11 +30,17 @@ export type {
   ItemKey,
   Mood,
   Need,
+  NewTraitBody,
+  Persona,
+  PersonaTrait,
+  Perspective,
   Pet,
   Rejection,
   TasteRating,
   Tastes,
   TokenSource,
+  TraitCategory,
+  TraitChange,
 } from "./api";
 export { ACTIVITIES, FOODS } from "./ui";
 export { AFFINITY_FACES } from "./ui";

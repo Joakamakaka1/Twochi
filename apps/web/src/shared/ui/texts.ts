@@ -6,14 +6,63 @@ export const texts = {
   loading: "Cargando…",
   failure: "Algo ha fallado. Inténtalo de nuevo.",
   retry: "Reintentar",
-  // «Tus gustos»: each person rates the pet that represents them (GLOSSARY.md, «Afinidad»).
+  // «Tus gustos», a section of the Ficha: each person rates the pet that represents them
+  // (GLOSSARY.md, «Afinidad»).
   tastes: {
-    open: "Tus gustos",
-    backHome: "Volver a Casa",
     title: "Tus gustos",
     intro: "Tu mascota es como tú. Dile qué te gusta: tu pareja lo descubrirá cuidándola.",
     kinds: { food: "Comidas", activity: "Actividades" },
     faces: { "-2": "Lo odio", "-1": "No me gusta", "0": "Me da igual", "1": "Me gusta", "2": "Me encanta" },
+  },
+  // The Ficha (GLOSSARY.md, «Ficha», «Rasgo» and «Perspectiva»), from the header.
+  persona: {
+    open: "Ficha",
+    backHome: "Volver a Casa",
+    title: "Tu ficha",
+    tabs: { me: "Cómo soy yo", partner: "Cómo te veo" },
+    sections: {
+      mine: "Tus rasgos",
+      aboutMeByPartner: "Lo que tu pareja dice de ti",
+      aboutPartnerByMe: "Lo que dices de tu pareja",
+      aboutPartnerByThem: "Lo que tu pareja dice de sí",
+    },
+    // The short help that asks for concrete traits.
+    hint: "Escribe cosas concretas, de una frase: «odia el cilantro» mejor que «es especial con la comida».",
+    switchHint: "Si algo no te representa, desactívalo y tu mascota no lo usará.",
+    empty: {
+      mine: "Aún no has escrito ningún rasgo.",
+      aboutMeByPartner: "Tu pareja aún no ha escrito nada de ti.",
+      aboutPartnerByMe: "Aún no has escrito nada de tu pareja.",
+      aboutPartnerByThem: "Tu pareja aún no ha escrito nada de sí.",
+    },
+    categories: {
+      likes: "Gustos",
+      dislikes: "Disgustos",
+      quirks: "Manías",
+      sayings: "Expresiones típicas",
+      routines: "Rutinas",
+      inside_jokes: "Bromas internas",
+      reactions: "Reacciones",
+      sensitive: "Temas sensibles",
+    },
+    sensitiveNote: "Solo lo ves tú. Tu mascota lo esquivará con humor.",
+    category: "Categoría",
+    content: "Rasgo",
+    add: "Añadir",
+    edit: "Editar",
+    save: "Guardar",
+    cancel: "Cancelar",
+    delete: "Borrar",
+    editing: (content: string) => `Editar «${content}»`,
+    deleting: (content: string) => `Borrar «${content}»`,
+    switchLabel: (content: string) => `Usar «${content}»`,
+    active: "Activo",
+    inactive: "Desactivado",
+    switchedOffByPartner: "Tu pareja lo ha desactivado",
+    draftProblems: {
+      empty: "Escribe el rasgo antes de guardarlo.",
+      too_long: (max: number) => `Un rasgo es una frase: como mucho ${String(max)} caracteres.`,
+    },
   },
   auth: {
     signInWithGoogle: "Entrar con Google",

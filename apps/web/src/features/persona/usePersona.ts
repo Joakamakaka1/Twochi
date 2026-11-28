@@ -1,0 +1,24 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+
+import { isAuthFailure, useApi } from "../../shared";
+import { addTraitMutation, changeTraitMutation, deleteTraitMutation, personaQuery } from "./persona";
+
+export function usePersona() {
+  return useQuery(personaQuery(useApi()));
+}
+
+/** The Ficha's writes; `failed` says the last one did not save (after an auth failure the gate takes over). */
+export function usePersonaWrites() {
+  const api = useApi();
+  const queryClient = useQueryClient();
+  const add = useMutation(addTraitMutation(api, queryClient));
+  const change = useMutation(changeTraitMutation(api, queryClient));
+  const remove = useMutation(deleteTraitMutation(api, queryClient));
+  const failure = [add, change, remove].find((mutation) => mutation.isError)?.error;
+  return {
+    add: add.mutateAsync,
+    change: change.mutate,
+    remove: remove.mutate,
+    failed: failure !== undefined && !isAuthFailure(failure),
+  };
+}

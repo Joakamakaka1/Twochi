@@ -1,0 +1,166 @@
+.screen {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+/* The pet arrives with the partner: a soft note, not an error. */
+.notice {
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-md);
+  background: var(--color-highlight);
+  font-weight: var(--weight-strong);
+}
+
+/* Two pills side by side; the open tab is the filled one. */
+.tabs {
+  display: flex;
+  gap: var(--space-2);
+}
+
+.tab {
+  --button-fill: var(--color-surface);
+  --button-edge: var(--color-line);
+  flex: 1;
+  min-height: var(--tap-size-small);
+  padding: var(--space-2) var(--space-3);
+  font-size: var(--text-sm);
+}
+
+.tab[aria-selected="true"] {
+  --button-fill: var(--color-primary);
+  --button-edge: var(--color-primary-edge);
+  border-color: var(--color-ink);
+}
+
+.panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+}
+
+.section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.hint,
+.empty {
+  color: var(--color-ink-soft);
+}
+
+.form,
+.edit {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.form {
+  padding: var(--space-4);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-card);
+}
+
+.label {
+  font-weight: var(--weight-strong);
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+/* A category: a small pill; the chosen one is filled and outlined in ink. */
+.chip {
+  --button-fill: var(--color-background);
+  --button-edge: var(--color-line);
+  min-height: var(--tap-size-small);
+  padding: var(--space-1) var(--space-3);
+  font-size: var(--text-sm);
+}
+
+.chip[aria-pressed="true"] {
+  --button-fill: var(--color-primary);
+  --button-edge: var(--color-primary-edge);
+  border-color: var(--color-ink);
+}
+
+.submit {
+  --button-fill: var(--color-secondary);
+  --button-edge: var(--color-secondary-edge);
+  align-self: flex-end;
+}
+
+.group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.groupTitle {
+  font-size: var(--text-md);
+  color: var(--color-ink-soft);
+}
+
+.traits {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* One card per trait: the sentence, any note, and what may be done with it. */
+.trait {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-card);
+}
+
+/* Switched off: faded, and the note or the switch says it in words. */
+.inactive .content {
+  color: var(--color-ink-soft);
+  text-decoration: line-through;
+}
+
+.content {
+  font-weight: var(--weight-strong);
+}
+
+.note {
+  font-size: var(--text-sm);
+  color: var(--color-ink-soft);
+}
+
+.buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.small,
+.switch {
+  min-height: var(--tap-size-small);
+  padding: var(--space-2) var(--space-4);
+  font-size: var(--text-sm);
+}
+
+.quiet {
+  --button-fill: var(--color-quiet);
+  --button-edge: var(--color-quiet-edge);
+}
+
+.switch {
+  align-self: flex-start;
+  --button-fill: var(--color-quiet);
+  --button-edge: var(--color-quiet-edge);
+}

@@ -1,1 +1,1 @@
-export { TastesScreen } from "./TastesScreen";
+export { TastesSection } from "./TastesSection";

@@ -1,7 +1,7 @@
 import { QueryClientProvider } from "@tanstack/react-query";
 import { useState } from "react";
 
-import { AuthGate, HomeScreen, SignOutButton, TastesScreen } from "../features";
+import { AuthGate, HomeScreen, PersonaScreen, SignOutButton, TastesSection } from "../features";
 import { ApiProvider, texts } from "../shared";
 import styles from "./App.module.css";
 import type { Wiring } from "./wiring";
@@ -18,9 +18,9 @@ export function App({ wiring }: { wiring: Wiring }) {
   );
 }
 
-// The two screens of the app: Casa and «Tus gustos». Plain state, no router: inside the
-// gate, so the next person who signs in starts in Casa.
-type View = "home" | "tastes";
+// The two screens of the app: Casa and the Ficha, with «Tus gustos» inside it. Plain
+// state, no router: inside the gate, so the next person who signs in starts in Casa.
+type View = "home" | "persona";
 
 function Shell() {
   const [view, setView] = useState<View>("home");
@@ -33,15 +33,17 @@ function Shell() {
             type="button"
             className={styles.switch}
             onClick={() => {
-              setView(view === "home" ? "tastes" : "home");
+              setView(view === "home" ? "persona" : "home");
             }}
           >
-            {view === "home" ? texts.tastes.open : texts.tastes.backHome}
+            {view === "home" ? texts.persona.open : texts.persona.backHome}
           </button>
           <SignOutButton />
         </div>
       </header>
-      <main className={styles.main}>{view === "home" ? <HomeScreen /> : <TastesScreen />}</main>
+      <main className={styles.main}>
+        {view === "home" ? <HomeScreen /> : <PersonaScreen tastes={<TastesSection />} />}
+      </main>
     </div>
   );
 }

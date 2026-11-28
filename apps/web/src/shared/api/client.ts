@@ -21,6 +21,13 @@ export type Rejection = Schemas["Rejection"];
 // The caller's own tastes (ADR 0015), and one rating of an item.
 export type Tastes = Schemas["TastesOut"];
 export type TasteRating = Schemas["TasteOut"];
+// The Ficha: both tabs as the caller sees them, and one trait.
+export type Persona = Schemas["PersonaOut"];
+export type PersonaTrait = Schemas["TraitOut"];
+export type Perspective = Schemas["Perspective"];
+export type TraitCategory = Schemas["TraitCategory"];
+export type TraitChange = Schemas["TraitChangeIn"];
+export type NewTraitBody = Schemas["TraitIn"];
 
 export interface ApiOptions {
   // Origin that serves /api: the page's own, in production and behind Vite's proxy.
