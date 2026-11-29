@@ -604,15 +604,29 @@ _FLOW = rf"""(?:[^{{}}\[\]'"]|{_SQ}|{_DQ})*"""
 _PLAIN_KEY = r"""[^\s'"#&*!|>{}\[\],%@`?:-][^:#'"]*?"""
 _PLAIN_VALUE = r"""[^\s'"#&*!|>{}\[\],%@`?-](?:[^#:]|:(?!\s))*?"""
 _VALUE = rf"(?:{_SQ}|{_DQ}|\{{{_FLOW}\}}|\[{_FLOW}\]|{_PLAIN_VALUE})"
+# Keys are quoted without escapes, so the key the gate reads is the key YAML reads.
 _PNPM_LINE = re.compile(
-    rf"^(?:(?:{_SQ}|{_DQ}|{_PLAIN_KEY}):(?: {_VALUE})?|- {_VALUE})\s*$"
+    rf"""^(?:(?:'[^']*'|"[^"\\]*"|{_PLAIN_KEY}):(?: {_VALUE})?|- {_VALUE})\s*$"""
 )
+# Characters some readers take for a line break (a lone CR, NEL, the Unicode line and
+# paragraph separators) or that pnpm never writes: the gate and YAML would split the
+# file into different lines.
+_PNPM_FORBIDDEN = re.compile(
+    "[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\x85\u2028\u2029\ufeff]|\r(?!\n)"
+)
+
+
+def _pnpm_lines(text: str) -> list[str]:
+    """The lockfile's lines, split as the shape check splits them."""
+    return [line.removesuffix("\r") for line in text.split("\n")]
 
 
 def _pnpm_shape_errors(text: str) -> str | None:
     """The first line outside the subset of YAML pnpm writes, or None."""
-    for number, line in enumerate(text.split("\n"), start=1):
-        line = line.removesuffix("\r")
+    odd = _PNPM_FORBIDDEN.search(text)
+    if odd:
+        return f"character {odd.group()!r} at offset {odd.start()}"
+    for number, line in enumerate(_pnpm_lines(text), start=1):
         if not line.strip() or line == "---":
             continue
         content = line.lstrip(" ")
@@ -637,14 +651,15 @@ def _pnpm_packages(text: str) -> Packages:
     odd = _pnpm_shape_errors(text)
     if odd:
         raise LockfileError(f"pnpm lockfile: a line pnpm does not write ({odd}).")
-    entries: dict[tuple[str, str], dict[str, str | bool]] = {}
-    current: tuple[str, str] | None = None
+    # Every entry on its own, even when two spell one normalized name.
+    entries: list[tuple[str, str, dict[str, str | bool]]] = []
+    current: dict[str, str | bool] | None = None
     inside = False
     # The keys' indentation, from each section's first entry: pnpm accepts any.
     indent: int | None = None
     # The indentation of the current entry's own fields: deeper lines belong to them.
     fields: int | None = None
-    for line in text.splitlines():
+    for line in _pnpm_lines(text):
         if line and not line[0].isspace():
             if not _PNPM_TOP.match(line):
                 raise LockfileError(
@@ -681,20 +696,20 @@ def _pnpm_packages(text: str) -> Packages:
             spec = key.group("key")
             at = spec.rfind("@")
             name, version = (spec[:at], spec[at + 1 :]) if at > 0 else (spec, "")
-            current = (normalized_package(name), version)
-            entries[current] = {"source": "unread", "digest": "", "runs_code": False}
+            current = {"source": "unread", "digest": "", "runs_code": False}
+            entries.append((normalized_package(name), version, current))
             fields = None
-        elif current and resolution:
-            if entries[current]["source"] != "unread":
+        elif current is not None and resolution:
+            if current["source"] != "unread":
                 raise LockfileError(f"pnpm lockfile: a second resolution: {line!r}")
             value = resolution.group("value").strip()
             registry = _PNPM_REGISTRY.match(value)
-            entries[current]["source"] = "registry" if registry else value
-            entries[current]["digest"] = registry.group("digest") if registry else value
-        elif current and content == "requiresBuild: true":
-            entries[current]["runs_code"] = True
+            current["source"] = "registry" if registry else value
+            current["digest"] = registry.group("digest") if registry else value
+        elif current is not None and content == "requiresBuild: true":
+            current["runs_code"] = True
     packages: Packages = {}
-    for (name, version), facts in entries.items():
+    for name, version, facts in entries:
         packages.setdefault(name, set()).add(
             Package(
                 version=version,

@@ -823,6 +823,52 @@ def test_pnpm_yaml_a_line_reader_could_misread_fails_or_reads_right(entry: str) 
     assert "control" in verdict.marks
 
 
+@pytest.mark.parametrize("separator", ["\u2028", "\u2029", "\x85", "\r"])
+def test_pnpm_line_separators_yaml_reads_differently_fail(separator: str) -> None:
+    """The gate and YAML must split the file into the same lines."""
+    hidden = (
+        f"  kept@1.0.0:\n    deprecated: 'x{separator}  kept@1.0.0:{separator}"
+        f"      resolution: {{integrity: sha512-a}}{separator}      y'\n"
+        "    resolution: {tarball: https://e/x.tgz}\n"
+    )
+    after = PNPM_BEFORE.replace(
+        "  '@scope/kept@1.0.0':\n    resolution: {integrity: sha512-a}\n", hidden
+    )
+    with pytest.raises(LockfileError, match="pnpm does not write"):
+        check(
+            lock_pr(PNPM_BEFORE, after, body(), path="pnpm-lock.yaml"),
+            CONFIG,
+            no_reviews,
+        )
+
+
+def test_pnpm_entries_with_one_normalized_name_do_not_hide_each_other() -> None:
+    after = PNPM_BEFORE.replace(
+        "\nsnapshots:",
+        "  ms@2.1.3:\n    resolution: {tarball: https://e/x.tgz}\n"
+        "  MS@2.1.3:\n    resolution: {integrity: sha512-m}\n\nsnapshots:",
+    )
+    text = body("small, control", new_dependencies="ms")
+    pull = lock_pr(PNPM_BEFORE, after, text, path="pnpm-lock.yaml")
+    assert "control" in check(pull, CONFIG, no_reviews).marks
+
+
+@pytest.mark.parametrize(
+    "key", ['"\\x6ds@2.1.3":', '"\\u0065vil@1.0.0":', "'m''s@2.1.3':"]
+)
+def test_pnpm_keys_with_escapes_fail(key: str) -> None:
+    after = PNPM_BEFORE.replace(
+        "\nsnapshots:",
+        f"  {key}\n    resolution: {{integrity: sha512-m}}\n\nsnapshots:",
+    )
+    with pytest.raises(LockfileError, match="pnpm does not write"):
+        check(
+            lock_pr(PNPM_BEFORE, after, body(), path="pnpm-lock.yaml"),
+            CONFIG,
+            no_reviews,
+        )
+
+
 def test_the_projects_real_lockfiles_read_cleanly() -> None:
     """No false failure on what pnpm and uv actually write."""
     config = project_config()
@@ -869,7 +915,7 @@ def test_a_uv_file_from_a_new_host_is_control() -> None:
         ("packages/x/src/a.py", "# type: ignore"),
         ("packages/x/src/a.py", "# type: ignore[reportAssignmentType]"),
         ("packages/x/src/a.py", "# type: ignore # why"),
-        ("packages/x/src/a.py", "﻿# ruff: noqa"),
+        ("packages/x/src/a.py", "\ufeff# ruff: noqa"),
         ("apps/web/src/a.ts", '/* eslint @typescript-eslint/no-unused-vars: "off" */'),
         ("apps/web/src/a.mts", "// @ts-nocheck"),
     ],
