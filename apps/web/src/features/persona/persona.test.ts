@@ -1,7 +1,7 @@
 import { MutationObserver, QueryClient } from "@tanstack/react-query";
 import { describe, expect, it } from "vitest";
 
-import { ApiError, AUTH_HEADER, createApi } from "../../shared";
+import { ApiError, AUTH_HEADER, createApi, texts } from "../../shared";
 import type { Persona, PersonaTrait, StyleSample } from "../../shared";
 import {
   addSampleMutation,
@@ -19,6 +19,7 @@ import {
   readPersona,
   sampleDraftProblem,
   styleSamplesSection,
+  writeFailure,
 } from "./persona";
 
 const ALI = "00000000-0000-4000-8000-0000000fa11c";
@@ -489,7 +490,8 @@ describe("styleSamplesSection", () => {
     expect(styleSamplesSection(ALICES)).toEqual({
       add: { petId: ALI },
       samples: ALICES.style_samples,
-      count: "2 de 20 mensajes",
+      hint: "Pega mensajes reales y cortos tuyos, tal como los escribes. Solo los ves tú; tu mascota los usa para imitar cómo escribes, nunca los repite.",
+      count: "2 de 20 muestras",
       full: null,
       maxLength: 300,
     });
@@ -499,11 +501,12 @@ describe("styleSamplesSection", () => {
     const section = styleSamplesSection(withMine([], samples(20)));
 
     expect(section.add).toBeNull();
-    expect(section.full).toBe("Ya tienes 20, el máximo. Borra uno para añadir otro.");
+    expect(section.full).toBe("Ya tienes 20, el máximo. Borra una para añadir otra.");
   });
 
   it("has nowhere to add until the pet is born", () => {
-    expect(styleSamplesSection(UNBORN)).toMatchObject({ add: null, samples: [], full: null });
+    // Nothing invites to paste before there is a pet: no hint and no count.
+    expect(styleSamplesSection(UNBORN)).toMatchObject({ add: null, samples: [], full: null, hint: null, count: null });
   });
 });
 
@@ -609,5 +612,20 @@ describe("the one rule for written text", () => {
   it("counts a draft with nothing to read as empty", () => {
     expect(draftProblem("\ufe0f", 200)).toBe("Escribe el rasgo antes de guardarlo.");
     expect(sampleDraftProblem("\u0301", 300)).toBe("Pega el mensaje antes de guardarlo.");
+  });
+});
+
+describe("writeFailure", () => {
+  it("says the samples are full when the API refuses one for that", () => {
+    expect(writeFailure(new ApiError(422, "style_samples_full"))).toBe(
+      "Ya tienes el máximo de muestras. Borra una para añadir otra.",
+    );
+  });
+
+  it("says the usual failure otherwise, and nothing after an auth failure", () => {
+    expect(writeFailure(new ApiError(503, "database_unavailable"))).toBe(texts.failure);
+    expect(writeFailure(new Error("network"))).toBe(texts.failure);
+    expect(writeFailure(new ApiError(401))).toBeNull();
+    expect(writeFailure(undefined)).toBeNull();
   });
 });

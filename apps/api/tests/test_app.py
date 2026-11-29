@@ -1693,6 +1693,18 @@ INVISIBLE = pytest.mark.parametrize(
         "a\u180eb",
         "\ufe0f",
         "\u0301",
+        "a" + "\U000e0100" * 50,
+        "a\u034fb",
+        "a\ufe00b",
+        "a\ufe0f\ufe0f",
+        "\ufe0fa",
+        "a" + "\u0301" * 5,
+        "\u3164\u3164",
+        "\uffa0",
+        "\u115f\u1160",
+        "\u2800",
+        "\U0001f3f4\U000e0067\U000e0062",
+        "a\U000e0067\U000e007f",
     ],
     ids=[
         "word-joiner",
@@ -1702,6 +1714,18 @@ INVISIBLE = pytest.mark.parametrize(
         "mongolian-vowel-separator",
         "only-a-variation-selector",
         "only-a-combining-mark",
+        "supplementary-variation-selectors",
+        "grapheme-joiner",
+        "a-text-variation-selector",
+        "two-variation-selectors",
+        "a-variation-selector-first",
+        "five-combining-marks",
+        "hangul-fillers",
+        "halfwidth-filler",
+        "jamo-fillers",
+        "braille-blank",
+        "a-flag-cut-short",
+        "tags-without-a-flag",
     ],
 )
 
@@ -1751,3 +1775,33 @@ async def test_emoji_with_their_variation_selectors_still_pass(
 
     assert (trait.status_code, sample.status_code) == (201, 201)
     assert trait.json()["content"] == sample.json()["content"] == heart
+
+
+# What the rule must let through (the orchestrator's verdict on #59): a character newer
+# than our Unicode, a subdivision flag, a keycap, a skin tone and decomposed accents.
+WRITTEN = pytest.mark.parametrize(
+    "content",
+    [
+        "\U0001f6d8",
+        "Vamos \U0001f3f4\U000e0067\U000e0062\U000e0065\U000e006e\U000e0067\U000e007f",
+        "1\ufe0f\u20e3",
+        "\U0001f44d\U0001f3fd vale",
+        "Tie\u0302\u0301ng Vie\u0323\u0302t",
+    ],
+    ids=["newer-than-our-unicode", "england", "keycap", "skin-tone", "decomposed"],
+)
+
+
+@WRITTEN
+@pytest.mark.anyio
+async def test_what_a_person_really_writes_passes_everywhere(
+    couples: Couples, game: TestClient, content: str
+) -> None:
+    couple = await couples.create()
+    alice = token_of(couple, couple.alice)
+
+    trait = add_trait(game, alice, couple.pet_of_alice.id, trait_body(content))
+    sample = add_sample(game, alice, couple.pet_of_alice.id, sample_body(content))
+
+    assert (trait.status_code, sample.status_code) == (201, 201)
+    assert trait.json()["content"] == sample.json()["content"] == content
