@@ -1,6 +1,7 @@
 import ast
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -145,6 +146,30 @@ def test_the_projects_own_config_loads() -> None:
     config = load_config((ROOT / ".claude" / "team.toml").read_text(encoding="utf-8"))
     assert config.approval_mark == "control"
     assert config.owners
+
+
+def test_only_the_gate_workflow_can_write_statuses_and_none_writes_checks() -> None:
+    """Another workflow with either permission could paint `gate` green (ADR 0020)."""
+    workflows = ROOT / ".github" / "workflows"
+    for workflow in workflows.glob("*.y*ml"):
+        text = workflow.read_text(encoding="utf-8")
+        assert "checks: write" not in text, workflow.name
+        assert "write-all" not in text, workflow.name
+        if workflow.name != "gate.yml":
+            assert "statuses: write" not in text, workflow.name
+
+
+def test_the_gate_publishes_a_commit_status_and_no_check_named_gate() -> None:
+    """Branch rules never saw the check runs the API made; a job named `gate` would
+    make one."""
+    text = (ROOT / ".github" / "workflows" / "gate.yml").read_text(encoding="utf-8")
+    assert "statuses: write" in text
+    assert "check-runs" not in text
+    assert re.search(r"(?m)^  gate:", text) is None
+    posts = re.findall(
+        r'statuses/\$HEAD_SHA" \\\n\s+-f state=(\S+) -f context=gate', text
+    )
+    assert posts == ["pending", '"$state"']
 
 
 def test_codeowners_and_the_control_mark_list_the_same_paths() -> None:

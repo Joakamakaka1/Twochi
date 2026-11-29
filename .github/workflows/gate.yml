@@ -4,12 +4,14 @@
 # pull_request_target runs this file as it is on the default branch, whatever the PR's
 # base, never the PR's copy. The rules come from there too: the scripts and
 # .claude/team.toml are read out of that commit, and the PR's head enters only as git
-# objects to diff. Nothing from
-# the PR runs, there is no working tree, and the job has no secrets and uses no action.
+# objects to diff. Nothing from the PR runs, there is no working tree, and the job has
+# no secrets and uses no action.
 #
-# A pull_request_target run's own check belongs to the default branch's commit, not
-# to the PR's (ADR 0020). The verdict is published as the check run `gate`
-# on the PR's head commit with the Checks API; the ruleset requires that check.
+# The verdict is the commit status `gate` on the PR's head commit, which the ruleset
+# requires. A status, not a check run: branch rules take the latest status of a context
+# on the commit, while a check run made through the API lands in a check suite of its
+# own and the rules never saw it (ADR 0020). The job's own check is `judge`, never
+# `gate`, so nothing else answers to that name.
 name: gate
 
 on:
@@ -19,7 +21,7 @@ on:
     # `edited` re-judges a new title or body; `labeled` re-judges after an approval,
     # since reviews start no pull_request_target run.
     types: [opened, synchronize, reopened, edited, labeled]
-    # Only PRs into the default branch. The check sits on a commit, not on a PR: a PR
+    # Only PRs into the default branch. The status sits on a commit, not on a PR: a PR
     # from the same head into another branch could otherwise paint it green for the PR
     # into main. A stacked PR stays without `gate` until it targets main.
     branches: [main]
@@ -31,33 +33,31 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # Not called `gate`: this job's own check sits on the default branch's commit.
+  # Not called `gate`: a job's check run carries its name, and only the status may.
   judge:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
       contents: read
       pull-requests: read
-      # Only to create the check run on the PR's head commit.
-      checks: write
+      # Only to set the `gate` status on the PR's head commit.
+      statuses: write
     env:
       # The workflow's own commit, the default branch's tip: the rules come from here.
       RULES_SHA: ${{ github.sha }}
       BASE_SHA: ${{ github.event.pull_request.base.sha }}
       HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
     steps:
-      # The check exists, pending, before anything can fail: a run that dies halfway
-      # leaves it pending, so it blocks, and never leaves an older green verdict standing.
-      - id: open
-        name: Open the gate check on the PR's head commit
+      # Pending before anything can fail: a run that dies halfway leaves it pending, so
+      # it blocks, and an older green verdict never stays the latest one.
+      - name: Set the gate status to pending on the PR's head commit
         env:
           GH_TOKEN: ${{ github.token }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          id=$(gh api --method POST "repos/$GITHUB_REPOSITORY/check-runs" \
-            -f name=gate -f head_sha="$HEAD_SHA" -f status=in_progress \
-            -f details_url="$RUN_URL" --jq .id)
-          echo "id=$id" >> "$GITHUB_OUTPUT"
+          gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$HEAD_SHA" \
+            -f state=pending -f context=gate -f target_url="$RUN_URL" \
+            -f description="Judging the PR." > /dev/null
 
       - name: Fetch the base and the PR's head as objects
         env:
@@ -91,38 +91,29 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: python3 -I "$RUNNER_TEMP/rules/agent_gate.py" "$RUNNER_TEMP/rules/team.toml"
 
-      # Fails closed: green only when both checks ran and passed. A failed fetch, a
+      # Fails closed: success only when both checks ran and passed. A failed fetch, a
       # missing rules file or a crash leaves a step failed or skipped, so `gate` fails.
-      # Not when cancelled: a newer run for the same PR replaced this one, and the check
-      # this run opened stays pending.
-      - name: Publish the verdict on the PR's head commit
+      # Not when cancelled: a newer run for the same PR replaced this one, and the
+      # status this run set stays pending until the newer one sets its own.
+      - name: Set the gate status to the verdict
         if: ${{ !cancelled() }}
         env:
           GH_TOKEN: ${{ github.token }}
-          CHECK_ID: ${{ steps.open.outputs.id }}
           FLUJO: ${{ steps.flujo.outcome }}
           AGENT_GATE: ${{ steps.agent-gate.outcome }}
           BASE_REF: ${{ github.event.pull_request.base.ref }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          # Never green for a PR into another branch, whatever the trigger lets through.
+          # Never success for a PR into another branch, whatever the trigger lets through.
           if [ "$FLUJO" = success ] && [ "$AGENT_GATE" = success ] \
             && [ -n "$DEFAULT_BRANCH" ] && [ "$BASE_REF" = "$DEFAULT_BRANCH" ]; then
-            conclusion=success
+            state=success
           else
-            conclusion=failure
+            state=failure
           fi
-          summary="flujo: ${FLUJO:-not run}. agent_gate: ${AGENT_GATE:-not run}. The reasons are in the run: $RUN_URL"
-          if [ -n "$CHECK_ID" ]; then
-            gh api --method PATCH "repos/$GITHUB_REPOSITORY/check-runs/$CHECK_ID" \
-              -f status=completed -f conclusion="$conclusion" \
-              -f "output[title]=gate: $conclusion" -f "output[summary]=$summary" > /dev/null
-          else
-            gh api --method POST "repos/$GITHUB_REPOSITORY/check-runs" \
-              -f name=gate -f head_sha="$HEAD_SHA" -f status=completed \
-              -f conclusion="$conclusion" -f details_url="$RUN_URL" \
-              -f "output[title]=gate: $conclusion" -f "output[summary]=$summary" > /dev/null
-          fi
-          echo "gate: $conclusion ($summary)"
-          [ "$conclusion" = success ]
+          description="flujo: ${FLUJO:-not run}, agent_gate: ${AGENT_GATE:-not run}. Reasons in the run."
+          gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$HEAD_SHA" \
+            -f state="$state" -f context=gate -f target_url="$RUN_URL" \
+            -f description="$description" > /dev/null
+          echo "gate: $state ($description $RUN_URL)"
+          [ "$state" = success ]
