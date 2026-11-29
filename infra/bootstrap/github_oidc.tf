@@ -18,7 +18,9 @@ resource "aws_iam_openid_connect_provider" "github" {
 # Trust for one exact subject, with the audience AWS expects.
 data "aws_iam_policy_document" "github_trust" {
   for_each = {
-    plan   = "${local.github_sub_prefix}:pull_request"
+    # Only the push to main: a branch could otherwise change what the plan job
+    # runs and borrow its credentials (ADR 0020).
+    plan   = "${local.github_sub_prefix}:ref:refs/heads/main"
     apply  = "${local.github_sub_prefix}:environment:prod"
     backup = "${local.github_sub_prefix}:environment:backup"
   }
