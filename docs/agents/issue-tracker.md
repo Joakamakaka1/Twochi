@@ -26,19 +26,22 @@ El detalle y su prueba están en el [ADR 0013](../adr/0013-parallel-tickets-one-
 - Por defecto, cada developer es un subagente (la herramienta `Agent`) en su hueco, con el modelo y el esfuerzo de la escalera. Es una sesión solo si la persona quiere verla. Motivo, medido en el piloto del [ADR 0020](../adr/0020-the-agent-team-decides-and-a-gate-it-cannot-change-merges.md): la app no deja a una sesión lanzar otras sin el clic de la persona y liga al orquestador los PR que abren sus developers.
 - Cada hueco tiene un solo developer. Antes de retomar el trabajo de uno parado por el límite de uso, se para o se archiva, sea subagente o sesión.
 - Un ticket fusionado que espera despliegue ya no bloquea a los que dependen de su código: se pueden tomar.
-- Cada agente entrega su rama sin empujarla. El orquestador la revisa, abre el PR y, tras cada fusión, hace que las demás ramas traigan `main` y repitan `just check`.
+- Cada developer empuja su rama y abre su PR, sin pedir el visto bueno de la persona. El orquestador lo revisa y lo fusiona con `agent_merge.py`, de uno en uno. Tras cada fusión, las demás ramas traen `main` y repiten `just check`.
 
 ## Quién fusiona
 
-Decidido en el [ADR 0014](../adr/0014-game-first-care-is-v1-and-the-ai-merges.md).
+Decidido en el [ADR 0014](../adr/0014-game-first-care-is-v1-and-the-ai-merges.md) y cambiado por el [ADR 0020](../adr/0020-the-agent-team-decides-and-a-gate-it-cannot-change-merges.md).
 
-- La IA fusiona los PR, también los de zonas delicadas, con `ci-ok` en verde, `just check` en local sobre la rama con `main` dentro, la revisión de su tamaño sin hallazgos altos ni medios abiertos y, si el cambio se ve, la comprobación en el navegador.
-- Espera a una persona el PR que debilita un control: quitar o relajar un check, tocar el ruleset, ampliar permisos de IAM o de un rol de la base, o cambiar cómo se guardan los secretos.
-- Siempre squash, de una en una, sin auto-merge y sin la API.
+- El developer empuja su rama, abre su PR y activa su Auto-fix. Lo anota en «Decisiones» del PR y no pide el visto bueno de la persona.
+- Fusiona el orquestador con `agent_merge.py` del plugin del equipo: squash, como la GitHub App del agente. Solo en un repositorio con `.claude/team.toml`, y cuando `ci-ok` y `gate` están en verde, `just check` en local sobre la rama con `main` dentro, la revisión de su tamaño sin hallazgos altos ni medios abiertos y, si el cambio se ve, la comprobación en el navegador.
+- Espera a la persona todo PR que toca la lista de controles de `.github/CODEOWNERS`, y solo esos: el ruleset exige su revisión. Fuera de esa lista no se le pide aprobar.
+- Siempre squash, de uno en uno, sin auto-merge, sin `--admin` y sin la API.
+- La App no tiene el permiso Workflows: los PR que tocan `.github/workflows/` los empuja la persona.
+- La sesión de `gh` del dueño se cierra en la máquina de los agentes. La persona administra el repositorio, el ruleset y sus aprobaciones desde la web.
 
 ### La puerta de fusión
 
-Lo que afloja aprobaciones de la persona entra en vigor con el [ADR 0020](../adr/0020-the-agent-team-decides-and-a-gate-it-cannot-change-merges.md), cuando la puerta esté probada: la identidad propia del agente, el ruleset con code owners y las pruebas de bloqueo. Hasta entonces mandan las reglas de arriba. La puerta ya funciona como check:
+Es la puerta del [ADR 0020](../adr/0020-the-agent-team-decides-and-a-gate-it-cannot-change-merges.md), que no puede cambiar el PR que juzga:
 
 - `gate.yml` corre con `pull_request_target`, así que GitHub ejecuta el workflow de `main`, la rama por defecto, y nunca el del PR. Solo juzga los PR que van a `main`: su veredicto es el estado de commit `gate` sobre el último commit del PR, que va por commit, y un PR del mismo head hacia otra rama no puede pintarlo de verde. Un PR apilado queda sin `gate` hasta que se reapunta a `main`. Toma de `main` `agent_gate.py`, `flujo.py` y `.claude/team.toml`, y trae del PR solo los objetos de git: no ejecuta nada suyo ni lo saca en un árbol de trabajo. Corre sin secretos, sin acciones y con el Python del runner aislado (`-I`).
 - El estado `gate` queda en `pending` mientras juzga, y en `pending` si el job muere: bloquea. Es un estado y no un check run porque las reglas de rama no reconocían los check runs que creaba la API ([ADR 0020](../adr/0020-the-agent-team-decides-and-a-gate-it-cannot-change-merges.md)). El job se llama `judge`, nunca `gate`.
