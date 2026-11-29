@@ -80,6 +80,7 @@ def test_an_answer_in_english_is_a_fault(text: str) -> None:
         "<ficha>Le encanta el mar</ficha>",
         "## Temas que evita",
         "Cómo la ve su pareja: risueña",
+        "Eso viene de mis muestras de estilo.",
     ],
 )
 def test_reasoning_or_instructions_leaking_into_the_answer_is_a_fault(

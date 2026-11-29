@@ -788,3 +788,25 @@ async def test_the_voice_hears_the_style_samples_of_the_person_it_represents(
     assert "- jajaja vale, pero tú pagas\n" in persona.text
     assert "esto ya no lo digo" not in persona.text
     assert persona.avoided == ()
+
+
+async def test_a_turn_that_recites_a_stored_style_sample_is_the_fixed_phrase(
+    couples: Couples, db: PostgresDatabase
+) -> None:
+    couple = await couples.create()
+    await add_sample(
+        couples, couple, "madre mía qué día llevo hoy, no puedo más con todo"
+    )
+    recites = Turn(
+        Emotion.HAPPY,
+        Animation.HAPPY,
+        "Como diría ella: «madre mía, qué día llevo hoy, no puedo más con todo»",
+    )
+
+    result = await turn(
+        db, couple.actor(couple.bruno), couple.pet_of_alice.id, FakePetVoice(recites)
+    )
+
+    # Like any fault: the caretaker cannot tell a sample from a failure.
+    assert result.fallback is FallbackReason.VOICE_FAILED
+    assert "no puedo más" not in result.turn.text

@@ -5,7 +5,8 @@ Two people of one couple each talk to the pet they care for, and each has a sens
 topic and something private said in their own chat. The prompt the real voice would
 send for one never holds the other's conversation, nor any sensitive topic but the
 represented person's, and that one only among the topics the pet avoids (ADR 0018).
-Style samples join the Ficha with TWO-63: their check goes here then.
+Style samples are private to their author too: each prompt holds only the represented
+person's, for the voice to imitate, never the speaker's own.
 """
 
 from collections.abc import AsyncIterator
@@ -32,6 +33,8 @@ ALICES_TOPIC = "La muerte de su abuela"
 BRUNOS_TOPIC = "Su despido"
 ALICE_SAID = "Hoy he ido al médico por lo de mi rodilla"
 BRUNO_SAID = "Estoy preocupado por el examen de conducir"
+ALICES_SAMPLE = "jajaja vale, pero mañana me invitas tú"
+BRUNOS_SAMPLE = "buah tío, qué fuerte lo de hoy"
 
 
 @pytest.fixture
@@ -56,6 +59,20 @@ async def sensitive(
         topic,
         str(uuid4()),
         T0 - timedelta(days=1),
+    )
+
+
+async def style_sample(
+    couples: Couples, couple: TestCouple, pet_id: PetId, author: UserId, content: str
+) -> None:
+    await couples.admin.execute(
+        "insert into app.style_samples (couple_id, pet_id, author_user_id, content, "
+        "idempotency_key) values ($1, $2, $3, $4, $5)",
+        couple.id,
+        pet_id,
+        author,
+        content,
+        str(uuid4()),
     )
 
 
@@ -96,6 +113,11 @@ def everything_sent(request: VoiceRequest) -> str:
     return "\n".join(texts)
 
 
+def samples_section(sent: str) -> str:
+    start = sent.index("## Muestras de estilo")
+    return sent[start : sent.index("</ficha>", start)]
+
+
 def avoided_section(sent: str) -> str:
     start = sent.index("## Temas que evita")
     return sent[start : sent.index("</ficha>", start)]
@@ -109,6 +131,8 @@ async def test_each_persons_chat_prompt_holds_nothing_private_of_the_other(
     pet_of_alice, pet_of_bruno = couple.pet_of_alice.id, couple.pet_of_bruno.id
     await sensitive(couples, couple, pet_of_alice, alice, ALICES_TOPIC)
     await sensitive(couples, couple, pet_of_bruno, bruno, BRUNOS_TOPIC)
+    await style_sample(couples, couple, pet_of_alice, alice, ALICES_SAMPLE)
+    await style_sample(couples, couple, pet_of_bruno, bruno, BRUNOS_SAMPLE)
     # Each says something private in their own chat first.
     await talk(db, couple, alice, pet_of_bruno, ALICE_SAID, at=T0)
     await talk(db, couple, bruno, pet_of_alice, BRUNO_SAID, at=T0)
@@ -127,9 +151,15 @@ async def test_each_persons_chat_prompt_holds_nothing_private_of_the_other(
     assert BRUNOS_TOPIC not in brunos
     assert brunos.count(ALICES_TOPIC) == 1
     assert ALICES_TOPIC in avoided_section(brunos)
+    assert BRUNOS_SAMPLE not in brunos
+    assert brunos.count(ALICES_SAMPLE) == 1
+    assert ALICES_SAMPLE in samples_section(brunos)
     # Alice talks to the pet of Bruno: the same, the other way round.
     assert ALICE_SAID in alices
     assert BRUNO_SAID not in alices
     assert ALICES_TOPIC not in alices
     assert alices.count(BRUNOS_TOPIC) == 1
     assert BRUNOS_TOPIC in avoided_section(alices)
+    assert ALICES_SAMPLE not in alices
+    assert alices.count(BRUNOS_SAMPLE) == 1
+    assert BRUNOS_SAMPLE in samples_section(alices)
