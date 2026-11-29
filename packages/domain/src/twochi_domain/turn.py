@@ -261,7 +261,7 @@ _LEAKS = re.compile(
     r"|<\s*/?\s*(?:ficha|contexto|historial|mensaje|aviso)\b"
     r"|^\s*#{1,3}\s"
     r"|\btemas que evita\b|\bcomo la ve su pareja\b|\bcomo se ve a si misma\b"
-    r"|\bgustos del catalogo\b"
+    r"|\bgustos del catalogo\b|\bmuestras de estilo\b"
     r"|\bas an ai\b|\blanguage model\b",
     re.MULTILINE,
 )

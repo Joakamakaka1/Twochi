@@ -231,7 +231,11 @@ class PydanticAiPetVoice:
             turn = result.output.to_turn()
             persona = request.persona
             faults = turn_faults(
-                turn, avoided=persona.avoided, heard=heard, phrases=persona.phrases
+                turn,
+                avoided=persona.avoided,
+                heard=heard,
+                phrases=persona.phrases,
+                samples=persona.samples,
             )
             if faults:
                 failure, retry_note = VoiceFailure.FAILED, True

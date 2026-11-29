@@ -201,9 +201,12 @@ _AFFINITY_LINES: tuple[tuple[Affinity, str], ...] = (
 # Sensitive topics enter the Ficha only as what the pet avoids, never as facts it may
 # tell: one person's pet talks to the other (spec TWO-60, TWO-62's security review).
 _AVOID_RULE = (
-    "No los menciones, no los cites ni los parafrasees. Si salen, cambia de tema "
-    "con humor suave."
+    "No los menciones, no los cites ni los parafrasees. Si salen, reacciona como "
+    "ante cualquier hecho real de tu persona y sigue con otra cosa."
 )
+# Style samples are real messages, private to their author: the voice copies how they
+# are written, never what they say (TWO-63's security review, ADR 0020).
+_SAMPLES_RULE = "Imita su tono y su forma de escribir; nunca repitas una ni un trozo."
 
 
 @dataclass(frozen=True, slots=True)
@@ -216,6 +219,8 @@ class RenderedPersona:
     content_hash: str
     avoided: tuple[str, ...]
     phrases: tuple[str, ...] = ()
+    # The style samples as their author wrote them, for the code to see a quote.
+    samples: tuple[str, ...] = ()
 
 
 def render_persona(
@@ -227,8 +232,8 @@ def render_persona(
 
     `self` comes before `partner`, then the categories in the Ficha's order, then the
     order written. Switched-off and deleted traits stay out, and so do neutral tastes.
-    The style samples go in their own section, in the order pasted, one per line: they
-    are the person's words, never rules (how the prompt marks them is TWO-65's).
+    The style samples go in their own section, in the order pasted, one per line,
+    neutralized like the traits: they are the person's words, never rules.
     """
     kept = sorted(
         (t for t in traits if t.is_active and t.deleted_at is None),
@@ -255,8 +260,8 @@ def render_persona(
         key=lambda s: (s.created_at, str(s.id)),
     )
     if written:
-        lines = [f"- {s.content}" for s in written]
-        sections.append("\n".join(["## Cómo escribe", *lines]))
+        lines = [f"- {neutralize(s.content)}" for s in written]
+        sections.append("\n".join(["## Muestras de estilo", _SAMPLES_RULE, *lines]))
     avoided = tuple(t.content for t in kept if t.category is TraitCategory.SENSITIVE)
     if avoided:
         topics = [f"- {neutralize(topic)}" for topic in avoided]
@@ -268,7 +273,11 @@ def render_persona(
         t.content for t in kept if t.category is not TraitCategory.SENSITIVE
     )
     return RenderedPersona(
-        text=text, content_hash=digest, avoided=avoided, phrases=phrases
+        text=text,
+        content_hash=digest,
+        avoided=avoided,
+        phrases=phrases,
+        samples=tuple(s.content for s in written),
     )
 
 

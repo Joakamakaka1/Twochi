@@ -123,6 +123,7 @@ async def take_turn(
                 answer.turn,
                 avoided=persona.avoided,
                 phrases=persona.phrases,
+                samples=persona.samples,
                 # Only what the speaker said: the pet's own lines are not theirs.
                 heard=(
                     cmd.text,
