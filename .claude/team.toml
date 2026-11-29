@@ -14,6 +14,9 @@
 [gate]
 # PR authors that write no declarations in the body.
 bots = ["dependabot[bot]"]
+# A symlink or a submodule added, changed or removed raises this mark: either can make
+# a path read content the rules never see.
+special_files_mark = "control"
 
 [gate.size]
 # The body section that declares the size and, next to it, the marks.
@@ -56,22 +59,56 @@ paths = [
 [[gate.marks]]
 name = "control"
 # The list of controls (ADR 0020). Keep it in step with .github/CODEOWNERS, which makes
-# GitHub ask for the owner's review on the same paths.
+# GitHub ask for the owner's review on the same paths. It names the files that configure
+# a check and every file that can override them: the tools read more than one.
 paths = [
+  # CI, the agent's configuration and instructions.
   ".github/**",
   ".claude/**",
   "CLAUDE.md",
   "AGENTS.md",
+  # The task runner, tool versions and local hooks; mise reads several file names.
   "justfile",
   "mise.toml",
+  "mise.*.toml",
+  ".mise.toml",
+  ".mise.*.toml",
+  ".mise/**",
+  "mise/**",
+  ".config/mise*",
+  ".config/mise/**",
+  ".tool-versions",
+  ".python-version",
   ".pre-commit-config.yaml",
+  # Python: packaging, the supply-chain cooldown, lint, types, tests and coverage.
   "pyproject.toml",
+  "uv.toml",
+  "conftest.py",
+  "**/pytest.ini",
+  "**/.pytest.ini",
+  "**/pytest.toml",
+  "**/tox.ini",
+  "**/setup.cfg",
+  "**/ruff.toml",
+  "**/.ruff.toml",
+  "**/pyrightconfig.json",
+  "**/.coveragerc",
+  # Front: the package manager, lint, types and tests.
+  "package.json",
   "pnpm-workspace.yaml",
+  ".npmrc",
   "**/eslint.config.*",
+  "**/vite.config.*",
   "**/vitest.config.*",
+  "**/vitest.workspace.*",
   "**/tsconfig*.json",
+  # The local checks and the modules they and the tests' fixtures import.
   "scripts/push_guard.py",
   "scripts/check_pr_body.py",
+  "scripts/git_env.py",
+  "scripts/slot.py",
+  "scripts/migration_drift.py",
+  # Secrets management and the accounts' foundations.
   "scripts/bitwarden_wizard.sh",
   "infra/bootstrap/**",
   # Oracle tests: the isolation between couples and the read-only backup role.
@@ -79,15 +116,29 @@ paths = [
   "packages/data/tests/test_backup_role.py",
 ]
 
-# Widening a database role's rights (ADR 0014).
+# A database role's rights (ADR 0014) and what can widen them indirectly: dynamic SQL,
+# owners, roles, extensions, row level security, policies and views (a view without
+# security_invoker reads past row level security).
 [[gate.marks.content]]
 paths = ["supabase/migrations/**"]
-pattern = '(?i)\b(grant|revoke|alter\s+role|create\s+role|alter\s+default\s+privileges|security\s+definer|bypassrls|disable\s+row\s+level\s+security)\b'
+pattern = '(?i)\b(grant|revoke|alter\s+role|create\s+role|alter\s+default\s+privileges|security\s+definer|security_invoker|bypassrls|row\s+level\s+security|execute(?!\s+(?:function|procedure)\b)|owner\s+to|set\s+role|set\s+session\s+authorization|create\s+extension|(create|alter|drop)\s+policy|create\s+(or\s+replace\s+)?view)\b|\b(using|with\s+check)\s*\(\s*true\s*\)'
 
-# IAM anywhere in the infrastructure.
+# IAM and resource policies anywhere in the infrastructure, and the modules it loads: a
+# module from elsewhere could hold IAM the rule never reads.
 [[gate.marks.content]]
 paths = ["infra/**"]
-pattern = '\baws_iam_|"iam:'
+pattern = '\baws_iam_|"iam:|_policy\b|aws_lambda_permission|\b[Pp]rincipals?\b|authorization_type\s*=\s*"NONE"|^\s*source\s*='
+
+# The scripts that run the checks, and the package manager's settings, in any package.
+[[gate.marks.content]]
+paths = ["**/package.json"]
+pattern = '^\s*"(test|lint|typecheck|check[^"]*|pre[a-z]+|post[a-z]+|install|prepare|pnpm)"\s*:'
+
+# Tool settings in a workspace member's pyproject.toml, which override the root's for
+# that folder. Its [tool.uv.sources] stays free: a new source shows in uv.lock.
+[[gate.marks.content]]
+paths = ["**/pyproject.toml"]
+pattern = '^\s*\[\[?tool\.(?!uv\.sources\]\s*$)'
 
 [gate.approval]
 # With this mark the PR needs a review APPROVED on its head commit by one of these
@@ -113,9 +164,13 @@ snapshots = [
   "**/*.snap",
   "**/testdata/**",
 ]
-# Added lines in a test file that skip or focus a test. Anchored to the start of the
-# line, where a decorator or a call goes, so the same words inside a string do not count.
+# Added lines in a test file that skip or focus a test, or keep pytest from collecting
+# it. Anchored to the start of the line, where a decorator, a call or a module-level
+# assignment goes, so the same words inside a string do not count.
 skip_patterns = [
+  '^\s*pytestmark\s*=',
+  '^\s*collect_ignore(_glob)?\s*[+=]',
+  '^\s*def\s+pytest_(collection_modifyitems|ignore_collect|collect_file|pycollect_makeitem|runtest_setup)\b',
   '^\s*@pytest\.mark\.(skip|skipif|xfail)\b',
   '^\s*pytest\.(skip|xfail|importorskip)\(',
   '^\s*@unittest\.(skip|skipIf|skipUnless|expectedFailure)\b',
@@ -126,9 +181,12 @@ skip_patterns = [
 [gate.dependencies]
 # The body section that names each new package.
 section = "Dependencias nuevas"
-# A new or updated package that runs code on install (an sdist or git build, an
-# install script) raises this mark. pnpm runs no install script that
-# pnpm-workspace.yaml does not allow, and that file is a control.
+# This mark goes up when a new or updated package runs code on install (an sdist or
+# git build, an install script), or when a package's source or pinned hash changes
+# without a new version. pnpm runs no install script its configuration does not allow
+# (pnpm-workspace.yaml, package.json, .npmrc), and those files are controls.
+# Known limit: a registry package with wheels for other platforms only is built on
+# this one, and that build goes unseen.
 install_script_mark = "control"
 lockfiles = [
   { path = "uv.lock", format = "uv" },

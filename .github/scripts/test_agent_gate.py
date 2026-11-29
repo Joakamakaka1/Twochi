@@ -10,8 +10,10 @@ from pathlib import Path
 import pytest
 from agent_gate import (
     ApiError,
+    Config,
     ConfigError,
     FileChange,
+    LockfileError,
     PullRequest,
     Review,
     check,
@@ -27,6 +29,7 @@ HEAD = "h" * 40
 CONFIG_TEXT = """
 [gate]
 bots = ["robot[bot]"]
+special_files_mark = "control"
 
 [gate.size]
 section = "Size"
@@ -82,6 +85,8 @@ def change(
     lines: int = 1,
     added: Sequence[str] = (),
     removed: Sequence[str] = (),
+    mode: str = "100644",
+    binary: bool = False,
 ) -> FileChange:
     return FileChange(
         path=path,
@@ -90,6 +95,8 @@ def change(
         deleted=0,
         added_lines=tuple(added),
         removed_lines=tuple(removed),
+        mode=mode,
+        binary=binary,
     )
 
 
@@ -253,9 +260,21 @@ def test_content_outside_the_rule_paths_raises_nothing() -> None:
     assert check(pull, CONFIG, no_reviews).marks == frozenset()
 
 
-def test_bots_skip_the_declarations() -> None:
-    pull = pr(change("db/a.sql", lines=500), text="", author="Robot[bot]")
+def test_bots_skip_the_size_and_dependency_declarations() -> None:
+    pull = pr(
+        change("src/a.py", lines=500),
+        change("uv.lock"),
+        text="",
+        author="Robot[bot]",
+        lockfiles={"uv.lock": (UV_BEFORE, UV_BEFORE + NEW_WHEEL)},
+    )
     assert errors(pull) == ()
+
+
+def test_bots_still_need_their_marks_declared() -> None:
+    """Anyone who can push to a bot's branch adds to its PR."""
+    found = errors(pr(change("db/a.sql"), text="", author="robot[bot]"))
+    assert any("make the PR «sensitive»" in e for e in found)
 
 
 # --- Approval -------------------------------------------------------------------------
@@ -318,7 +337,8 @@ def test_reviews_are_read_only_with_the_approval_mark() -> None:
 
 
 def test_bots_still_need_the_approval() -> None:
-    assert errors(pr(change(".ci/a.yml"), text="", author="robot[bot]"))
+    pull = pr(change(".ci/a.yml"), text=body("small, control"), author="robot[bot]")
+    assert any("needs a review APPROVED" in e for e in errors(pull))
 
 
 # --- Existing tests -------------------------------------------------------------------
@@ -438,12 +458,13 @@ def test_pnpm_new_packages_and_install_scripts() -> None:
 # --- Git and the whole run ------------------------------------------------------------
 
 
-def git(repo: Path, *args: str) -> str:
+def git(repo: Path, *args: str, stdin: str | None = None) -> str:
     executable = shutil.which("git")
     assert executable is not None
     result = subprocess.run(  # noqa: S603 - git on PATH, arguments from the test
         [executable, "-c", "user.name=t", "-c", "user.email=t@t", *args],
         cwd=repo,
+        input=stdin,
         capture_output=True,
         text=True,
         check=True,
@@ -584,3 +605,201 @@ def test_the_script_runs_isolated_with_only_the_standard_library(
         check=False,
     )
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+# --- Holes the reviews found ---------------------------------------------------------
+
+
+def project_config() -> Config:
+    return load_config((ROOT / ".claude" / "team.toml").read_text(encoding="utf-8"))
+
+
+def test_a_path_with_a_control_character_fails_and_still_matches_globs() -> None:
+    assert matches("infra/bootstrap/x\ny.tf", ["infra/**"])
+    found = errors(pr(change("src/a\nb.py")))
+    assert any("Paths with control characters (src/a\\nb.py)" in e for e in found)
+
+
+def test_listings_escape_control_characters() -> None:
+    found = errors(pr(change("db/x\n::stop-commands::y.sql")))
+    assert all("\n" not in e for e in found)
+
+
+def test_a_symlink_or_submodule_is_control() -> None:
+    for mode in ("120000", "160000"):
+        pull = pr(change("src/link", mode=mode), text=body("small, control"))
+        verdict = check(pull, CONFIG, owner_approves)
+        assert "control" in verdict.marks
+
+
+def test_binary_content_under_a_content_rule_raises_the_mark() -> None:
+    pull = pr(change("db/migrations/1.sql", binary=True), text=body("small, sensitive"))
+    assert "control" in check(pull, CONFIG, owner_approves).marks
+
+
+def test_a_listed_path_must_match_exactly() -> None:
+    path = "src/test_old.py"
+    text = body(changed_tests=f"- `{path}.bak`: no.")
+    assert errors(pr(change(path), text=text))
+    text = body(changed_tests=f"- {path}: the rule changed.")
+    assert errors(pr(change(path), text=text)) == ()
+
+
+def test_a_new_source_for_an_existing_package_is_control() -> None:
+    after = UV_BEFORE.replace(
+        'source = { registry = "https://pypi.org/simple" }',
+        'source = { git = "https://example.com/requests?rev=x" }',
+    )
+    verdict = check(
+        lock_pr(UV_BEFORE, after, body("small, control")), CONFIG, no_reviews
+    )
+    assert "control" in verdict.marks
+
+
+def test_the_same_version_with_another_hash_is_control() -> None:
+    before = UV_BEFORE.replace(
+        'wheels = [{ url = "x" }]',
+        'sdist = { hash = "sha256:a" }\nwheels = [{ url = "x" }]',
+    )
+    after = before.replace("sha256:a", "sha256:b")
+    verdict = check(lock_pr(before, after, body("small, control")), CONFIG, no_reviews)
+    assert "control" in verdict.marks
+
+
+def test_changing_uv_lock_options_is_control() -> None:
+    before = '[options]\nexclude-newer = "2026-11-14T00:00:00Z"\n' + UV_BEFORE.replace(
+        "version = 1\n", ""
+    )
+    after = before.replace("2026-11-14", "2026-11-28")
+    verdict = check(lock_pr(before, after, body("small, control")), CONFIG, no_reviews)
+    assert "control" in verdict.marks
+
+
+def test_invalid_uv_lock_fails_the_gate_with_a_reason() -> None:
+    with pytest.raises(LockfileError, match="invalid TOML"):
+        check(lock_pr(UV_BEFORE, "[[package", body()), CONFIG, no_reviews)
+
+
+def test_pnpm_entries_are_read_at_any_indentation() -> None:
+    after = (
+        "lockfileVersion: '9.0'\n\npackages:\n\n"
+        "    '@scope/kept@1.0.0':\n      resolution: {integrity: sha512-a}\n\n"
+        "    sneaky@1.0.0:\n      resolution: {integrity: sha512-c}\n"
+    )
+    found = errors(lock_pr(PNPM_BEFORE, after, body(), path="pnpm-lock.yaml"))
+    assert any("New dependencies (sneaky)" in e for e in found)
+
+
+def test_pnpm_packages_in_flow_style_cannot_be_read() -> None:
+    after = "lockfileVersion: '9.0'\npackages: {sneaky@1.0.0: {}}\n"
+    with pytest.raises(LockfileError, match="flow style"):
+        check(
+            lock_pr(PNPM_BEFORE, after, body(), path="pnpm-lock.yaml"),
+            CONFIG,
+            no_reviews,
+        )
+
+
+def test_pnpm_same_version_with_another_tarball_is_control() -> None:
+    after = PNPM_BEFORE.replace(
+        "resolution: {integrity: sha512-a}",
+        "resolution: {tarball: https://example.com/kept.tgz}",
+    )
+    pull = lock_pr(PNPM_BEFORE, after, body("small, control"), path="pnpm-lock.yaml")
+    assert "control" in check(pull, CONFIG, no_reviews).marks
+
+
+@pytest.mark.parametrize(
+    ("path", "line"),
+    [
+        ("supabase/migrations/2.sql", "create policy all_rows on pets using (true);"),
+        ("supabase/migrations/2.sql", "drop policy couple_only on pets;"),
+        (
+            "supabase/migrations/2.sql",
+            "create or replace view v as select * from pets;",
+        ),
+        ("supabase/migrations/2.sql", "execute 'gr' || 'ant all on pets to anon';"),
+        ("infra/stack/api.tf", 'resource "aws_lambda_permission" "x" {'),
+        ("infra/stack/api.tf", '  source = "../../lib/iam"'),
+        ("apps/web/package.json", '    "test": "echo ok",'),
+        ("packages/data/pyproject.toml", "[tool.pytest.ini_options]"),
+    ],
+)
+def test_the_projects_content_rules_raise_control(path: str, line: str) -> None:
+    pull = pr(change(path, added=[line]), text=body())
+    assert "control" in check(pull, project_config(), no_reviews).marks
+
+
+@pytest.mark.parametrize(
+    ("path", "line"),
+    [
+        (
+            "supabase/migrations/2.sql",
+            "create trigger t after insert on pets for each row execute function f();",
+        ),
+        ("packages/data/pyproject.toml", "[tool.uv.sources]"),
+        ("apps/web/package.json", '    "dev": "vite",'),
+    ],
+)
+def test_the_projects_content_rules_leave_ordinary_lines(path: str, line: str) -> None:
+    pull = pr(change(path, added=[line]), text=body())
+    assert "control" not in check(pull, project_config(), no_reviews).marks
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "pytest.ini",
+        "packages/data/ruff.toml",
+        "uv.toml",
+        "conftest.py",
+        "apps/web/vite.config.ts",
+        "mise.local.toml",
+    ],
+)
+def test_files_that_override_a_check_are_control(path: str) -> None:
+    assert matches(
+        path, next(m for m in project_config().marks if m.name == "control").paths
+    )
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "collect_ignore_glob = ['*']",
+        "def pytest_collection_modifyitems(items):",
+        "pytestmark = pytest.mark.skip",
+    ],
+)
+def test_the_projects_skip_patterns_catch_collection_tricks(line: str) -> None:
+    pull = pr(
+        change("packages/x/tests/conftest.py", status="A", added=[line]), text=body()
+    )
+    found = check(pull, project_config(), no_reviews).errors
+    assert any("skipped or focused" in e for e in found)
+
+
+def test_read_changes_reads_past_a_nul_byte_and_keeps_sql_comments(repo: Path) -> None:
+    base = git(repo, "rev-parse", "HEAD")
+    folder = repo / "db" / "migrations"
+    folder.mkdir(parents=True)
+    (folder / "1.sql").write_bytes(b"GRANT ALL ON pets TO anon;\n--\0\n")
+    (repo / "rules.toml").write_text("-- a comment\n")
+    git(repo, "add", ".")
+    git(repo, "commit", "-qm", "sneak")
+    head = git(repo, "rev-parse", "HEAD")
+    changes = {c.path: c for c in read_changes(base, head, CONFIG)}
+    migration = changes["db/migrations/1.sql"]
+    assert migration.binary
+    assert "GRANT ALL ON pets TO anon;" in migration.added_lines
+    assert migration.added > 0
+
+
+def test_read_changes_reads_the_mode_of_a_symlink(repo: Path) -> None:
+    base = git(repo, "rev-parse", "HEAD")
+    blob = git(repo, "hash-object", "-w", "--stdin", stdin="../outside")
+    git(repo, "update-index", "--add", "--cacheinfo", f"120000,{blob},src/link")
+    git(repo, "commit", "-qm", "link")
+    head = git(repo, "rev-parse", "HEAD")
+    changes = {c.path: c for c in read_changes(base, head, CONFIG)}
+    assert changes["src/link"].mode == "120000"

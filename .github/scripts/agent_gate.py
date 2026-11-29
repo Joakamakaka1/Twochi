@@ -19,8 +19,9 @@ Checks, each against the merge base of base and head:
 - Dependencies: a package new to a lockfile fails unless the body names it, and one
   that runs code on install raises the install-script mark.
 
-Bots skip the declarations (size, marks, dependencies): they write no such body. The
-approval and the existing tests still apply to them.
+Bots skip the size and dependency declarations, which they cannot write. Marks still
+need declaring, by whoever edits the body: anyone who can push to a bot's branch can
+add to its PR. The approval and the existing tests apply to them too.
 
 Runs on the CI runner's Python (3.12 and later) with `-I`, so it imports nothing but
 the standard library and nothing from its own folder: the section parser it shares in
@@ -58,6 +59,11 @@ WORD = re.compile(r"[^\W\d_]+")
 PACKAGE_TOKEN = re.compile(r"@?[A-Za-z0-9][A-Za-z0-9._-]*(?:/[A-Za-z0-9._-]+)?")
 PEP503 = re.compile(r"[-_.]+")
 REVIEW_STATES = ("APPROVED", "CHANGES_REQUESTED", "DISMISSED")
+SPECIAL_MODES = ("120000", "160000")
+# A path with a control character could slip past a glob or a reader of the log.
+CONTROL_CHARACTER = re.compile(r"[\x00-\x1f\x7f]")
+# What separates the paths a body lists: spaces, backticks, commas and the like.
+LIST_SEPARATOR = re.compile(r"[\s`,;()<>\[\]]+")
 LOCK_FORMATS = ("uv", "pnpm")
 SHOWN = 5
 HTTP_TIMEOUT = 30
@@ -74,6 +80,10 @@ class ConfigError(GateError):
 
 class GitError(GateError):
     """A git command failed; its message says which and why."""
+
+
+class LockfileError(GateError):
+    """A lockfile has a shape the gate cannot read, so it cannot see what it adds."""
 
 
 class ApiError(GateError):
@@ -119,6 +129,7 @@ class Config:
     generated: tuple[str, ...]
     marks: tuple[Mark, ...]
     approval_mark: str
+    special_mark: str
     owners: frozenset[str]
     bots: frozenset[str]
     tests_section: str
@@ -247,9 +258,11 @@ def load_config(text: str) -> Config:
     deps = _table(gate, "dependencies", "gate")
     approval_mark = _text(approval, "mark", "gate.approval").casefold()
     install_mark = _text(deps, "install_script_mark", "gate.dependencies").casefold()
+    special_mark = _text(gate, "special_files_mark", "gate").casefold()
     for name, where in (
         (approval_mark, "gate.approval.mark"),
         (install_mark, "gate.dependencies.install_script_mark"),
+        (special_mark, "gate.special_files_mark"),
     ):
         if name not in names:
             raise ConfigError(f"{where} must be one of gate.marks.")
@@ -276,6 +289,7 @@ def load_config(text: str) -> Config:
         generated=_texts(size, "generated", "gate.size"),
         marks=marks,
         approval_mark=approval_mark,
+        special_mark=special_mark,
         owners=owners,
         bots=frozenset(b.casefold() for b in _texts(gate, "bots", "gate")),
         tests_section=_text(tests, "section", "gate.tests"),
@@ -314,7 +328,7 @@ def _glob_regex(pattern: str) -> re.Pattern[str]:
         else:
             out.append(re.escape(pattern[index]))
             index += 1
-    return re.compile("".join(out) + r"\Z")
+    return re.compile("".join(out) + r"\Z", re.DOTALL)
 
 
 def matches(path: str, patterns: Iterable[str]) -> bool:
@@ -431,6 +445,11 @@ class FileChange:
     # Added and removed lines, for the content rules and the skip patterns.
     added_lines: tuple[str, ...] = ()
     removed_lines: tuple[str, ...] = ()
+    # git's mode at the head (at the base when deleted): 120000 a symlink, 160000 a
+    # submodule.
+    mode: str = "100644"
+    # Whether git sees binary content: content rules cannot read it.
+    binary: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -467,18 +486,33 @@ class Verdict:
 @dataclass(frozen=True, slots=True)
 class Package:
     version: str
+    # Where it comes from: a registry, or a git, URL or tarball source.
+    source: str
+    # The hash the lockfile pins for this version.
+    digest: str
     # Whether installing it runs the package's own code (a build or install script).
     runs_code: bool
 
 
-def _uv_packages(text: str) -> dict[str, Package]:
+Packages = dict[str, set[Package]]
+
+
+def _lock_toml(text: str) -> dict[str, Any]:
+    try:
+        return tomllib.loads(text)
+    except tomllib.TOMLDecodeError as error:
+        raise LockfileError(f"uv lockfile: invalid TOML ({error}).") from error
+
+
+def _uv_packages(text: str) -> Packages:
     """Registry, git and URL packages of a uv.lock; workspace members are own code.
 
     A registry package with no wheel is built from its sdist, and git and URL sources
-    are built too: building runs the package's code.
+    are built too: building runs the package's code. One name may resolve to several
+    versions (a fork by markers), so each name holds a set.
     """
-    packages: dict[str, Package] = {}
-    raw = cast("list[object]", tomllib.loads(text).get("package", []))
+    packages: Packages = {}
+    raw = cast("list[object]", _lock_toml(text).get("package", []))
     for item in raw:
         if not isinstance(item, dict):
             continue
@@ -486,46 +520,97 @@ def _uv_packages(text: str) -> dict[str, Package]:
         source = cast("Mapping[str, object]", entry.get("source") or {})
         if not any(key in source for key in ("registry", "git", "url")):
             continue
-        builds = "registry" not in source or not entry.get("wheels")
-        packages[normalized_package(str(entry.get("name", "")))] = Package(
-            version=str(entry.get("version", "")), runs_code=builds
+        wheels = cast("list[Mapping[str, object]]", entry.get("wheels") or [])
+        sdist = cast("Mapping[str, object]", entry.get("sdist") or {})
+        digest = str(sdist.get("hash") or (wheels[0].get("hash") if wheels else ""))
+        name = normalized_package(str(entry.get("name", "")))
+        packages.setdefault(name, set()).add(
+            Package(
+                version=str(entry.get("version", "")),
+                source=json.dumps(dict(source), sort_keys=True),
+                digest=digest,
+                runs_code="registry" not in source or not wheels,
+            )
         )
     return packages
 
 
-_PNPM_KEY = re.compile(r"^  '?(?P<key>[^'\s][^']*?)'?:\s*$")
+_PNPM_KEY = re.compile(r"^'?(?P<key>[^'\s][^']*?)'?:\s*$")
+_PNPM_RESOLUTION = re.compile(r"^resolution: \{(?P<value>.*)\}\s*$")
+_PNPM_REGISTRY = re.compile(r"^integrity: (?P<digest>\S+)$")
 
 
-def _pnpm_packages(text: str) -> dict[str, Package]:
+def _pnpm_packages(text: str) -> Packages:
     """Entries of the `packages:` section of a pnpm lockfile (v9), read line by line.
 
-    `requiresBuild: true` marks an install script where the lockfile records it; pnpm
-    v10 and later run none unless the workspace allows it, a file the config should
-    list among the paths of the install-script mark.
+    A resolution with only an integrity hash comes from the registry; any other (a
+    tarball, git or a folder) is its own source. `requiresBuild: true` marks an install
+    script where the lockfile records it, but v9 lockfiles record none: pnpm v10 and
+    later run no install script that its configuration does not allow, so the files
+    that configure it belong among the paths of the install-script mark.
     """
-    packages: dict[str, Package] = {}
-    current: str | None = None
+    entries: dict[tuple[str, str], dict[str, str | bool]] = {}
+    current: tuple[str, str] | None = None
     inside = False
+    # The keys' indentation, from the section's first entry: pnpm accepts any.
+    indent: int | None = None
     for line in text.splitlines():
         if line and not line[0].isspace():
+            if line.startswith("packages:") and line.rstrip() != "packages:":
+                raise LockfileError(
+                    "pnpm lockfile: a `packages:` section in flow style."
+                )
             inside = line.rstrip() == "packages:"
             current = None
             continue
-        if not inside:
+        if not inside or not line.strip():
             continue
-        key = _PNPM_KEY.match(line)
+        depth = len(line) - len(line.lstrip(" "))
+        if indent is None:
+            indent = depth
+        content = line.strip()
+        key = _PNPM_KEY.match(content) if depth == indent else None
+        resolution = _PNPM_RESOLUTION.match(content) if depth > indent else None
+        if depth < indent:
+            raise LockfileError(
+                f"pnpm lockfile: an unexpected line in packages: {line!r}"
+            )
+        if depth == indent and not key:
+            raise LockfileError(f"pnpm lockfile: an entry it cannot read: {line!r}")
         if key:
             spec = key.group("key")
             at = spec.rfind("@")
             name, version = (spec[:at], spec[at + 1 :]) if at > 0 else (spec, "")
-            current = normalized_package(name)
-            packages[current] = Package(version=version, runs_code=False)
-        elif current and line.strip() == "requiresBuild: true":
-            packages[current] = Package(packages[current].version, runs_code=True)
+            current = (normalized_package(name), version)
+            entries[current] = {"source": "", "digest": "", "runs_code": False}
+        elif current and resolution:
+            value = resolution.group("value").strip()
+            registry = _PNPM_REGISTRY.match(value)
+            entries[current]["source"] = "registry" if registry else value
+            entries[current]["digest"] = registry.group("digest") if registry else value
+        elif current and content == "requiresBuild: true":
+            entries[current]["runs_code"] = True
+    packages: Packages = {}
+    for (name, version), facts in entries.items():
+        packages.setdefault(name, set()).add(
+            Package(
+                version=version,
+                source=str(facts["source"]),
+                digest=str(facts["digest"]),
+                runs_code=bool(facts["runs_code"]),
+            )
+        )
     return packages
 
 
-def _lock_packages(text: str | None, lock_format: str) -> dict[str, Package]:
+def _lock_options(text: str | None, lock_format: str) -> str:
+    """The settings that decide how a lockfile resolves (uv's `[options]`)."""
+    if text is None or lock_format != "uv":
+        return ""
+    return json.dumps(_lock_toml(text).get("options", {}), sort_keys=True, default=str)
+
+
+def _lock_packages(text: str | None, lock_format: str) -> Packages:
     if text is None:
         return {}
     if lock_format == "uv":
@@ -536,33 +621,57 @@ def _lock_packages(text: str | None, lock_format: str) -> dict[str, Package]:
 @dataclass(frozen=True, slots=True)
 class DependencyFacts:
     new: tuple[str, ...]
+    # New or changed packages that run code on install, and packages whose source or
+    # pinned hash changed without a new version: each raises the install-script mark.
     runs_code: tuple[str, ...]
+    resolved_elsewhere: tuple[str, ...]
 
 
 def dependency_facts(pr: PullRequest, config: Config) -> DependencyFacts:
-    """Packages new to a lockfile, and new or changed ones that run code on install."""
+    """Packages new to a lockfile, and the resolutions that need the owner."""
     new: set[str] = set()
     runs_code: set[str] = set()
+    elsewhere: set[str] = set()
     for lockfile in config.lockfiles:
         before_text, after_text = pr.lockfiles.get(lockfile.path, (None, None))
         if before_text == after_text:
             continue
         before = _lock_packages(before_text, lockfile.format)
         after = _lock_packages(after_text, lockfile.format)
-        for name, package in after.items():
-            old = before.get(name)
-            if old is None:
+        if _lock_options(before_text, lockfile.format) != _lock_options(
+            after_text, lockfile.format
+        ):
+            elsewhere.add(f"{lockfile.path} options")
+        for name, resolved in after.items():
+            old = before.get(name, set())
+            if not old:
                 new.add(name)
-            if package.runs_code and (old is None or old.version != package.version):
+            if any(package.runs_code for package in resolved - old):
                 runs_code.add(name)
-    return DependencyFacts(new=tuple(sorted(new)), runs_code=tuple(sorted(runs_code)))
+            old_sources = {package.source for package in old}
+            old_pins = {(p.version, p.source): p.digest for p in old}
+            if old and any(
+                package.source not in old_sources
+                or old_pins.get((package.version, package.source), package.digest)
+                != package.digest
+                for package in resolved
+            ):
+                elsewhere.add(name)
+    return DependencyFacts(
+        new=tuple(sorted(new)),
+        runs_code=tuple(sorted(runs_code)),
+        resolved_elsewhere=tuple(sorted(elsewhere)),
+    )
 
 
 # --- Rules ----------------------------------------------------------------------------
 
 
 def _listing(items: Sequence[str]) -> str:
-    return ", ".join(items[:SHOWN]) + (" …" if len(items) > SHOWN else "")
+    """The first items, with control characters escaped: a line break in a path could
+    start a workflow command in the log."""
+    shown = [CONTROL_CHARACTER.sub(lambda m: repr(m.group())[1:-1], i) for i in items]
+    return ", ".join(shown[:SHOWN]) + (" …" if len(items) > SHOWN else "")
 
 
 def measured_size(pr: PullRequest, config: Config) -> tuple[str, int, int]:
@@ -593,15 +702,21 @@ def raised_marks(
             if matches(change.path, mark.paths):
                 reasons.append(change.path)
                 continue
+            if mark.name == config.special_mark and change.mode in SPECIAL_MODES:
+                reasons.append(f"{change.path} (symlink or submodule)")
+                continue
+            ruled = [rule for rule in mark.content if matches(change.path, rule.paths)]
             lines = (*change.added_lines, *change.removed_lines)
-            if any(
-                matches(change.path, rule.paths)
-                and any(rule.pattern.search(line) for line in lines)
-                for rule in mark.content
-            ):
+            if ruled and change.binary:
+                # Content the rules cannot read raises the mark: fail closed.
+                reasons.append(f"{change.path} (binary content)")
+            elif any(rule.pattern.search(line) for rule in ruled for line in lines):
                 reasons.append(f"{change.path} (content)")
         if mark.name == config.install_script_mark:
             reasons.extend(f"{name} (install script)" for name in deps.runs_code)
+            reasons.extend(
+                f"{name} (source or hash changed)" for name in deps.resolved_elsewhere
+            )
         if reasons:
             raised[mark.name] = reasons
     return raised
@@ -623,7 +738,10 @@ def approved_by_owner(reviews: Sequence[Review], head: str, config: Config) -> b
 
 def test_errors(pr: PullRequest, config: Config) -> list[str]:
     """Existing tests changed or deleted, and skips or focuses added, not listed."""
-    listed = section_text(pr.body, config.tests_section).replace("`", "")
+    listed = {
+        token.rstrip(":.")
+        for token in LIST_SEPARATOR.split(section_text(pr.body, config.tests_section))
+    }
     changed: list[str] = []
     skipped: list[str] = []
     for change in pr.changes:
@@ -658,13 +776,27 @@ def check(
 ) -> Verdict:
     """Judge the PR; `reviews` is called only when the approval mark is raised."""
     errors: list[str] = []
+    odd = sorted(
+        change.path for change in pr.changes if CONTROL_CHARACTER.search(change.path)
+    )
+    if odd:
+        errors.append(
+            f"Paths with control characters ({_listing(odd)}): rename them, the gate "
+            "does not judge them."
+        )
     deps = dependency_facts(pr, config)
     size, lines, files = measured_size(pr, config)
     raised = raised_marks(pr, config, deps)
     is_bot = pr.author.casefold() in config.bots
 
+    stated = declared(pr.body, config)
+    for name, reasons in raised.items():
+        if name not in stated.marks:
+            errors.append(
+                f"{_listing(reasons)} make the PR «{name}»: declare it in "
+                f"«{config.size_section}»."
+            )
     if not is_bot:
-        stated = declared(pr.body, config)
         # No declared size claims the smallest one, as a PR with no size section does.
         claimed = stated.size or config.sizes[0]
         if config.sizes.index(size) > config.sizes.index(claimed):
@@ -673,12 +805,6 @@ def check(
                 f"generated files aside) but «{config.size_section}» declares "
                 f"{stated.size or 'nothing'}: declare {size} or split the PR."
             )
-        for name, reasons in raised.items():
-            if name not in stated.marks:
-                errors.append(
-                    f"{_listing(reasons)} make the PR «{name}»: declare it in "
-                    f"«{config.size_section}»."
-                )
         missing = sorted(set(deps.new) - declared_packages(pr.body, config))
         if missing:
             errors.append(
@@ -740,14 +866,19 @@ def _blob(commit: str, path: str) -> str | None:
 def _changed_lines(
     base: str, head: str, path: str
 ) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    # --text: a NUL byte would make git call the file binary and show no lines.
     diff = _git(
         "diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--no-color", "-U0",
-        base, head, "--", f":(literal){path}",
+        "--text", base, head, "--", f":(literal){path}",
     ).decode("utf-8", "replace")  # fmt: skip
     added: list[str] = []
     removed: list[str] = []
-    for line in diff.splitlines():
-        if line.startswith(("+++", "---")):
+    in_hunk = False
+    for line in diff.split("\n"):
+        if line.startswith("@@"):
+            in_hunk = True
+            continue
+        if not in_hunk:
             continue
         if line.startswith("+"):
             added.append(line[1:])
@@ -759,8 +890,17 @@ def _changed_lines(
 def read_changes(base: str, head: str, config: Config) -> tuple[FileChange, ...]:
     """Every file the PR changes against the merge base, both ends of a move apart."""
     common = ("--no-ext-diff", "--no-textconv", "--no-renames", "-z", base, head)
-    status = _git("diff", "--name-status", *common).decode("utf-8").split("\0")
-    letters = {status[i + 1]: status[i][:1] for i in range(0, len(status) - 1, 2)}
+    # `:old new oldsha newsha S` then the path: the status letter and both modes.
+    raw = _git("diff", "--raw", *common).decode("utf-8").split("\0")
+    letters: dict[str, str] = {}
+    modes: dict[str, str] = {}
+    for i in range(0, len(raw) - 1, 2):
+        fields = raw[i].split()
+        if len(fields) < 5:
+            continue
+        old_mode, new_mode, letter = fields[0].lstrip(":"), fields[1], fields[4][:1]
+        letters[raw[i + 1]] = letter
+        modes[raw[i + 1]] = old_mode if letter == "D" else new_mode
     numstat = _git("diff", "--numstat", *common).decode("utf-8").split("\0")
     content_paths = [
         pattern
@@ -773,18 +913,22 @@ def read_changes(base: str, head: str, config: Config) -> tuple[FileChange, ...]
         if not entry:
             continue
         added, deleted, path = entry.split("\t", 2)
+        # numstat gives `-` for a binary file even with --text; its patch, with --text,
+        # still has lines, which then count for the size.
+        binary = not added.isdigit()
         lines: tuple[tuple[str, ...], tuple[str, ...]] = ((), ())
-        if matches(path, (*config.tests, *content_paths)):
+        if binary or matches(path, (*config.tests, *content_paths)):
             lines = _changed_lines(base, head, path)
         changes.append(
             FileChange(
                 path=path,
                 status=letters.get(path, "M"),
-                # A binary file counts as a file, not as lines.
-                added=int(added) if added.isdigit() else 0,
-                deleted=int(deleted) if deleted.isdigit() else 0,
+                added=len(lines[0]) if binary else int(added),
+                deleted=len(lines[1]) if binary else int(deleted),
                 added_lines=lines[0],
                 removed_lines=lines[1],
+                mode=modes.get(path, "100644"),
+                binary=binary,
             )
         )
     return tuple(changes)
