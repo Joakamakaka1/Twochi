@@ -210,4 +210,4 @@ lockfiles = [
   { path = "uv.lock", format = "uv" },
   { path = "pnpm-lock.yaml", format = "pnpm" },
 ]
-# gate verified 20261129200256
+# gate verified 20261129200256 (re-push)
