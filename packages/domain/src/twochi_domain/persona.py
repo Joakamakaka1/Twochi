@@ -43,6 +43,11 @@ class TraitAction(StrEnum):
 
 # One sentence: room for «cuando tiene hambre dice que se muere», not for a paragraph.
 TRAIT_MAX_LENGTH = 200
+# How many traits one author keeps on one pet. The Ficha is rendered into every turn's
+# prompt and into each persona version, so it needs a ceiling: with two authors a pet
+# has at most 100 traits, some 20,000 characters, and the style samples add 6,000.
+# 50 is far above what a person writes in a sitting (the voice asks for 5).
+TRAIT_MAX_COUNT = 50
 
 # A real, short message: longer than a trait, still one chat bubble.
 STYLE_SAMPLE_MAX_LENGTH = 300
@@ -114,6 +119,19 @@ def category_allowed(category: TraitCategory, perspective: Perspective) -> bool:
 def categories_for(perspective: Perspective) -> tuple[TraitCategory, ...]:
     """The categories a trait of this perspective may have, in the Ficha's order."""
     return tuple(c for c in TraitCategory if category_allowed(c, perspective))
+
+
+def has_room_for_trait(traits: Sequence[PersonaTrait], author: UserId) -> bool:
+    """Whether `author` may add another trait on the pet whose traits these are.
+
+    Only what the author wrote and has not deleted counts. A trait the person it is
+    about switched off still counts: they could switch it back on, and the Ficha would
+    hold more than the cap; the author sees it and may delete it to make room.
+    """
+    written = sum(
+        1 for t in traits if t.author_user_id == author and t.deleted_at is None
+    )
+    return written < TRAIT_MAX_COUNT
 
 
 def may_edit(trait: PersonaTrait, user: UserId) -> bool:
