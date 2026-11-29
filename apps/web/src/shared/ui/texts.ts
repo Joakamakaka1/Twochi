@@ -59,6 +59,9 @@ export const texts = {
     active: "Activo",
     inactive: "Desactivado",
     switchedOffByPartner: "Tu pareja lo ha desactivado",
+    // What the Ficha says when the API refuses another trait: the text stays in the box.
+    traitsFullFailure:
+      "Ya has escrito el máximo de rasgos sobre esta persona. Borra alguno para añadir otro; lo que has escrito sigue en el campo.",
     draftProblems: {
       empty: "Escribe el rasgo antes de guardarlo.",
       too_long: (max: number) => `Un rasgo es una frase: como mucho ${String(max)} caracteres.`,

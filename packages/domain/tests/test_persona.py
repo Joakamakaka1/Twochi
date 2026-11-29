@@ -3,12 +3,13 @@ and who sees, edits and switches off a trait."""
 
 from dataclasses import replace
 from datetime import UTC, datetime
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
 
 from twochi_domain.ids import PetId, TraitId, UserId
 from twochi_domain.persona import (
+    TRAIT_MAX_COUNT,
     PersonaTrait,
     Perspective,
     PetPeople,
@@ -16,6 +17,7 @@ from twochi_domain.persona import (
     TraitCategory,
     categories_for,
     category_allowed,
+    has_room_for_trait,
     may_edit,
     may_switch,
     perspective_of,
@@ -181,3 +183,39 @@ def test_a_deleted_trait_is_only_read() -> None:
 
     assert trait_action(deleted, BRUNO) is TraitAction.READ
     assert trait_action(deleted, ALICE) is TraitAction.READ
+
+
+def written_by(author: UserId, count: int) -> list[PersonaTrait]:
+    return [replace(trait(author=author), id=TraitId(uuid4())) for _ in range(count)]
+
+
+def test_an_author_has_room_up_to_the_cap_and_not_for_the_next_one() -> None:
+    assert TRAIT_MAX_COUNT == 50
+    assert has_room_for_trait([], ALICE)
+    assert has_room_for_trait(written_by(ALICE, TRAIT_MAX_COUNT - 1), ALICE)
+    assert not has_room_for_trait(written_by(ALICE, TRAIT_MAX_COUNT), ALICE)
+    assert not has_room_for_trait(written_by(ALICE, TRAIT_MAX_COUNT + 5), ALICE)
+
+
+def test_a_deleted_trait_does_not_count_for_the_cap() -> None:
+    full = written_by(ALICE, TRAIT_MAX_COUNT)
+    one_deleted = [replace(full[0], deleted_at=T0), *full[1:]]
+
+    assert has_room_for_trait(one_deleted, ALICE)
+
+
+def test_what_the_partner_wrote_does_not_count_for_the_authors_cap() -> None:
+    theirs = written_by(BRUNO, TRAIT_MAX_COUNT)
+
+    assert has_room_for_trait([*theirs, *written_by(ALICE, 3)], ALICE)
+    assert not has_room_for_trait(theirs, BRUNO)
+
+
+def test_a_trait_switched_off_still_counts_for_the_cap() -> None:
+    # Else the person it is about could switch them back on and leave the Ficha with
+    # more than the cap of one author's.
+    switched_off = [
+        replace(t, is_active=False) for t in written_by(BRUNO, TRAIT_MAX_COUNT)
+    ]
+
+    assert not has_room_for_trait(switched_off, BRUNO)

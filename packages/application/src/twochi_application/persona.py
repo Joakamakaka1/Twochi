@@ -19,11 +19,13 @@ from twochi_domain.persona import (
     STYLE_SAMPLE_MAX_COUNT,
     PersonaTrait,
     Perspective,
+    PetPeople,
     StyleSample,
     TraitAction,
     TraitCategory,
     categories_for,
     category_allowed,
+    has_room_for_trait,
     may_edit,
     may_switch,
     perspective_of,
@@ -105,6 +107,10 @@ class TraitChangeRefusedError(TwochiError):
     """The actor sees the trait but may not make this change to it."""
 
 
+class TraitsFullError(TwochiError):
+    """The author already has as many traits on the pet as fit (TRAIT_MAX_COUNT)."""
+
+
 class CategoryNotAllowedError(TwochiError):
     """The category does not go with the actor's perspective: a sensitive topic is
     only ever the person's own."""
@@ -149,33 +155,44 @@ def _seen_by(trait: PersonaTrait, actor: UserActor) -> SeenTrait:
 async def add_persona_trait(
     cmd: AddPersonaTrait, *, db: Database, clock: Clock
 ) -> SeenTrait:
-    """Add a trait once per key, with the perspective the actor has on the pet.
+    """Add a trait once per key, with the perspective the actor has on the pet, and
+    only while its author has room for another on it.
 
-    A retry with the key returns the trait it added. The key is refused, as for care
-    actions, when it already named another trait: another pet, category or content,
-    or one since deleted.
+    The pet is locked first, so two adds never both take the last place and a retry
+    waits for the add it repeats. A retry with the key returns the trait it added, even
+    with no room left. The key is refused, as for care actions, when it already named
+    another trait: another pet, category or content, or one since deleted.
     """
     author = cmd.actor.user_id
     async with db.transaction(cmd.actor) as tx:
-        people = await tx.pets.people(cmd.pet_id)
+        pet = await tx.pets.lock(cmd.pet_id)
+        people = (
+            None
+            if pet is None
+            else PetPeople(pet.represents_user_id, pet.caretaker_user_id)
+        )
         perspective = None if people is None else perspective_of(people, author)
         if perspective is None:
             raise PetNotFoundError
         if not category_allowed(cmd.category, perspective):
             raise CategoryNotAllowedError
-        new = NewPersonaTrait(
-            pet_id=cmd.pet_id,
-            author_user_id=author,
-            perspective=perspective,
-            category=cmd.category,
-            content=cmd.content,
-        )
-        added = await tx.traits.add(
-            new, at=clock.now(), idempotency_key=cmd.idempotency_key
-        )
-        if added is not None:
-            return _seen_by(added, cmd.actor)
         stored = await tx.traits.by_key(author, cmd.idempotency_key)
+        if stored is None:
+            if not has_room_for_trait(await tx.traits.about(cmd.pet_id), author):
+                raise TraitsFullError
+            new = NewPersonaTrait(
+                pet_id=cmd.pet_id,
+                author_user_id=author,
+                perspective=perspective,
+                category=cmd.category,
+                content=cmd.content,
+            )
+            added = await tx.traits.add(
+                new, at=clock.now(), idempotency_key=cmd.idempotency_key
+            )
+            if added is not None:
+                return _seen_by(added, cmd.actor)
+            stored = await tx.traits.by_key(author, cmd.idempotency_key)
     if (
         stored is None
         or stored.deleted_at is not None

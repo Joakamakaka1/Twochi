@@ -29,6 +29,7 @@ from twochi_application.persona import (
     StyleSamplesFullError,
     TraitChangeRefusedError,
     TraitNotFoundError,
+    TraitsFullError,
     add_persona_trait,
     add_style_sample,
     change_persona_trait,
@@ -42,6 +43,7 @@ from twochi_data.sql import Connection, connect, int_at
 from twochi_domain.ids import PetId, StyleSampleId, TraitId
 from twochi_domain.persona import (
     STYLE_SAMPLE_MAX_COUNT,
+    TRAIT_MAX_COUNT,
     PersonaTrait,
     Perspective,
     StyleSample,
@@ -522,6 +524,122 @@ async def test_the_key_of_a_deleted_trait_adds_nothing_again(
     with pytest.raises(IdempotencyKeyReusedError):
         await add(db, alice, couple.pet_of_alice.id, key="tap-1")
     assert traits_of((await persona(db, alice)).about_me) == ()
+
+
+# The cap of traits (TWO-82): one author's on one pet, counted by the engine.
+
+
+async def fill_traits(
+    db: PostgresDatabase, actor: UserActor, pet_id: PetId, count: int = TRAIT_MAX_COUNT
+) -> list[PersonaTrait]:
+    return [
+        await add(db, actor, pet_id, content=f"rasgo {n}", key=f"tap-{n}")
+        for n in range(count)
+    ]
+
+
+async def test_a_person_adds_traits_up_to_the_cap_and_the_next_is_refused(
+    couples: Couples, db: PostgresDatabase
+) -> None:
+    couple = await couples.create()
+    alice = couple.actor(couple.alice)
+    pet = couple.pet_of_alice.id
+    added = await fill_traits(db, alice, pet)
+
+    with pytest.raises(TraitsFullError):
+        await add(db, alice, pet, content="uno más")
+
+    view = await persona(db, alice)
+    assert len(view.about_me.traits) == TRAIT_MAX_COUNT
+    # A retry of one already stored still answers, and deleting one makes room.
+    last = TRAIT_MAX_COUNT - 1
+    retried = await add(db, alice, pet, content=f"rasgo {last}", key=f"tap-{last}")
+    assert retried == added[-1]
+    await delete(db, alice, added[0].id)
+    assert (await add(db, alice, pet, content="uno más")).content == "uno más"
+    with pytest.raises(TraitsFullError):
+        await add(db, alice, pet, content="y otro más")
+
+
+async def test_a_key_reused_at_the_cap_is_refused_as_a_key_not_as_a_cap(
+    couples: Couples, db: PostgresDatabase
+) -> None:
+    couple = await couples.create()
+    alice = couple.actor(couple.alice)
+    pet = couple.pet_of_alice.id
+    await fill_traits(db, alice, pet)
+
+    with pytest.raises(IdempotencyKeyReusedError):
+        await add(db, alice, pet, content="otra cosa", key="tap-0")
+
+
+async def test_the_cap_is_per_author_and_per_pet(
+    couples: Couples, db: PostgresDatabase
+) -> None:
+    couple = await couples.create()
+    alice = couple.actor(couple.alice)
+    bruno = couple.actor(couple.bruno)
+    await fill_traits(db, alice, couple.pet_of_alice.id)
+
+    # What Alice wrote about herself neither stops Bruno on her pet nor Alice on his.
+    assert (await add(db, bruno, couple.pet_of_alice.id)).perspective is (
+        Perspective.PARTNER
+    )
+    assert (await add(db, alice, couple.pet_of_bruno.id)).perspective is (
+        Perspective.PARTNER
+    )
+    with pytest.raises(TraitsFullError):
+        await add(db, alice, couple.pet_of_alice.id)
+
+
+async def test_a_deleted_trait_does_not_count_and_a_switched_off_one_does(
+    couples: Couples, db: PostgresDatabase
+) -> None:
+    couple = await couples.create()
+    alice = couple.actor(couple.alice)
+    bruno = couple.actor(couple.bruno)
+    pet = couple.pet_of_alice.id
+    written = await fill_traits(db, bruno, pet)
+    await switch(db, alice, written[0].id, active=False)
+
+    # Switched off, it still counts: Alice could switch it on again.
+    with pytest.raises(TraitsFullError):
+        await add(db, bruno, pet)
+    await delete(db, bruno, written[0].id)
+    assert (await add(db, bruno, pet, content="uno más")).content == "uno más"
+
+
+async def test_two_traits_at_once_never_pass_the_cap(couples: Couples) -> None:
+    couple = await couples.create()
+    alice = couple.actor(couple.alice)
+    pet = couple.pet_of_alice.id
+    first_db = PostgresDatabase(API_URL, require_tls=False)
+    second_db = PostgresDatabase(API_URL, require_tls=False)
+    holder = await connect(ADMIN_URL)
+    try:
+        await fill_traits(first_db, alice, pet, TRAIT_MAX_COUNT - 1)
+        # Both adds wait on the pet, then go one after the other: the last place is
+        # taken once, whichever comes first.
+        async with holder.transaction():
+            await holder.execute("select 1 from app.pets where id = $1 for update", pet)
+            adds = asyncio.gather(
+                add(first_db, alice, pet, content="uno"),
+                add(second_db, alice, pet, content="otro"),
+                return_exceptions=True,
+            )
+            await blocked_by(holder, 2)
+        results = await adds
+        view = await persona(first_db, alice)
+    finally:
+        await holder.close()
+        await first_db.close()
+        await second_db.close()
+
+    assert sorted(type(result).__name__ for result in results) == [
+        "PersonaTrait",
+        "TraitsFullError",
+    ]
+    assert len(view.about_me.traits) == TRAIT_MAX_COUNT
 
 
 # Style samples (TWO-63): each person pastes real messages of their own on the pet that

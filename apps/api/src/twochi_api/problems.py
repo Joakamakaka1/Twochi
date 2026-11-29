@@ -2,6 +2,8 @@
 with a stable `code`.
 """
 
+from typing import Any
+
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
@@ -17,12 +19,30 @@ from twochi_application.persona import (
     StyleSamplesFullError,
     TraitChangeRefusedError,
     TraitNotFoundError,
+    TraitsFullError,
 )
 from twochi_application.ports import DatabaseUnavailableError
 from twochi_application.tastes import NoPetYetError
 from twochi_domain.catalog import InvalidItemError
 
 PROBLEM_JSON = "application/problem+json"
+
+
+def documented_problem(description: str, *codes: str) -> dict[str, Any]:
+    """The OpenAPI entry of a response that is one of these problems, for a route's
+    `responses`. The document says what the handlers send: the shape of `problem` and
+    the stable `code`s the front may tell apart."""
+    schema = {
+        "type": "object",
+        "properties": {
+            "type": {"type": "string"},
+            "title": {"type": "string"},
+            "status": {"type": "integer"},
+            "code": {"type": "string", "enum": list(codes)},
+        },
+        "required": ["type", "title", "status", "code"],
+    }
+    return {"description": description, "content": {PROBLEM_JSON: {"schema": schema}}}
 
 
 def problem(status: int, code: str, title: str) -> JSONResponse:
@@ -72,6 +92,10 @@ async def _trait_change_refused(_request: Request, _error: Exception) -> JSONRes
 
 async def _category_not_allowed(_request: Request, _error: Exception) -> JSONResponse:
     return problem(422, "category_not_allowed", "Category not allowed here")
+
+
+async def _traits_full(_request: Request, _error: Exception) -> JSONResponse:
+    return problem(422, "traits_full", "No room for another trait")
 
 
 async def _style_sample_not_found(_request: Request, _error: Exception) -> JSONResponse:
@@ -157,6 +181,7 @@ def install(app: FastAPI) -> None:
     app.add_exception_handler(TraitNotFoundError, _trait_not_found)
     app.add_exception_handler(TraitChangeRefusedError, _trait_change_refused)
     app.add_exception_handler(CategoryNotAllowedError, _category_not_allowed)
+    app.add_exception_handler(TraitsFullError, _traits_full)
     app.add_exception_handler(StyleSampleNotFoundError, _style_sample_not_found)
     app.add_exception_handler(StyleSamplesFullError, _style_samples_full)
     app.add_exception_handler(InvalidItemError, _invalid_item)

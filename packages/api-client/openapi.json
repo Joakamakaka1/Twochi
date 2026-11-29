@@ -409,11 +409,37 @@
             }
           },
           "422": {
-            "description": "Validation Error",
+            "description": "The trait is not accepted: `traits_full` when its author already has as many on this pet as fit.",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "code": {
+                      "type": "string",
+                      "enum": [
+                        "invalid_request",
+                        "category_not_allowed",
+                        "idempotency_key_reused",
+                        "traits_full"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "title",
+                    "status",
+                    "code"
+                  ]
                 }
               }
             }

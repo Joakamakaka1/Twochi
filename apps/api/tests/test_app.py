@@ -1623,6 +1623,42 @@ async def test_a_sample_past_the_cap_is_a_422_problem(
     assert response.json()["code"] == "style_samples_full"
 
 
+@pytest.mark.anyio
+async def test_a_trait_past_the_cap_is_a_422_problem(
+    couples: Couples, game: TestClient
+) -> None:
+    couple = await couples.create()
+    alice = token_of(couple, couple.alice)
+    pet = couple.pet_of_alice.id
+    added = [add_trait(game, alice, pet, trait_body(f"rasgo {n}")) for n in range(50)]
+    assert [response.status_code for response in added] == [201] * 50
+
+    response = add_trait(game, alice, pet, trait_body("uno más"))
+
+    assert response.status_code == 422
+    assert response.headers["content-type"] == "application/problem+json"
+    assert response.json()["code"] == "traits_full"
+    # Deleting one makes room.
+    assert delete_trait(game, alice, added[0].json()["id"]).status_code == 204
+    assert add_trait(game, alice, pet, trait_body("uno más")).status_code == 201
+    assert add_trait(game, alice, pet, trait_body("otro")).status_code == 422
+
+
+def test_the_openapi_documents_the_problems_of_adding_a_trait() -> None:
+    verifier = TokenVerifier(
+        issuer=ISSUER, audience=AUDIENCE, signing_key=lambda _token: public_jwk()
+    )
+    app = create_app(verifier, db=PostgresDatabase(None), clock=FixedClock(NOW))
+    paths: dict[str, Any] = app.openapi()["paths"]
+
+    refused = paths["/api/pets/{pet_id}/persona-traits"]["post"]["responses"]["422"]
+
+    assert list(refused["content"]) == ["application/problem+json"]
+    schema = refused["content"]["application/problem+json"]["schema"]
+    assert schema["required"] == ["type", "title", "status", "code"]
+    assert "traits_full" in schema["properties"]["code"]["enum"]
+
+
 @pytest.mark.parametrize(
     "body",
     [
