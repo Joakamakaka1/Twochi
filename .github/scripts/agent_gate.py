@@ -45,6 +45,7 @@ import sys
 import tomllib
 import unicodedata
 import urllib.error
+import urllib.parse
 import urllib.request
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -99,11 +100,10 @@ class ApiError(GateError):
 class ContentRule:
     """Content of a file in `paths` that raises the mark, read as `scope` says.
 
-    - "lines": each changed line (added or removed) against `pattern`.
-    - "file": the whole file at the merge base and at the head, with what `strip`
-      matches (comments, say) turned into a space, against `pattern`: splitting a
-      statement over lines or a comment inside it does not hide it. A match of
-      `strip` with a `keep` group set (a string literal) stays as it is.
+    - "lines": each changed line (added or removed) against `pattern`. A tripwire for
+      constructs that only work on one line (a file-wide suppression), never a
+      boundary: a language with comments and strings defeats a regex, so a file whose
+      every change matters is listed among the mark's paths instead.
     - "keys": the file parsed as `format` (json or toml); the mark goes up when any of
       `keys` (dotted) differs between base and head, the dotted keys in `ignore`
       aside, or when either side does not parse.
@@ -112,7 +112,6 @@ class ContentRule:
     paths: tuple[str, ...]
     scope: str = "lines"
     pattern: re.Pattern[str] | None = None
-    strip: re.Pattern[str] | None = None
     format: str = ""
     keys: tuple[str, ...] = ()
     ignore: tuple[str, ...] = ()
@@ -204,13 +203,11 @@ def _limit(data: object, where: str) -> Limit:
 def _content_rule(table: Mapping[str, Any], where: str) -> ContentRule:
     scope = str(table.get("scope", "lines"))
     paths = _texts(table, "paths", where)
-    if scope in ("lines", "file"):
-        strip = table.get("strip")
+    if scope == "lines":
         return ContentRule(
             paths=paths,
             scope=scope,
             pattern=_regex(_text(table, "pattern", where), where),
-            strip=_regex(_text(table, "strip", where), where) if strip else None,
         )
     if scope == "keys":
         file_format = _text(table, "format", where)
@@ -226,7 +223,7 @@ def _content_rule(table: Mapping[str, Any], where: str) -> ContentRule:
             keys=keys,
             ignore=_texts(table, "ignore", where),
         )
-    raise ConfigError(f"{where}.scope must be lines, file or keys.")
+    raise ConfigError(f"{where}.scope must be lines or keys.")
 
 
 def _marks(gate: Mapping[str, Any]) -> tuple[Mark, ...]:
@@ -532,9 +529,22 @@ class Package:
     digest: str
     # Whether installing it runs the package's own code (a build or install script).
     runs_code: bool
+    # The hosts its files are downloaded from.
+    hosts: frozenset[str] = frozenset()
 
 
 Packages = dict[str, set[Package]]
+
+
+def _hosts(entry: Mapping[str, Any]) -> frozenset[str]:
+    """The hosts of the files a uv.lock entry pins (its sdist and wheels)."""
+    files = [entry.get("sdist"), *cast("list[object]", entry.get("wheels") or [])]
+    urls = [
+        str(cast("Mapping[str, object]", item).get("url", ""))
+        for item in files
+        if isinstance(item, dict)
+    ]
+    return frozenset(urllib.parse.urlsplit(url).hostname or url for url in urls if url)
 
 
 def _lock_toml(text: str) -> dict[str, Any]:
@@ -571,6 +581,7 @@ def _uv_packages(text: str) -> Packages:
                     [entry.get("sdist"), wheels], sort_keys=True, default=str
                 ),
                 runs_code="registry" not in source or not wheels,
+                hosts=_hosts(entry),
             )
         )
     return packages
@@ -578,8 +589,10 @@ def _uv_packages(text: str) -> Packages:
 
 _PNPM_KEY = re.compile(r"""^(['"]?)(?P<key>[^'"\s].*?)\1:\s*$""")
 _PNPM_SECTION = re.compile(r"""^(['"]?)packages\1\s*:(?P<rest>.*)$""")
+# What pnpm writes at the top level: a document start or a plain mapping key.
+_PNPM_TOP = re.compile(r"""^(---\s*$|(['"]?)[A-Za-z][\w-]*\2\s*:)""")
 _PNPM_RESOLUTION = re.compile(r"^resolution: \{(?P<value>.*)\}\s*$")
-_PNPM_REGISTRY = re.compile(r"^integrity: (?P<digest>\S+)$")
+_PNPM_REGISTRY = re.compile(r"^integrity: (?P<digest>sha\d+-[A-Za-z0-9+/]+=*)$")
 
 
 def _pnpm_packages(text: str) -> Packages:
@@ -590,7 +603,10 @@ def _pnpm_packages(text: str) -> Packages:
     code the registry never vetted. `requiresBuild: true` marks an install script where
     the lockfile records it, but v9 lockfiles record none: pnpm v10 and later run no
     install script its configuration does not allow, so the files that configure it
-    belong among the paths of the install-script mark. A line it cannot place fails.
+    belong among the paths of the install-script mark. It reads the shape pnpm writes
+    and nothing else: a top-level line pnpm would not write (a comment, a complex key,
+    an anchor, a directive) or an entry it cannot place fails, rather than guess at
+    YAML a full parser would read differently.
     """
     entries: dict[tuple[str, str], dict[str, str | bool]] = {}
     current: tuple[str, str] | None = None
@@ -599,6 +615,10 @@ def _pnpm_packages(text: str) -> Packages:
     indent: int | None = None
     for line in text.splitlines():
         if line and not line[0].isspace():
+            if not _PNPM_TOP.match(line):
+                raise LockfileError(
+                    f"pnpm lockfile: a top-level line pnpm does not write: {line!r}"
+                )
             section = _PNPM_SECTION.match(line.rstrip())
             if section and section.group("rest").strip():
                 raise LockfileError(
@@ -688,12 +708,18 @@ def dependency_facts(pr: PullRequest, config: Config) -> DependencyFacts:
             after_text, lockfile.format
         ):
             elsewhere.add(f"{lockfile.path} options")
+        # Every host the base already downloads from; a new one needs the owner.
+        known_hosts = {
+            host for olds in before.values() for p in olds for host in p.hosts
+        }
         for name, resolved in after.items():
             old = before.get(name, set())
             if not old:
                 new.add(name)
             if any(package.runs_code for package in resolved - old):
                 runs_code.add(name)
+            if any(package.hosts - known_hosts for package in resolved - old):
+                elsewhere.add(name)
             old_sources = {package.source for package in old}
             old_pins = {(p.version, p.source): p.digest for p in old}
             if old and any(
@@ -755,9 +781,20 @@ def _subtree(document: object, dotted: str) -> object:
     return node
 
 
+def _pruned(node: object) -> object:
+    """The tree without empty tables: an empty one means the same as a missing one."""
+    if not isinstance(node, dict):
+        return node
+    pruned = {
+        key: _pruned(value) for key, value in cast("dict[str, object]", node).items()
+    }
+    return {key: value for key, value in pruned.items() if value != {}}
+
+
 def _without(node: object, key: str, ignore: Sequence[str]) -> str:
-    """The subtree at `key` as canonical JSON, the ignored keys under it removed."""
-    tree = json.loads(json.dumps(node, default=str))
+    """The subtree at `key` as canonical JSON, the ignored keys under it removed and
+    a missing subtree read as an empty table."""
+    tree = {} if node is _MISSING else json.loads(json.dumps(node, default=str))
     for dotted in ignore:
         if not dotted.startswith(f"{key}."):
             continue
@@ -771,7 +808,7 @@ def _without(node: object, key: str, ignore: Sequence[str]) -> str:
             )
         if isinstance(parent, dict):
             cast("dict[str, object]", parent).pop(last, None)
-    return json.dumps(tree, sort_keys=True)
+    return json.dumps(_pruned(tree), sort_keys=True)
 
 
 def _keys_differ(rule: ContentRule, texts: tuple[str | None, str | None]) -> bool:
@@ -787,37 +824,19 @@ def _keys_differ(rule: ContentRule, texts: tuple[str | None, str | None]) -> boo
         except ValueError:  # TOMLDecodeError is a ValueError
             return True
     before, after = documents
-    for key in rule.keys:
-        old, new = _subtree(before, key), _subtree(after, key)
-        if (old is _MISSING) != (new is _MISSING):
-            return True
-        if old is not _MISSING and _without(old, key, rule.ignore) != _without(
-            new, key, rule.ignore
-        ):
-            return True
-    return False
-
-
-def _stripped(match: re.Match[str]) -> str:
-    """What `strip` leaves of a match: a `keep` group (a string literal, say) stays as
-    it is, so a comment marker inside it is not taken for a comment; the rest goes."""
-    if match.groupdict().get("keep") is not None:
-        return match.group(0)
-    return " "
+    return any(
+        _without(_subtree(before, key), key, rule.ignore)
+        != _without(_subtree(after, key), key, rule.ignore)
+        for key in rule.keys
+    )
 
 
 def rule_hits(rule: ContentRule, change: FileChange) -> bool:
     """Whether a content rule flags this change, as its scope reads the file."""
     if rule.scope == "keys":
         return _keys_differ(rule, change.texts)
-    assert rule.pattern is not None  # noqa: S101 - load_config sets it for these scopes
+    assert rule.pattern is not None  # noqa: S101 - load_config sets it for line rules
     pattern = rule.pattern
-    if rule.scope == "file":
-        texts = [text for text in change.texts if text is not None]
-        strip = rule.strip
-        if strip is not None:
-            texts = [strip.sub(_stripped, text) for text in texts]
-        return any(pattern.search(text) for text in texts)
     lines = (*change.added_lines, *change.removed_lines)
     return any(pattern.search(line) for line in lines)
 

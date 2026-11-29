@@ -764,6 +764,74 @@ def test_a_symlink_turned_into_a_file_is_control() -> None:
     assert "control" in check(pull, CONFIG, owner_approves).marks
 
 
+@pytest.mark.parametrize(
+    "path", ["supabase/migrations/3.sql", "infra/stack/api.tf", "infra/aws/main.tf"]
+)
+def test_migrations_and_infra_are_control_by_path(path: str) -> None:
+    """SQL and HCL defeat content patterns (E'' strings, nested comments, heredocs)."""
+    pull = pr(change(path, texts=(None, "select 1;")), text=body())
+    assert "control" in check(pull, project_config(), no_reviews).marks
+
+
+def test_a_file_scope_rule_is_no_longer_accepted() -> None:
+    with pytest.raises(ConfigError, match="scope must be lines or keys"):
+        load_config(
+            CONFIG_TEXT
+            + '\n[[gate.marks.content]]\npaths = ["x/**"]\nscope = "file"\n'
+            + "pattern = 'x'\n"
+        )
+
+
+def test_a_pnpm_comment_at_column_zero_cannot_hide_a_package() -> None:
+    after = PNPM_BEFORE.replace(
+        "\nsnapshots:",
+        "# x\n  evil@1.0.0:\n    resolution: {integrity: sha512-x}\n\nsnapshots:",
+    )
+    with pytest.raises(LockfileError, match="top-level line pnpm does not write"):
+        check(
+            lock_pr(PNPM_BEFORE, after, body(), path="pnpm-lock.yaml"),
+            CONFIG,
+            no_reviews,
+        )
+
+
+def test_a_pnpm_tarball_after_the_integrity_is_not_the_registry() -> None:
+    after = PNPM_BEFORE.replace(
+        "\nsnapshots:",
+        '  evil@1.0.0:\n    resolution: {integrity: sha512-x,"tarball":"https://e/e.tgz"}'
+        "\n\nsnapshots:",
+    )
+    text = body("small, control", new_dependencies="evil")
+    pull = lock_pr(PNPM_BEFORE, after, text, path="pnpm-lock.yaml")
+    assert "control" in check(pull, CONFIG, no_reviews).marks
+
+
+def test_a_uv_file_from_a_new_host_is_control() -> None:
+    before = UV_BEFORE.replace(
+        'wheels = [{ url = "x" }]', 'wheels = [{ url = "https://files.example/a.whl" }]'
+    )
+    after = before + NEW_WHEEL.replace(
+        'url = "x"', 'url = "https://evil.example/e.whl"'
+    )
+    text = body("small, control", new_dependencies="typing-extensions")
+    verdict = check(lock_pr(before, after, text), CONFIG, no_reviews)
+    assert "control" in verdict.marks
+
+
+@pytest.mark.parametrize(
+    ("path", "line"),
+    [
+        ("packages/x/src/a.py", "# pyright: reportAssignmentType=false"),
+        ("packages/x/src/a.py", "# type: ignore"),
+        ("apps/web/src/a.ts", '/* eslint @typescript-eslint/no-unused-vars: "off" */'),
+        ("apps/web/src/a.mts", "// @ts-nocheck"),
+    ],
+)
+def test_more_file_wide_suppressions_raise_control(path: str, line: str) -> None:
+    pull = pr(change(path, added=[line]), text=body())
+    assert "control" in check(pull, project_config(), no_reviews).marks
+
+
 def test_pnpm_same_version_with_another_tarball_is_control() -> None:
     after = PNPM_BEFORE.replace(
         "resolution: {integrity: sha512-a}",
@@ -867,20 +935,6 @@ def test_the_projects_line_rules_raise_control(path: str, line: str) -> None:
     ("path", "before", "after"),
     [
         (
-            MIGRATION,
-            None,
-            "create table app.toys (id uuid primary key);\n"
-            "alter table app.toys enable row level security;\n"
-            "create trigger t after insert on app.toys\n"
-            "  for each row execute function app.touch();\n"
-            "-- execute this later\n",
-        ),
-        (
-            "infra/stack/edge.tf",
-            'data "aws_cloudfront_cache_policy" "o" {}\nviewer_protocol_policy = "a"\n',
-            'data "aws_cloudfront_cache_policy" "o" {}\nviewer_protocol_policy = "b"\n',
-        ),
-        (
             WEB_PACKAGE,
             SCRIPTS,
             SCRIPTS.replace('"dependencies": {}', '"dependencies": {"a": "1"}'),
@@ -890,6 +944,12 @@ def test_the_projects_line_rules_raise_control(path: str, line: str) -> None:
             '[project]\nname = "x"\n[tool.uv.sources]\na = { workspace = true }\n',
             '[project]\nname = "x"\n[tool.uv.sources]\na = { workspace = true }\n'
             "b = { workspace = true }\n",
+        ),
+        # A member's first workspace dependency brings its first [tool.uv] table.
+        (
+            "packages/data/pyproject.toml",
+            '[project]\nname = "x"\n',
+            '[project]\nname = "x"\n[tool.uv.sources]\nb = { workspace = true }\n',
         ),
     ],
 )

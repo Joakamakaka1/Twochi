@@ -2,8 +2,8 @@
 # owner's review, once the ruleset asks for code owners' reviews. Narrow on purpose:
 # everything else merges behind the gate without a person. It lists the same paths
 # as the `control` mark in .claude/team.toml (a test keeps them equal); the gate also
-# raises that mark by content (database rights, IAM, check scripts and tool settings,
-# file-wide suppressions, symlinks), which CODEOWNERS cannot see.
+# raises that mark by content (check scripts and tool settings, file-wide
+# suppressions, symlinks, dependencies that run code), which CODEOWNERS cannot see.
 
 # CI, the agent's configuration and instructions.
 /.github/ @Joakamakaka1
@@ -57,9 +57,12 @@
 /scripts/slot.py @Joakamakaka1
 /scripts/migration_drift.py @Joakamakaka1
 
-# Secrets management and the accounts' foundations.
+# Secrets management, IAM and the infrastructure.
 /scripts/bitwarden_wizard.sh @Joakamakaka1
-/infra/bootstrap/ @Joakamakaka1
+/infra/ @Joakamakaka1
+
+# Database migrations: roles, rights, row level security, policies and functions.
+/supabase/migrations/ @Joakamakaka1
 
 # Oracle tests: the isolation between couples and the read-only backup role.
 /packages/data/tests/test_rls.py @Joakamakaka1
