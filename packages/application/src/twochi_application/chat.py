@@ -120,6 +120,7 @@ async def take_turn(
             else turn_faults(
                 answer.turn,
                 avoided=persona.avoided,
+                phrases=persona.phrases,
                 # Only what the speaker said: the pet's own lines are not theirs.
                 heard=(
                     cmd.text,

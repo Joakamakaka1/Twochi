@@ -1,8 +1,10 @@
 """The development voice: a `PetVoice` with no model and no key, so the chat runs on a
-local machine before the real voice exists (TWO-64; Sonnet arrives with TWO-65).
+local machine without Anthropic's key (TWO-64). With the key, the real voice answers
+instead (TWO-65).
 
 It is deterministic: the same message, the same turn. It never repeats anything from
-the Ficha, and it refuses to start in production.
+the Ficha, and it refuses to start in production. Its turns pass the same code
+criteria as the real voice's, in `take_turn`.
 """
 
 from datetime import datetime

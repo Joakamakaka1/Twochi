@@ -7,7 +7,6 @@ speaks with their voice (ADR 0020). Both end in a one-hour cache point; what cha
 every turn comes after them.
 """
 
-import hashlib
 from dataclasses import dataclass
 from importlib.resources import files
 from string import Template
@@ -29,16 +28,11 @@ from twochi_domain.pet import Mood
 
 _PROMPTS = files("twochi_agent") / "prompts"
 RULES = _PROMPTS.joinpath("reglas.md").read_text(encoding="utf-8")
-_CONTEXT = Template(_PROMPTS.joinpath("contexto.md").read_text(encoding="utf-8"))
-# The prompt's version is the hash of its files, this module included (its tags,
-# labels and reminder are prompt too): changing a word is a new version, kept in every
-# message to compare them.
-PROMPT_VERSION = hashlib.sha256(
-    b"\0".join(
-        (files("twochi_agent") / name).read_bytes()
-        for name in ("prompts/reglas.md", "prompts/contexto.md", "prompt.py")
-    )
-).hexdigest()[:16]
+CONTEXT = _PROMPTS.joinpath("contexto.md").read_text(encoding="utf-8")
+_CONTEXT = Template(CONTEXT)
+# This module's own source: its tags, labels and reminder are prompt too, so the
+# prompt's version hashes it with the files and the output schema.
+MODULE_SOURCE = (files("twochi_agent") / "prompt.py").read_bytes()
 
 # A second try after an answer the code could not keep: which rule it broke is never
 # said, as the topic itself must not be named.

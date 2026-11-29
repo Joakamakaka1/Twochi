@@ -7,7 +7,7 @@ Architecture and conventions: [docs/arquitectura](docs/arquitectura/).
 ## Running it locally
 
 1. `just up` starts local Supabase with the seed's fictional couple (`alice@twochi.test` and `bruno@twochi.test`, password `twochi-local`).
-2. Start the API against it. `TWOCHI_ENVIRONMENT=local` turns on the development voice for the chat; without it the API runs as production, and the chat stays off.
+2. Start the API against it. `TWOCHI_ENVIRONMENT=local` gives the chat the development voice when there is no Anthropic key; without it the API runs as production, and with no key the chat stays off.
 
    ```sh
    TWOCHI_ENVIRONMENT=local \

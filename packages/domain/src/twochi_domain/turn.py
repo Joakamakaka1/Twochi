@@ -2,8 +2,10 @@
 what it says and what it proposes. The clips are the single list the front's type is
 generated from, through the API's contract."""
 
+import math
 import re
 import unicodedata
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from decimal import Decimal
@@ -108,12 +110,13 @@ def turn_faults(
     avoided: Sequence[str],
     heard: Sequence[str],
     samples: Sequence[str] = (),
+    phrases: Sequence[str] = (),
 ) -> tuple[TurnFault, ...]:
     """Every fault of the turn's text, in a fixed order; empty if the chat can keep it.
 
-    `avoided` are the topics the pet avoids, `samples` its person's style samples and
-    `heard` what the speaker said in the conversation: repeating that is never a fault
-    (ADR 0018 and 0020).
+    `avoided` are the topics the pet avoids, `samples` its person's style samples,
+    `phrases` the Ficha's own words (its typical sayings) and `heard` what the speaker
+    said in the conversation: repeating those is never a fault (ADR 0018 and 0020).
     """
     text = turn.text
     found: list[TurnFault] = []
@@ -130,7 +133,7 @@ def turn_faults(
         found.append(TurnFault.LEAKED_REASONING)
     if leaks_avoided_topic(text, avoided, heard=heard):
         found.append(TurnFault.AVOIDED_TOPIC)
-    if _quotes(text, samples, heard=heard):
+    if _quotes(text, samples, known=(*heard, *phrases)):
         found.append(TurnFault.QUOTED_SAMPLE)
     return tuple(found)
 
@@ -220,8 +223,8 @@ _SPANISH = frozenset(
         "nos",
     ]
 )
-# A borrowed «love you so much» is not an answer in English.
-_MIN_ENGLISH = 4
+# A borrowed «I love you so much» is not an answer in English.
+_MIN_ENGLISH = 5
 # Characters that change what a phone shows without being seen: bidi controls, which
 # reorder the text, and letters with no ink. The emoji joiner (U+200D) is no fault.
 _HIDDEN = frozenset(
@@ -239,16 +242,22 @@ _HIDDEN = frozenset(
 )
 # This many words in a row from a style sample is quoting it, not writing like it.
 _SAMPLE_RUN = 6
+# A sample this short or shorter («jajaja vale») is a way of writing, not a quote.
+_SAMPLE_MIN_WORDS = 3
+# Most of a sample's words within a window little longer than it is quoting it with
+# padding: «hoy he ido al mercado, oye, y he comprado fresas…».
+_SAMPLE_SHARE = 0.8
+_SAMPLE_PADDING = 4
 
 # Signs that the model talks about itself, its instructions or the prompt instead of
 # answering as the pet (criterion 4). Matched on text without case or accents.
 _LEAKS = re.compile(
     r"\bvoy a (?:responder|contestar|actuar|hablar) como\b"
     r"|\b(?:soy|como) (?:un )?modelo de lenguaje\b"
-    r"|\b(?:soy|como) (?:una )?(?:ia|inteligencia artificial)\b"
+    r"|\bcomo (?:una )?(?:ia|inteligencia artificial)\b"
     r"|\b(?:soy|como) (?:un )?(?:asistente virtual|chatbot|llm)\b"
-    r"|\b(?:mis|tus) instrucciones\b"
-    r"|\b(?:system )?prompt\b"
+    r"|\bmis instrucciones\b"
+    r"|\b(?:system|mi) prompt\b"
     r"|<\s*/?\s*(?:ficha|contexto|historial|mensaje|aviso)\b"
     r"|^\s*#{1,3}\s"
     r"|\btemas que evita\b|\bcomo la ve su pareja\b|\bcomo se ve a si misma\b"
@@ -262,14 +271,40 @@ def _hidden(c: str) -> bool:
     return (unicodedata.category(c) == "Cc" and c not in "\n\r\t") or c in _HIDDEN
 
 
-def _quotes(text: str, samples: Sequence[str], *, heard: Sequence[str]) -> bool:
-    said = _runs(skeleton_words(text))
-    already = set[tuple[str, ...]]().union(*(_runs(skeleton_words(h)) for h in heard))
-    return any(
-        run in said and run not in already
-        for sample in samples
-        for run in _runs(skeleton_words(sample))
-    )
+def _quotes(text: str, samples: Sequence[str], *, known: Sequence[str]) -> bool:
+    # A sample said whole (its words glued or not), or most of it within a short
+    # window, or six of its words in a row; never what the speaker said or the Ficha's
+    # own sayings, which the pet may repeat.
+    said = skeleton_words(text)
+    said_glued = "".join(said)
+    known_words = [skeleton_words(k) for k in known]
+    known_glued = ["".join(words) for words in known_words]
+    known_runs = set[tuple[str, ...]]().union(*map(_runs, known_words))
+    known_set = set[str]().union(*known_words)
+    for sample in samples:
+        words = skeleton_words(sample)
+        glued = "".join(words)
+        if len(words) <= _SAMPLE_MIN_WORDS or any(glued in k for k in known_glued):
+            continue
+        if glued in said_glued or _most_of(said, words, known=known_set):
+            return True
+        if any(run not in known_runs for run in _runs(words) & _runs(said)):
+            return True
+    return False
+
+
+def _most_of(said: Sequence[str], sample: Sequence[str], *, known: set[str]) -> bool:
+    # Most of the sample's words that the speaker did not say, within one window.
+    wanted = Counter(word for word in sample if word not in known)
+    needed = max(_SAMPLE_MIN_WORDS + 1, math.ceil(_SAMPLE_SHARE * wanted.total()))
+    if wanted.total() < needed:
+        return False
+    window = len(sample) + _SAMPLE_PADDING
+    for start in range(max(len(said) - window, 0) + 1):
+        seen = Counter(said[start : start + window])
+        if (wanted & seen).total() >= needed:
+            return True
+    return False
 
 
 def _runs(words: Sequence[str]) -> set[tuple[str, ...]]:

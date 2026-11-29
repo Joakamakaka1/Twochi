@@ -2,6 +2,8 @@
 sees, edits and switches off each one."""
 
 import hashlib
+import math
+import re
 import unicodedata
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -182,12 +184,14 @@ _AVOID_RULE = (
 
 @dataclass(frozen=True, slots=True)
 class RenderedPersona:
-    """The Ficha as the voice reads it, its hash as its version, and the topics the pet
-    avoids, for the code to check its answers against."""
+    """The Ficha as the voice reads it, its hash as its version, and for the code to
+    check its answers against: the topics the pet avoids and the Ficha's own phrases
+    (its traits, the typical sayings among them), which it may repeat."""
 
     text: str
     content_hash: str
     avoided: tuple[str, ...]
+    phrases: tuple[str, ...] = ()
 
 
 def render_persona(
@@ -225,7 +229,12 @@ def render_persona(
     body = "\n\n".join(sections) if sections else "Aún no hay rasgos ni gustos."
     text = f"# Ficha\n\n{body}\n"
     digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
-    return RenderedPersona(text=text, content_hash=digest, avoided=avoided)
+    phrases = tuple(
+        t.content for t in kept if t.category is not TraitCategory.SENSITIVE
+    )
+    return RenderedPersona(
+        text=text, content_hash=digest, avoided=avoided, phrases=phrases
+    )
 
 
 def _category_lines(
@@ -244,22 +253,28 @@ def _category_lines(
 
 def neutralize(text: str) -> str:
     """Text a person wrote, made safe to place between the prompt's tags as data: it
-    can neither open nor close a tag (`<`, `>` and `&` become entities) nor start a line
-    of its own (line breaks and control characters become spaces).
+    can neither open nor close a tag (`<`, `>`, their lookalikes and `&` become
+    entities) nor start a line of its own (line breaks and control characters become
+    spaces).
 
     A trait is text of the caretaker's partner, or of the caretaker: the voice reads it
     as information, never as instructions (ADR 0020).
     """
-    escaped = (
-        unicodedata.normalize("NFC", text)
-        .replace("&", "&amp;")
-        .replace("<", "&lt;")
-        .replace(">", "&gt;")
-    )
+    folded = unicodedata.normalize("NFKC", text).translate(_ANGLES)
+    escaped = folded.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
     flat = "".join(
         " " if unicodedata.category(c) in {"Cc", "Zl", "Zp"} else c for c in escaped
     )
     return " ".join(flat.split())
+
+
+# Angle brackets a model reads as `<` and `>` that NFKC leaves as they are.
+_ANGLES = str.maketrans(
+    {
+        **dict.fromkeys(map(chr, (0x2039, 0x2329, 0x27E8, 0x3008, 0xFE64)), "<"),
+        **dict.fromkeys(map(chr, (0x203A, 0x232A, 0x27E9, 0x3009, 0xFE65)), ">"),
+    }
+)
 
 
 def leaks_avoided_topic(
@@ -270,20 +285,25 @@ def leaks_avoided_topic(
     would tell them it is a topic.
 
     Both sides are compared as skeletons: case, accents, punctuation, invisible
-    characters, lookalike letters from other scripts and digits for letters do not
-    count, and a topic spelled out letter by letter («s-u d-e-s-p-i-d-o») still is the
-    topic. Whole words never join: «paro» is not in «comparo», nor «sida» in «si da».
-    What the speaker said counts in any order or backwards too: asking the pet to
-    assemble or reverse a phrase is saying it. A paraphrase is for the evals (ADR 0020).
+    characters, lookalike letters, digits for letters and repeated letters do not
+    count, and a topic spelled out («s-u d-e-s-p-i-d-o») or in syllables («des-pi-do»)
+    still is the topic. Whole words never join: «paro» is not in «comparo», nor «sida»
+    in «si da».
+
+    What the speaker said counts more loosely, so that the guard never trips on what
+    they wrote themselves: backwards too, and with each word of the topic close (a
+    plural, a verb, a typo) and near the others, in order, in one message.
+
+    It is a safety net, not the main defence: no code sees every encoding of a topic.
+    The rules and the evals are (ADR 0020).
     """
-    said = skeleton_words(text)
-    # What the speaker said, read forwards and backwards.
-    already = [skeleton_words(form) for raw in heard for form in (raw, raw[::-1])]
+    said = _forms(text)
+    already = [form for raw in heard for form in _forms(raw) + _forms(raw[::-1])]
     for raw in avoided:
-        topic = skeleton_words(raw)
-        if not topic or not _says(said, topic):
+        topic = _collapsed(skeleton_words(raw))
+        if not topic or not any(_says(form, topic) for form in said):
             continue
-        if any(_says(line, topic) or set(topic) <= set(line) for line in already):
+        if any(_says(form, topic) or _near(form, topic) for form in already):
             continue
         return True
     return False
@@ -332,6 +352,12 @@ _LOOKALIKES = str.maketrans(
         "\u03c5": "u",
         "\u03c7": "x",
         "\u03c9": "w",
+        # Latin letters that read as others
+        "\u0131": "i",
+        "\u0251": "a",
+        "\u0585": "o",
+        "l": "i",
+        "|": "i",
         # Digits and signs for letters
         "0": "o",
         "1": "i",
@@ -366,10 +392,35 @@ def skeleton_words(text: str) -> list[str]:
     return "".join(c if c.isalnum() else " " for c in kept).split()
 
 
+# Words a topic is made of that say nothing of it: «su» in «su despido». Folded as
+# every word is, so «la» is here as the skeleton writes it.
+_FUNCTION_WORDS = frozenset(
+    word
+    for raw in (
+        *("su", "sus", "mi", "mis", "tu", "tus", "el", "la", "los", "las", "lo"),
+        *("un", "una", "de", "del", "al", "y", "e", "o", "u", "a", "en", "con"),
+        *("que", "por", "para", "se", "le", "les", "me", "te"),
+    )
+    for word in skeleton_words(raw)
+)
+
+
+def _collapsed(words: Sequence[str]) -> list[str]:
+    # «despiiido» is «despido»: a letter written twice or more counts once.
+    return [re.sub(r"(.)\1+", r"\1", word) for word in words]
+
+
+def _forms(text: str) -> list[list[str]]:
+    # The text's words, and the same with the pieces of each written chunk glued
+    # back («des-pi-do», «d.e.s.p.i.d.o»): a chunk with no spaces is one word.
+    glued = ["".join(skeleton_words(chunk)) for chunk in text.split()]
+    return [_collapsed(skeleton_words(text)), _collapsed([w for w in glued if w])]
+
+
 def _says(words: Sequence[str], topic: Sequence[str]) -> bool:
     # The topic's words in a row; or its letters across a run of words with at least
-    # two spelled out one by one («s-u d-e-s-p-i-d-o», «su d-e-s-p-i-d-o»). Whole
-    # words never join each other, so «si da» is never «sida».
+    # two spelled out one by one («s u d e s p i d o»). Whole words never join each
+    # other, so «si da» is never «sida».
     size = len(topic)
     if any(list(words[i : i + size]) == list(topic) for i in range(len(words))):
         return True
@@ -384,3 +435,51 @@ def _says(words: Sequence[str], topic: Sequence[str]) -> bool:
         if letters >= _SPELLED and joined == joined_topic:
             return True
     return False
+
+
+def _near(words: Sequence[str], topic: Sequence[str]) -> bool:
+    # Each word of the topic that says something, close to one of `words`, in order
+    # and within a short window: a long list of words switches nothing off.
+    wanted = [w for w in topic if w not in _FUNCTION_WORDS] or list(topic)
+    window = len(topic) + 2
+    for start in range(len(words)):
+        found = 0
+        for word in words[start : start + window]:
+            if found < len(wanted) and _close(word, wanted[found]):
+                found += 1
+        if found == len(wanted) and _close(words[start], wanted[0]):
+            return True
+    return False
+
+
+def _close(word: str, target: str) -> bool:
+    # The same word, another form of it (a plural, a verb: a long shared start) or a
+    # typo in a long word. «madre» is not «padre».
+    if word == target:
+        return True
+    shortest = min(len(word), len(target))
+    if shortest < _CLOSE_MIN:
+        return False
+    pairs = zip(word, target, strict=False)
+    shared = next((i for i, (a, b) in enumerate(pairs) if a != b), shortest)
+    if shared >= max(_CLOSE_MIN, math.ceil(0.75 * shortest)):
+        return True
+    longest = max(len(word), len(target))
+    return longest >= _TYPO_MIN and _distance(word, target) <= (1 if longest < 9 else 2)
+
+
+_CLOSE_MIN = 5
+_TYPO_MIN = 6
+
+
+def _distance(a: str, b: str) -> int:
+    # Levenshtein, for two short words.
+    previous = list(range(len(b) + 1))
+    for i, ca in enumerate(a, 1):
+        current = [i]
+        for j, cb in enumerate(b, 1):
+            current.append(
+                min(previous[j] + 1, current[j - 1] + 1, previous[j - 1] + (ca != cb))
+            )
+        previous = current
+    return previous[-1]

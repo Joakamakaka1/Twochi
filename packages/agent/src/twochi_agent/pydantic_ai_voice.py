@@ -9,6 +9,8 @@ once. Logs carry the reason, never a text.
 """
 
 import asyncio
+import hashlib
+import json
 import logging
 from datetime import datetime, timedelta
 from decimal import Decimal
@@ -34,7 +36,7 @@ from pydantic_ai.models.anthropic import AnthropicModel, AnthropicModelSettings
 from pydantic_ai.providers.anthropic import AnthropicProvider
 from pydantic_ai.usage import RunUsage
 
-from twochi_agent.prompt import PROMPT_VERSION, RULES, build_prompt
+from twochi_agent.prompt import CONTEXT, MODULE_SOURCE, RULES, build_prompt
 from twochi_application.ports import (
     Clock,
     MessageRole,
@@ -54,7 +56,7 @@ from twochi_domain.turn import (
     turn_faults,
 )
 
-__all__ = ["MODEL", "PROMPT_VERSION", "PydanticAiPetVoice"]
+__all__ = ["MODEL", "PROMPT_VERSION", "PydanticAiPetVoice", "prompt_version"]
 
 _log = logging.getLogger(__name__)
 
@@ -128,6 +130,21 @@ class TurnOut(BaseModel):
         )
 
 
+def prompt_version(rules: bytes, context: bytes, module: bytes, schema: bytes) -> str:
+    """The prompt's version: the hash of everything the model reads besides the turn's
+    data. Changing a word of any part is a new version, kept in every message."""
+    return hashlib.sha256(b"\0".join((rules, context, module, schema))).hexdigest()[:16]
+
+
+PROMPT_VERSION = prompt_version(
+    RULES.encode("utf-8"),
+    CONTEXT.encode("utf-8"),
+    MODULE_SOURCE,
+    # The output schema is prompt too: its fields, descriptions and enums.
+    json.dumps(TurnOut.model_json_schema(), sort_keys=True).encode("utf-8"),
+)
+
+
 class PydanticAiPetVoice:
     """The `PetVoice` port on Sonnet 5.5. Without retries of its own in the SDK or in
     Pydantic AI: every call counts against the turn's deadline."""
@@ -169,7 +186,10 @@ class PydanticAiPetVoice:
         retry_note = False
         for attempt in range(_ATTEMPTS):
             left = deadline - self._clock.now()
-            if left <= timedelta(0) or (attempt and left < _MIN_RETRY):
+            if left <= timedelta(0):
+                failure = VoiceFailure.TIMED_OUT
+                break
+            if attempt and left < _MIN_RETRY:
                 break
             prompt = build_prompt(request, retry=retry_note)
             try:
@@ -209,7 +229,10 @@ class PydanticAiPetVoice:
                 _log.info("pet voice answer truncated")
                 continue
             turn = result.output.to_turn()
-            faults = turn_faults(turn, avoided=request.persona.avoided, heard=heard)
+            persona = request.persona
+            faults = turn_faults(
+                turn, avoided=persona.avoided, heard=heard, phrases=persona.phrases
+            )
             if faults:
                 failure, retry_note = VoiceFailure.FAILED, True
                 _log.info(

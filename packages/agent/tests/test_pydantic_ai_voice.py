@@ -303,9 +303,10 @@ def test_the_prompt_version_changes_with_any_part_of_the_prompt() -> None:
 
     assert len(PROMPT_VERSION) == len(base) == 16
     for i in range(len(parts)):
-        changed = list(parts)
+        changed: list[bytes] = list(parts)
         changed[i] += b"!"
-        assert prompt_version(*changed) != base
+        rules, context, module, schema = changed
+        assert prompt_version(rules, context, module, schema) != base
 
 
 async def test_a_truncated_answer_is_a_failure_even_with_valid_json() -> None:
