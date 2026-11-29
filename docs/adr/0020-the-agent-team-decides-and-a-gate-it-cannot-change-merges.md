@@ -87,6 +87,17 @@ Dos escalados a Fable 5.2 por épica sin preguntar, sin créditos de pago: se co
 
 La escalera de modelos del estudio sustituye a «Opus por defecto» del ADR 0014: orquestador Opus 5.5 high, developers Sonnet 5.5 high, Haiku 5.5 para buscar y resumir, Fable 5.2 high como escalado.
 
+### Nota del 29 de noviembre de 2026: los developers son subagentes
+
+Decidido por la persona tras el piloto de este ADR. Por defecto, los developers del equipo de agentes son subagentes del orquestador (la herramienta `Agent`, con el modelo y el esfuerzo de la escalera, cada uno en su hueco `.claude/worktrees/slot-N`). Son sesiones solo si la persona quiere verlas.
+
+El piloto midió dos cosas:
+
+- La app no deja a una sesión arrancada por otra lanzar sesiones sin el clic de la persona.
+- La app liga al orquestador los PR que abren sus developers.
+
+Donde esta decisión habla de sesiones de developers («archivar la sesión», los relevos entre sesiones), se lee «developers». El resto no cambia: lo que decide el developer, las preguntas al orquestador y la escalera de modelos. La entrada única de la persona por épica sigue siendo una sesión.
+
 ## Consecuencias
 
 - Orden de seguridad: primero la identidad del agente, la puerta desde la rama base, `CODEOWNERS` y el ruleset, probados con un PR que toca un control y no se puede fusionar sin la persona. Solo después se retiran sus aprobaciones fuera de la lista de controles.
