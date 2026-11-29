@@ -66,12 +66,14 @@ export const texts = {
     // Style samples (GLOSSARY.md, «Muestra de estilo»): only their author sees them.
     samples: {
       title: "Cómo escribes",
-      hint: "Pega mensajes reales y cortos tuyos, tal como los escribes. Solo los ves tú.",
-      empty: "Aún no has pegado ningún mensaje.",
+      // Only true with the voice's guard against quoting them (TWO-65, right after this).
+      hint: "Pega mensajes reales y cortos tuyos, tal como los escribes. Solo los ves tú; tu mascota los usa para imitar cómo escribes, nunca los repite.",
+      empty: "Aún no has pegado ninguna muestra.",
       label: "Mensaje",
-      count: (count: number, max: number) => `${String(count)} de ${String(max)} mensajes`,
-      full: (max: number) => `Ya tienes ${String(max)}, el máximo. Borra uno para añadir otro.`,
-      deleting: (content: string) => `Borrar el mensaje «${content}»`,
+      count: (count: number, max: number) => `${String(count)} de ${String(max)} muestras`,
+      full: (max: number) => `Ya tienes ${String(max)}, el máximo. Borra una para añadir otra.`,
+      fullFailure: "Ya tienes el máximo de muestras. Borra una para añadir otra.",
+      deleting: (content: string) => `Borrar la muestra «${content}»`,
       draftProblems: {
         empty: "Pega el mensaje antes de guardarlo.",
         too_long: (max: number) => `Una muestra es un mensaje corto: como mucho ${String(max)} caracteres.`,

@@ -44,7 +44,7 @@ export function PersonaScreen({ tastes }: { tastes: ReactNode }) {
     <div className={styles.screen}>
       <h1>{texts.persona.title}</h1>
       {notice !== null && <p className={styles.notice}>{notice}</p>}
-      {writes.failed && <p role="alert">{texts.failure}</p>}
+      {writes.failure !== null && <p role="alert">{writes.failure}</p>}
 
       <div role="tablist" aria-label={texts.persona.title} className={styles.tabs}>
         {TABS.map((each) => (
@@ -182,7 +182,6 @@ function AddTraitForm({
       <input
         id={inputId}
         value={content}
-        maxLength={maxLength * 2}
         autoComplete="off"
         aria-invalid={problem !== null}
         aria-describedby={problem === null ? undefined : problemId}
@@ -278,7 +277,6 @@ function EditableTrait({
         <input
           id={inputId}
           value={draft}
-          maxLength={maxLength * 2}
           autoComplete="off"
           aria-invalid={problem !== null}
           aria-describedby={problem === null ? undefined : problemId}
@@ -366,8 +364,8 @@ function SamplesView({ section, writes }: { section: SampleSection; writes: Writ
   return (
     <section aria-labelledby={headingId} className={styles.section}>
       <h2 id={headingId}>{texts.persona.samples.title}</h2>
-      <p className={styles.hint}>{texts.persona.samples.hint}</p>
-      <p className={styles.note}>{section.count}</p>
+      {section.hint !== null && <p className={styles.hint}>{section.hint}</p>}
+      {section.count !== null && <p className={styles.note}>{section.count}</p>}
       {section.full !== null && <p className={styles.note}>{section.full}</p>}
       {section.add !== null && <AddSampleForm petId={section.add.petId} writes={writes} maxLength={section.maxLength} />}
       {section.samples.length === 0 ? (
@@ -428,7 +426,6 @@ function AddSampleForm({ petId, writes, maxLength }: { petId: string; writes: Wr
       <input
         id={inputId}
         value={content}
-        maxLength={maxLength * 2}
         autoComplete="off"
         aria-invalid={problem !== null}
         aria-describedby={problem === null ? undefined : problemId}

@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
-import { isAuthFailure, useApi } from "../../shared";
+import { useApi } from "../../shared";
 import {
   addSampleMutation,
   addTraitMutation,
@@ -8,13 +8,15 @@ import {
   deleteSampleMutation,
   deleteTraitMutation,
   personaQuery,
+  writeFailure,
 } from "./persona";
+import type { SampleDeletion } from "./persona";
 
 export function usePersona() {
   return useQuery(personaQuery(useApi()));
 }
 
-/** The Ficha's writes; `failed` says the last one did not save (after an auth failure the gate takes over). */
+/** The Ficha's writes; `failure` says why the last one did not save, or null. */
 export function usePersonaWrites() {
   const api = useApi();
   const queryClient = useQueryClient();
@@ -31,7 +33,14 @@ export function usePersonaWrites() {
     changeAsync: change.mutateAsync,
     remove: remove.mutate,
     addSample: addSample.mutateAsync,
-    removeSample: removeSample.mutate,
-    failed: failure !== undefined && !isAuthFailure(failure),
+    // Deleting a sample makes room: a refused «añadir» for lack of it stops showing.
+    removeSample: (deletion: SampleDeletion) => {
+      removeSample.mutate(deletion, {
+        onSuccess: () => {
+          addSample.reset();
+        },
+      });
+    },
+    failure: writeFailure(failure),
   };
 }

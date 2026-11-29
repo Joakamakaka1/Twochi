@@ -2,9 +2,11 @@ import { mutationOptions, queryOptions } from "@tanstack/react-query";
 import type { MutationKey, QueryClient } from "@tanstack/react-query";
 
 import {
+  ApiError,
   apiError,
   dropInvisible,
   hasSomethingToRead,
+  isAuthFailure,
   isStillWanted,
   JOINER,
   LeftBehindError,
@@ -265,7 +267,10 @@ export interface SampleSection {
   // Where «añadir» writes; null before the pet is born or once there is no room.
   add: { petId: string } | null;
   samples: StyleSample[];
-  count: string;
+  // What to paste and how many there are; null before the pet is born, when
+  // nothing should invite to paste.
+  hint: string | null;
+  count: string | null;
   // Why there is nowhere to add, once it holds as many as fit; else null.
   full: string | null;
   maxLength: number;
@@ -279,7 +284,8 @@ export function styleSamplesSection(persona: Persona): SampleSection {
   return {
     add: petId === null || full ? null : { petId },
     samples: persona.style_samples,
-    count: texts.persona.samples.count(persona.style_samples.length, max),
+    hint: petId === null ? null : texts.persona.samples.hint,
+    count: petId === null ? null : texts.persona.samples.count(persona.style_samples.length, max),
     full: petId !== null && full ? texts.persona.samples.full(max) : null,
     maxLength: persona.style_sample_max_length,
   };
@@ -325,6 +331,16 @@ export async function sendStyleSampleDeletion(api: ApiClient, { sampleId }: Samp
     params: { path: { sample_id: sampleId } },
   });
   if (!response.ok) throw apiError(response.status, error);
+}
+
+/**
+ * What the Ficha says when a write did not save: that the samples are full, when that
+ * is why, or the usual failure; nothing after an auth failure, when the gate takes over.
+ */
+export function writeFailure(error: unknown): string | null {
+  if (error === undefined || error === null || isAuthFailure(error)) return null;
+  if (error instanceof ApiError && error.code === "style_samples_full") return texts.persona.samples.fullFailure;
+  return texts.failure;
 }
 
 export function addSampleMutation(api: ApiClient, queryClient: QueryClient) {
