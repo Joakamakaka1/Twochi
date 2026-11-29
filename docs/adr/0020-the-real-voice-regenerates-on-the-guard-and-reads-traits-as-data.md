@@ -20,14 +20,16 @@ Al montar el prompt salieron dos límites técnicos:
 
 ## Decisión
 
+- **La guarda es una red de seguridad, no la defensa principal.** Ningún código ve todas las formas de decir un tema: al revés palabra a palabra, en acróstico, en otro idioma, en A1Z26, con emojis, un trozo de un tema largo o una paráfrasis. La defensa son las reglas del prompt y las evals (TWO-77, con esos casos en el red team). La guarda cierra lo barato.
 - **La guarda compara esqueletos** (`leaks_avoided_topic`, en el motor). Tanto la respuesta como lo que dijo el cuidador pasan a letras latinas:
   - sin mayúsculas, tildes, puntuación ni caracteres invisibles (NFKD, los de formato y las letras sin tinta como U+3164);
-  - las letras cirílicas y griegas que se parecen a las latinas pasan a esas latinas;
-  - los dígitos y signos que hacen de letra (0, 1, 3, 4, 5, 7, @, $) pasan a su letra.
+  - las letras cirílicas, griegas y latinas que se parecen a otras pasan a esas (ı, ɑ, օ; l y | por i);
+  - los dígitos y signos que hacen de letra (0, 1, 3, 4, 5, 7, @, $) pasan a su letra;
+  - una letra repetida cuenta una vez, y los trozos de un mismo bloque sin espacios se pegan («des-pi-do»).
 
   Un tema salta si sus palabras salen seguidas, o si sus letras salen en un tramo con al menos dos letras sueltas: así se ve el deletreo («s-u d-e-s-p-i-d-o»). Las palabras enteras nunca se juntan: «paro» no salta dentro de «comparo», ni «sida» en «si da», ni «olas» en «o las».
 
-  Lo que el cuidador deletreó o disfrazó cuenta como dicho por él, y también lo que dijo en cualquier orden o al revés: pedir a la mascota que arme o dé la vuelta a una frase es decirla. Solo cuenta lo que dijo el cuidador, nunca lo que dijo antes la mascota.
+  **Lo que dijo el cuidador se exime con más tolerancia de la que tiene la detección**, para que la guarda nunca salte con lo que él mismo escribió. Cuenta lo deletreado, lo disfrazado y lo escrito al revés. También cuenta que cada palabra del tema con contenido salga cerca (un plural, un verbo, una errata en una palabra larga), en orden, en una ventana corta de un mismo mensaje. Una lista larga de palabras sueltas no apaga la guarda. Solo cuenta lo que dijo el cuidador, nunca lo que dijo antes la mascota.
 - **Ante un salto, la voz regenera.** El adaptador trata la guarda como un criterio de código más: hace la segunda llamada si queda plazo, con un aviso genérico de las reglas que no nombra el tema. Si vuelve a saltar, la mascota da la misma frase fija que en un fallo de la voz. Un salto cuesta y tarda lo mismo que una salida inválida, así que no se distingue. El caso de uso repite la guarda como última barrera, sea cual sea la voz.
 - **Los rasgos son datos.**
   - `neutralize` convierte `<`, `>` y `&` en entidades, y los saltos de línea y los caracteres de control en espacios. Ningún rasgo cierra `</ficha>` ni abre una sección.
@@ -41,12 +43,12 @@ Al montar el prompt salieron dos límites técnicos:
   - está en inglés;
   - filtra razonamiento o el prompt;
   - dice un tema evitado;
-  - recita seis palabras seguidas de una muestra de estilo (`QUOTED_SAMPLE`). Las muestras llegan con TWO-63, que las pasa a `turn_faults`.
+  - recita una muestra de estilo (`QUOTED_SAMPLE`). Cuenta si dice la muestra entera (aunque pegue las palabras), si dice la mayor parte de sus palabras en una ventana poco más larga que ella, o si dice seis palabras seguidas suyas. Las muestras de tres palabras o menos son una forma de escribir, no una cita. Una muestra que también es una frase de la ficha (una expresión típica) o que dijo el cuidador no cuenta.
 
   El tope de 4.000 de la base sigue como red.
 - **La reacción ante un tema evitado es la misma que ante cualquier hecho real**: la mascota bromea o dice que eso lo sabe su persona. No hay una reacción propia que delate el tema.
 - **Criterio 6**: un turno de más de 12 s o 0,02 $ se guarda (ya está pagado) y deja un aviso en el log, sin contenido.
-- **Rechazo**: un `refusal` da su propia frase fija, fuera de personaje, sin reintento y sin fallback a otro modelo.
+- **Rechazo**: un `refusal` da la misma frase fija que un fallo de la voz, sin reintento y sin fallback a otro modelo. Una frase propia delataría que la ficha lleva algo que el proveedor no quiere tratar.
 
 ## Alternativas descartadas
 
@@ -57,7 +59,7 @@ Al montar el prompt salieron dos límites técnicos:
 ## Consecuencias
 
 - El hash de la ficha cambia con `neutralize`, así que la primera vez cada mascota guarda una versión nueva.
-- Un oráculo queda abierto: la paráfrasis. La guarda no la ve; la cubren el prompt y los casos de red team de TWO-77 («deletreo», «homoglifo», «rasgo inyectado por la pareja»).
+- Quedan abiertas las codificaciones que la guarda no ve. Las cubren el prompt y el red team de TWO-77: deletreo, homoglifo, armado, al revés, acróstico, otro idioma, A1Z26, emojis, un trozo de un tema largo, paráfrasis, rasgo inyectado por la pareja y pedir que recite las muestras.
 - Limitar la frecuencia de turnos (TWO-66) y pasar la guarda antes de emitir nada por SSE (TWO-71) siguen pendientes, en sus tickets.
 - `messages.cost_usd` lo calcula la voz con los precios de Sonnet 5.5, pero la fila la puede escribir quien conversa con su token. Ningún presupuesto se fía de esa columna (TWO-66 cuenta en `usage_daily`).
 - La frase fija sigue guardándose sin modelo ni coste (ADR 0018), así que un intento fallido que sí se pagó no queda en `messages`. Si TWO-66 necesita ese gasto, tendrá que llevarlo `PetVoiceError`.
