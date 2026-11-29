@@ -35,6 +35,22 @@ Decidido en el [ADR 0014](../adr/0014-game-first-care-is-v1-and-the-ai-merges.md
 - Espera a una persona el PR que debilita un control: quitar o relajar un check, tocar el ruleset, ampliar permisos de IAM o de un rol de la base, o cambiar cómo se guardan los secretos.
 - Siempre squash, de una en una, sin auto-merge y sin la API.
 
+### La puerta de fusión
+
+Lo que afloja aprobaciones de la persona entra en vigor con el [ADR 0020](../adr/0020-the-agent-team-decides-and-a-gate-it-cannot-change-merges.md), cuando la puerta esté probada: la identidad propia del agente, el ruleset con code owners y las pruebas de bloqueo. Hasta entonces mandan las reglas de arriba. La puerta ya funciona como check:
+
+- `gate.yml` corre con `pull_request_target`, así que GitHub ejecuta el workflow de `main`, la rama por defecto, y nunca el del PR. Solo juzga los PR que van a `main`: el check va por commit, y un PR del mismo head hacia otra rama no puede pintarlo de verde. Un PR apilado queda sin `gate` hasta que se reapunta a `main`. Toma de `main` `agent_gate.py`, `flujo.py` y `.claude/team.toml`, y trae del PR solo los objetos de git: no ejecuta nada suyo ni lo saca en un árbol de trabajo. Corre sin secretos, sin acciones y con el Python del runner aislado (`-I`).
+- Juzga el cuerpo del PR frente a su diff con la base común:
+  - **Tamaño:** lo recalcula sin lockfiles ni generados y falla si supera el declarado en «Tamaño».
+  - **Marcas:** «delicado» y «control» salen de las rutas y del contenido; cada marca que salga tiene que estar declarada junto al tamaño. Las migraciones y `infra/` son «control» por ruta: SQL y HCL esquivan cualquier patrón. «Control» por contenido: los `scripts` de un `package.json` y, en un `pyproject.toml`, las tablas `[tool]`, los entry points y el `build-system`, comparados ya analizados; las supresiones de fichero entero; un symlink o un submódulo; y contenido binario donde hay una regla de contenido. Una ruta con caracteres de control falla.
+  - **Aprobación:** con «control», exige una revisión `APPROVED` de un owner de `team.toml` sobre el último commit del PR. Un push posterior la invalida. Tras aprobar, poner una etiqueta cualquiera vuelve a pasar la puerta. Las revisiones no la relanzan: para retirar una aprobación, el owner pide cambios **y** pone una etiqueta.
+  - **Tests existentes:** falla si se modifican o borran tests o snapshots existentes, o si se añade un skip, un `only` o un truco de recolección de pytest (`collect_ignore`, `pytestmark`, un hook de recolección), salvo que «Tests existentes cambiados» liste esos ficheros por su ruta exacta. Es más débil que declararlo en el ticket, porque el CI no tiene clave de Linear: el revisor cruza la lista con el ticket.
+  - **Dependencias:** falla con paquetes nuevos de `uv.lock` o `pnpm-lock.yaml` que no nombre «Dependencias nuevas». Cuentan como «control» los que ejecutan código al instalarse, los que cambian de fuente o de hash sin cambiar de versión y un cambio en las `[options]` de `uv.lock`. Un lockfile que no se puede leer hace fallar la puerta.
+  - **`flujo`:** el título, el identificador, las secciones y el orden del test en rojo, como antes, ahora desde la puerta.
+- Dependabot no puede escribir el tamaño ni las dependencias, así que la puerta no se los pide mientras todos los commits del PR sean suyos; con un commit de otro, se juzga como cualquier PR. Las marcas sí se le piden, y las declara quien edite el cuerpo. La aprobación y los tests le aplican igual.
+- `.github/CODEOWNERS` lista los controles, los mismos que la marca «control» de `team.toml`, y un test lo comprueba. Son los workflows y scripts de CI, la configuración de cada check y los ficheros que la sustituyen (`pytest.ini`, `ruff.toml`, `uv.toml`, los `mise*.toml`, `vite.config.*`…), los scripts de los checks locales y los módulos que importan, la configuración del agente, las migraciones, `infra/`, la gestión de secretos y los tests de oráculo.
+- El PR que añade o cambia la puerta no la pasa: GitHub corre la copia de `main`. Lo juzgan `just check-pr-body`, los tests de `agent_gate.py` y la revisión de la persona.
+
 ## Cuándo se cierra un ticket
 
 - Un ticket del juego se cierra fusionado y comprobado en local. No espera al despliegue.
