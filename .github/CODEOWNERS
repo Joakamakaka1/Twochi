@@ -57,8 +57,10 @@
 /scripts/slot.py @Joakamakaka1
 /scripts/migration_drift.py @Joakamakaka1
 
-# Secrets management, IAM and the infrastructure.
+# Secrets management, production access, IAM and the infrastructure.
 /scripts/bitwarden_wizard.sh @Joakamakaka1
+/scripts/provision.py @Joakamakaka1
+/scripts/bootstrap_verify.py @Joakamakaka1
 /infra/ @Joakamakaka1
 
 # Database migrations: roles, rights, row level security, policies and functions.

@@ -19,6 +19,10 @@ on:
     # `edited` re-judges a new title or body; `labeled` re-judges after an approval,
     # since reviews start no pull_request_target run.
     types: [opened, synchronize, reopened, edited, labeled]
+    # Only PRs into the default branch. The check sits on a commit, not on a PR: a PR
+    # from the same head into another branch could otherwise paint it green for the PR
+    # into main. A stacked PR stays without `gate` until it targets main.
+    branches: [main]
 
 permissions: {}
 
@@ -98,9 +102,13 @@ jobs:
           CHECK_ID: ${{ steps.open.outputs.id }}
           FLUJO: ${{ steps.flujo.outcome }}
           AGENT_GATE: ${{ steps.agent-gate.outcome }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          if [ "$FLUJO" = success ] && [ "$AGENT_GATE" = success ]; then
+          # Never green for a PR into another branch, whatever the trigger lets through.
+          if [ "$FLUJO" = success ] && [ "$AGENT_GATE" = success ] \
+            && [ -n "$DEFAULT_BRANCH" ] && [ "$BASE_REF" = "$DEFAULT_BRANCH" ]; then
             conclusion=success
           else
             conclusion=failure

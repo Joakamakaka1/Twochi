@@ -7,12 +7,14 @@
 
 # --- [gate]: .github/scripts/agent_gate.py, run by .github/workflows/gate.yml ----------
 #
-# What a PR declares in its body against what its diff does. Every check compares the
-# head with the merge base of the base branch. Bots skip the declarations (size, marks,
-# dependencies); the owner's approval and the existing tests still apply to them.
+# What a PR into the default branch declares in its body against what its diff does.
+# Every check compares the head with the merge base of the base branch. Bots skip the
+# size and dependency declarations only; marks, the owner's approval and the existing
+# tests apply to them as to anyone.
 
 [gate]
-# PR authors that write no declarations in the body.
+# PR authors that write no size or dependency declarations, while every commit of the
+# PR is theirs too (by author name): anyone else's commit makes it an ordinary PR.
 bots = ["dependabot[bot]"]
 # A symlink or a submodule added, changed or removed raises this mark: either can make
 # a path read content the rules never see.
@@ -109,8 +111,10 @@ paths = [
   "scripts/git_env.py",
   "scripts/slot.py",
   "scripts/migration_drift.py",
-  # Secrets management, IAM and the infrastructure.
+  # Secrets management, production access, IAM and the infrastructure.
   "scripts/bitwarden_wizard.sh",
+  "scripts/provision.py",
+  "scripts/bootstrap_verify.py",
   "infra/**",
   # Database migrations: roles, rights, row level security, policies and functions.
   "supabase/migrations/**",
@@ -130,13 +134,15 @@ scope = "keys"
 format = "json"
 keys = ["scripts", "pnpm"]
 
-# Tool settings in any pyproject.toml, which override the root's for that folder,
-# compared as parsed TOML. [tool.uv.sources] stays free: a new source shows in uv.lock.
+# Tool settings in any pyproject.toml, which override the root's for that folder, and
+# what runs code on install or under the tests (entry points such as pytest plugins,
+# the build backend and its backend-path), compared as parsed TOML. [tool.uv.sources]
+# stays free: a new source shows in uv.lock.
 [[gate.marks.content]]
 paths = ["**/pyproject.toml"]
 scope = "keys"
 format = "toml"
-keys = ["tool"]
+keys = ["tool", "project.entry-points", "build-system"]
 ignore = ["tool.uv.sources"]
 
 # File-wide suppressions and per-file tool settings turn a check off as surely as its

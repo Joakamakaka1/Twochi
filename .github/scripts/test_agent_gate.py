@@ -109,6 +109,8 @@ def pr(
     text: str | None = None,
     author: str = "someone",
     lockfiles: dict[str, tuple[str | None, str | None]] | None = None,
+    base_ref: str = "main",
+    commit_authors: tuple[str, ...] | None = None,
 ) -> PullRequest:
     return PullRequest(
         body=body() if text is None else text,
@@ -116,6 +118,9 @@ def pr(
         head=HEAD,
         changes=changes,
         lockfiles=lockfiles or {},
+        base_ref=base_ref,
+        default_branch="main",
+        commit_authors=(author,) if commit_authors is None else commit_authors,
     )
 
 
@@ -505,7 +510,11 @@ def test_read_changes_sees_both_ends_of_a_move_and_the_changed_lines(
 
 
 def run_main(
-    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pr_body: str
+    repo: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    pr_body: str,
+    base_ref: str = "main",
 ) -> int:
     base = git(repo, "rev-parse", "main")
     head = git(repo, "rev-parse", "HEAD")
@@ -514,9 +523,10 @@ def run_main(
             "number": 7,
             "body": pr_body,
             "user": {"login": "someone"},
-            "base": {"sha": base},
+            "base": {"sha": base, "ref": base_ref},
             "head": {"sha": head},
-        }
+        },
+        "repository": {"default_branch": "main"},
     }
     (tmp_path / "event.json").write_text(json.dumps(event), encoding="utf-8")
     (tmp_path / "team.toml").write_text(CONFIG_TEXT, encoding="utf-8")
@@ -591,9 +601,10 @@ def test_the_script_runs_isolated_with_only_the_standard_library(
             "number": 1,
             "body": "",
             "user": {"login": "x"},
-            "base": {"sha": head},
+            "base": {"sha": head, "ref": "main"},
             "head": {"sha": head},
-        }
+        },
+        "repository": {"default_branch": "main"},
     }
     (tmp_path / "event.json").write_text(json.dumps(event), encoding="utf-8")
     (tmp_path / "team.toml").write_text(CONFIG_TEXT, encoding="utf-8")
@@ -611,7 +622,52 @@ def test_the_script_runs_isolated_with_only_the_standard_library(
     assert result.returncode == 0, result.stdout + result.stderr
 
 
+def test_main_never_passes_a_pr_into_another_branch(
+    repo: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The check sits on the head commit, shared by every PR from that head."""
+    git(repo, "switch", "-q", "-c", "feature")
+    (repo / "src" / "app.py").write_text("x = 1\n")
+    git(repo, "add", ".")
+    git(repo, "commit", "-qm", "feature")
+    assert run_main(repo, tmp_path, monkeypatch, body()) == 0
+    assert run_main(repo, tmp_path, monkeypatch, body(), base_ref="evil") == 1
+    assert "not into the default branch main" in capsys.readouterr().out
+
+
+def test_a_pr_with_no_known_default_branch_fails() -> None:
+    pull = PullRequest(body=body(), author="x", head=HEAD, changes=(), base_ref="main")
+    assert any("default branch" in e for e in check(pull, CONFIG, no_reviews).errors)
+
+
+def test_a_bot_pr_with_someone_elses_commit_is_judged_like_any_other() -> None:
+    pull = pr(
+        change("src/a.py", lines=500),
+        text="",
+        author="robot[bot]",
+        commit_authors=("robot[bot]", "agent[bot]"),
+    )
+    assert any("The diff is large" in e for e in errors(pull))
+
+
 # --- Holes the reviews found ---------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "added",
+    [
+        '[project.entry-points.pytest11]\nskip = "x.plugin"\n',
+        '[build-system]\nrequires = []\nbuild-backend = "b"\nbackend-path = ["."]\n',
+    ],
+)
+def test_code_a_pyproject_runs_on_install_or_under_tests_is_control(added: str) -> None:
+    before = '[project]\nname = "x"\n'
+    after = before + added
+    pull = pr(change("packages/x/pyproject.toml", texts=(before, after)), text=body())
+    assert "control" in check(pull, project_config(), no_reviews).marks
 
 
 def project_config() -> Config:

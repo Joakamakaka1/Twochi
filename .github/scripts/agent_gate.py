@@ -506,6 +506,12 @@ class PullRequest:
     lockfiles: Mapping[str, tuple[str | None, str | None]] = field(
         default_factory=lambda: {}
     )
+    # The branch the PR goes into and the repository's default branch: the check sits
+    # on the head commit, so only a PR into the default branch may make it green.
+    base_ref: str = ""
+    default_branch: str = ""
+    # The author name of every commit between the merge base and the head.
+    commit_authors: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -978,6 +984,13 @@ def check(
 ) -> Verdict:
     """Judge the PR; `reviews` is called only when the approval mark is raised."""
     errors: list[str] = []
+    if not pr.default_branch or pr.base_ref != pr.default_branch:
+        default = pr.default_branch or "(unknown)"
+        errors.append(
+            f"The PR goes into {pr.base_ref or 'an unknown branch'}, not into the "
+            f"default branch {default}: the gate only passes PRs into it. Point a "
+            "stacked PR at the default branch once the one below merges."
+        )
     odd = sorted(
         change.path for change in pr.changes if CONTROL_CHARACTER.search(change.path)
     )
@@ -989,7 +1002,13 @@ def check(
     deps = dependency_facts(pr, config)
     size, lines, files = measured_size(pr, config)
     raised = raised_marks(pr, config, deps)
-    is_bot = pr.author.casefold() in config.bots
+    # A bot's PR only while every commit in it is the bot's too: anyone who pushes to
+    # its branch makes it an ordinary PR.
+    is_bot = (
+        pr.author.casefold() in config.bots
+        and bool(pr.commit_authors)
+        and all(author.casefold() in config.bots for author in pr.commit_authors)
+    )
 
     stated = declared(pr.body, config)
     for name, reasons in raised.items():
@@ -1230,12 +1249,19 @@ def main(argv: Sequence[str]) -> int:
             for lock in config.lockfiles
             if any(change.path == lock.path for change in changes)
         }
+        authors = _utf8(_git("log", "--format=%an%x00", f"{base}..{head}"))
+        repository = cast("Mapping[str, Any]", event.get("repository") or {})
         pr = PullRequest(
             body=str(pull.get("body") or ""),
             author=str(pull["user"]["login"]),
             head=head,
             changes=changes,
             lockfiles=locks,
+            base_ref=str(pull["base"].get("ref") or ""),
+            default_branch=str(repository.get("default_branch") or ""),
+            commit_authors=tuple(
+                name.strip() for name in authors.split("\0") if name.strip()
+            ),
         )
         verdict = check(
             pr, config, lambda: fetch_reviews(api, repo, int(pull["number"]), token)
