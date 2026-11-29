@@ -19,7 +19,7 @@ output "dataset_bucket" {
 }
 
 output "plan_role_arn" {
-  description = "Role the PR plan job assumes. Goes to the repository secret AWS_PLAN_ROLE_ARN (ADR 0003)."
+  description = "Role the plan job on main assumes. Goes to the repository secret AWS_PLAN_ROLE_ARN (ADR 0003)."
   value       = aws_iam_role.plan.arn
 }
 

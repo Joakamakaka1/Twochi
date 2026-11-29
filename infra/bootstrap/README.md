@@ -11,7 +11,7 @@ Lo que debe existir antes de que corra el pipeline y lo que no debe estar al alc
 | `twochi.jcvstro.dev` en Route 53 | Zona del dominio, con un CAA que autoriza a ACM, delegada desde Cloudflare. Ver [ADR 0002](../../docs/adr/0002-route53-subzone-delegated-from-cloudflare.md) |
 | Proveedor OIDC | GitHub Actions entra sin claves de AWS |
 | `twochi-ci-read` | Lecturas de los servicios del stack, y nada más. Sustituye a `ReadOnlyAccess`, que también lee contacto, impuestos, pagos, facturas y CloudTrail de la cuenta |
-| `twochi-plan` | `twochi-ci-read` para `terraform plan -lock=false` en los PR. Confía en `pull_request` del `sub` inmutable del repositorio |
+| `twochi-plan` | `twochi-ci-read` para `terraform plan -lock=false` en el push a `main`. Confía solo en `ref:refs/heads/main` del `sub` inmutable del repositorio: ningún PR lo asume ([ADR 0020](../../docs/adr/0020-the-agent-team-decides-and-a-gate-it-cannot-change-merges.md)) |
 | `twochi-apply` | Escribe el stack, solo desde el entorno `prod` (tu aprobación, solo desde `main`) |
 | `twochi-backup` | Sube los volcados de la base, solo desde el entorno `backup` (solo desde `main`, sin aprobación). Solo crea objetos: ni lee, ni lista, ni borra, ni sobrescribe ([ADR 0011](../../docs/adr/0011-backup-role-create-only.md)) |
 | `twochi-workload-boundary` | Techo de permisos de cada rol que crea el stack |
@@ -81,7 +81,7 @@ Un cambio aquí es un PR de zona delicada y otro `plan` y `apply` tuyos. Con tu 
 3. Lee el plan y aplícalo tal cual: `terraform -chdir=infra/bootstrap apply bootstrap.tfplan`. Después, borra `bootstrap.tfplan`.
 4. `just bootstrap-verify`: el simulador de IAM sobre `twochi-apply` tal como quedó. Las acciones del deploy (subir el zip, el estado del stack, `lambda:UpdateFunctionCode`, `cloudfront:UpdateDistribution`, `iam:PassRole`…) deben dar `allowed`, y desactivar GuardDuty o tocar los buckets y el estado de `bootstrap`, `explicitDeny`. La salida oculta el ID de la cuenta: va como evidencia en el issue del cambio.
 
-Este `plan` no corre en los PR, como el del stack. `twochi-plan` no puede leer `bootstrap/*` del estado, que lleva el correo de los avisos en claro, ni GuardDuty, y los logs de Actions son públicos. Darle esa lectura debilitaría el rol para ahorrarse un paso que de todos modos haces tú, porque el `apply` es manual.
+Este `plan` no corre en CI, ni en los PR ni en `main`. `twochi-plan` no puede leer `bootstrap/*` del estado, que lleva el correo de los avisos en claro, ni GuardDuty, y los logs de Actions son públicos. Darle esa lectura debilitaría el rol para ahorrarse un paso que de todos modos haces tú, porque el `apply` es manual.
 
 Las guardas son las del stack con una excepción: aquí hay `Allow` sobre `*` legítimos, de acciones que no admiten otro recurso. Pasan solo si están en [`plan-guard-allow.json`](plan-guard-allow.json) con su `Sid`, la política donde viven (el documento y el recurso que lleva su JSON) y cada una de sus acciones. Un `Allow` sobre `*` nuevo, el mismo copiado en otra política o una acción más en uno de la lista fallan hasta que un PR los añada. Ese PR amplía permisos de IAM y espera a una persona ([ADR 0014](../../docs/adr/0014-game-first-care-is-v1-and-the-ai-merges.md)). Ni con la lista pasa un `Deny` con `NotAction` sobre todos los recursos: deniega todo lo demás, como hizo `LeaveDetectionAlone` en el primer deploy (TWO-25).
 
