@@ -178,3 +178,69 @@ async def test_a_trait_belongs_to_a_pet_of_its_own_couple(couples: Couples) -> N
 
     with pytest.raises(Exception, match="foreign key"):
         await add_trait(couples, ours, pet=theirs.pet_of_alice.id)
+
+
+INSERT_SAMPLE = (
+    "insert into app.style_samples (couple_id, pet_id, author_user_id, content, "
+    "idempotency_key) values ($1, $2, $3, $4, $5)"
+)
+
+
+async def add_sample(
+    couples: Couples,
+    couple: TestCouple,
+    *,
+    content: str = "jajaja vale",
+    key: str = "k-1",
+    pet: object = None,
+) -> None:
+    """A style sample of Alice's, on her pet."""
+    await couples.admin.execute(
+        INSERT_SAMPLE,
+        couple.id,
+        pet or couple.pet_of_alice.id,
+        couple.alice,
+        content,
+        key,
+    )
+
+
+@pytest.mark.parametrize(
+    "content",
+    ["", "   ", "\u200d", " \u200d\u200d ", "x" * 301],
+    ids=["empty", "blank", "joiner", "joiners", "long"],
+)
+async def test_a_style_sample_is_a_short_message_with_something_to_read(
+    couples: Couples, content: str
+) -> None:
+    couple = await couples.create()
+
+    with pytest.raises(Exception, match="check constraint"):
+        await add_sample(couples, couple, content=content)
+
+
+async def test_a_style_sample_keeps_the_joiners_of_its_emoji(couples: Couples) -> None:
+    couple = await couples.create()
+
+    # Four code points (U+1F937, U+200D, U+2640, U+FE0F) and 296 more: 300 in all.
+    await add_sample(
+        couples, couple, content="\U0001f937\u200d\u2640\ufe0f" + "x" * 296
+    )
+
+
+async def test_an_author_never_repeats_a_style_sample_key(couples: Couples) -> None:
+    couple = await couples.create()
+    await add_sample(couples, couple, key="once")
+
+    with pytest.raises(Exception, match="duplicate key"):
+        await add_sample(couples, couple, key="once")
+
+
+async def test_a_style_sample_belongs_to_a_pet_of_its_own_couple(
+    couples: Couples,
+) -> None:
+    ours = await couples.create()
+    theirs = await couples.create()
+
+    with pytest.raises(Exception, match="foreign key"):
+        await add_sample(couples, ours, pet=theirs.pet_of_alice.id)

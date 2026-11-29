@@ -91,7 +91,9 @@ async def take_turn(
             pet.id, user, ChatMode.NORMAL, since=now - CONVERSATION_IDLE
         ) or await tx.chat.start_conversation(pet.id, user, ChatMode.NORMAL, at=now)
         persona = render_persona(
-            await tx.traits.for_turn(pet.id), await tx.affinities.tastes(pet.id)
+            await tx.traits.for_turn(pet.id),
+            await tx.affinities.tastes(pet.id),
+            await tx.style_samples.for_turn(pet.id),
         )
         version = await tx.persona_versions.resolve(pet.id, persona, at=now)
         history = await tx.chat.recent(conversation, limit=HISTORY_LIMIT)

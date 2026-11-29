@@ -755,3 +755,36 @@ async def test_what_the_pet_said_before_is_not_what_the_caretaker_said(
     )
 
     assert result.fallback is FallbackReason.AVOIDED_TOPIC
+
+
+async def add_sample(
+    couples: Couples, couple: TestCouple, content: str, *, deleted: bool = False
+) -> None:
+    """A style sample Alice pasted on her own pet, the one Bruno cares for."""
+    await couples.admin.execute(
+        "insert into app.style_samples (couple_id, pet_id, author_user_id, content, "
+        "idempotency_key, deleted_at) "
+        "values ($1, $2, $3, $4, $5, case when $6::boolean then now() end)",
+        couple.id,
+        couple.pet_of_alice.id,
+        couple.alice,
+        content,
+        str(uuid4()),
+        deleted,
+    )
+
+
+async def test_the_voice_hears_the_style_samples_of_the_person_it_represents(
+    couples: Couples, db: PostgresDatabase
+) -> None:
+    couple = await couples.create()
+    await add_sample(couples, couple, "jajaja vale, pero tú pagas")
+    await add_sample(couples, couple, "esto ya no lo digo", deleted=True)
+    voice = FakePetVoice(HELLO)
+
+    await turn(db, couple.actor(couple.bruno), couple.pet_of_alice.id, voice)
+
+    persona = voice.requests[0].persona
+    assert "- jajaja vale, pero tú pagas\n" in persona.text
+    assert "esto ya no lo digo" not in persona.text
+    assert persona.avoided == ()

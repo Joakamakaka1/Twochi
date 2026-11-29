@@ -1,5 +1,5 @@
 """The Ficha (GLOSSARY.md, «Ficha»): the traits each person writes about a pet, and who
-sees, edits and switches off each one."""
+sees, edits and switches off each one; and each person's own style samples."""
 
 import hashlib
 import math
@@ -11,7 +11,7 @@ from datetime import datetime
 from enum import StrEnum
 
 from twochi_domain.catalog import CATALOG, ActivityKey, Affinity, FoodKey, ItemKey
-from twochi_domain.ids import PetId, TraitId, UserId
+from twochi_domain.ids import PetId, StyleSampleId, TraitId, UserId
 
 
 class TraitCategory(StrEnum):
@@ -46,6 +46,17 @@ class TraitAction(StrEnum):
 # One sentence: room for «cuando tiene hambre dice que se muere», not for a paragraph.
 TRAIT_MAX_LENGTH = 200
 
+# A real, short message: longer than a trait, still one chat bubble.
+STYLE_SAMPLE_MAX_LENGTH = 300
+# The spec recommends 10 to 20 samples; the cap is the top of that range, so the Ficha
+# never has to say there are too many, and the rendered Ficha stays bounded.
+STYLE_SAMPLE_MAX_COUNT = 20
+
+# What the Ficha asks for before the voice sounds like its person (decided 2026-11-29):
+# traits of one's own that are not sensitive topics, and style samples.
+OWN_TRAITS_RECOMMENDED = 5
+STYLE_SAMPLES_RECOMMENDED = 10
+
 
 @dataclass(frozen=True, slots=True)
 class PetPeople:
@@ -67,6 +78,19 @@ class PersonaTrait:
     category: TraitCategory
     content: str
     is_active: bool
+    created_at: datetime
+    deleted_at: datetime | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class StyleSample:
+    """A real message of the person a pet represents, who is always its author and its
+    only reader (GLOSSARY.md, «Muestra de estilo»)."""
+
+    id: StyleSampleId
+    pet_id: PetId
+    author_user_id: UserId
+    content: str
     created_at: datetime
     deleted_at: datetime | None = None
 
@@ -195,12 +219,16 @@ class RenderedPersona:
 
 
 def render_persona(
-    traits: Sequence[PersonaTrait], tastes: Mapping[ItemKey, Affinity]
+    traits: Sequence[PersonaTrait],
+    tastes: Mapping[ItemKey, Affinity],
+    samples: Sequence[StyleSample] = (),
 ) -> RenderedPersona:
     """Render the Ficha the same way byte for byte for the same content.
 
     `self` comes before `partner`, then the categories in the Ficha's order, then the
     order written. Switched-off and deleted traits stay out, and so do neutral tastes.
+    The style samples go in their own section, in the order pasted, one per line: they
+    are the person's words, never rules (how the prompt marks them is TWO-65's).
     """
     kept = sorted(
         (t for t in traits if t.is_active and t.deleted_at is None),
@@ -222,6 +250,13 @@ def render_persona(
     ]
     if taste_lines:
         sections.append("\n".join(["## Gustos del catálogo", *taste_lines]))
+    written = sorted(
+        (s for s in samples if s.deleted_at is None),
+        key=lambda s: (s.created_at, str(s.id)),
+    )
+    if written:
+        lines = [f"- {s.content}" for s in written]
+        sections.append("\n".join(["## Cómo escribe", *lines]))
     avoided = tuple(t.content for t in kept if t.category is TraitCategory.SENSITIVE)
     if avoided:
         topics = [f"- {neutralize(topic)}" for topic in avoided]

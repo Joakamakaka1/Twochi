@@ -1,7 +1,18 @@
 import { mutationOptions, queryOptions } from "@tanstack/react-query";
 import type { QueryClient } from "@tanstack/react-query";
 
-import { ApiError, apiError, isAuthFailure, isStillWanted, LeftBehindError, retryApiRead, texts } from "../../shared";
+import {
+  ApiError,
+  apiError,
+  dropInvisible,
+  hasSomethingToRead,
+  isAuthFailure,
+  isStillWanted,
+  LeftBehindError,
+  LINE_BREAK,
+  retryApiRead,
+  texts,
+} from "../../shared";
 import type { ApiClient, ChatMessage, ChatMessages, Turn, TurnBody } from "../../shared";
 
 /** A message as the person writes it: how long it is and whether it may go. */
@@ -13,15 +24,10 @@ export interface Draft {
 
 // Line breaks of every system become one LF; a tab, a space.
 const BREAKS = /\r\n?/g;
-// What the API refuses and nobody would see, as for the traits (persona.ts), but for the
-// line break: C0 and C1 controls, DEL, zero-width marks, the line and paragraph
-// separators and direction controls (apps/api, MessageText). They are dropped.
-// eslint-disable-next-line no-control-regex -- matching control characters is the point
-const HIDDEN = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2066-\u2069]/g;
 
 /** The message as the API takes it: its lines kept, what it refuses dropped. */
 export function cleanMessageText(text: string): string {
-  return text.replace(BREAKS, "\n").replace(/\t/g, " ").replace(HIDDEN, "");
+  return dropInvisible(text.replace(BREAKS, LINE_BREAK).replace(/\t/g, " "), LINE_BREAK);
 }
 
 /**
@@ -29,9 +35,10 @@ export function cleanMessageText(text: string): string {
  * so an emoji is one) once cleaned and trimmed.
  */
 export function draftOf(text: string, max: number): Draft {
-  const count = Array.from(cleanMessageText(text).trim()).length;
+  const clean = cleanMessageText(text).trim();
+  const count = Array.from(clean).length;
   const over = count > max;
-  return { count, over, canSend: count > 0 && !over };
+  return { count, over, canSend: hasSomethingToRead(clean) && !over };
 }
 
 /** A new message, with a key of its own that every retry of it reuses. */

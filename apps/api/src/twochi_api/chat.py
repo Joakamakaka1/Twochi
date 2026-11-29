@@ -10,6 +10,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field, StringConstraints
 
+from twochi_api.text import ReadableLines
 from twochi_application.actors import UserActor
 from twochi_application.chat import TakeTurn, TurnResult
 from twochi_application.ports import ChatMessage, MessageRole, MessageStatus
@@ -20,18 +21,14 @@ from twochi_domain.errors import TwochiError
 from twochi_domain.ids import PetId
 from twochi_domain.turn import MESSAGE_MAX_LENGTH, Animation, Emotion
 
-# Trimmed, up to the domain's length, and without what a trait refuses (persona.py):
-# NUL, C0 and C1 controls, DEL, zero-width marks, direction controls and the line and
-# paragraph separators. Only the line break stays: a message may have several lines.
-# The front cleans the same set before sending (cleanMessageText).
+# Trimmed, up to the domain's length, under the one rule for written text (text.py):
+# only the line break stays, since a message may have several lines.
 type MessageText = Annotated[
     str,
     StringConstraints(
-        strip_whitespace=True,
-        min_length=1,
-        max_length=MESSAGE_MAX_LENGTH,
-        pattern=r"^[^\x00-\x09\x0b-\x1f\x7f-\x9f\u200b-\u200f\u2028-\u202e\u2066-\u2069]+$",
+        strip_whitespace=True, min_length=1, max_length=MESSAGE_MAX_LENGTH
     ),
+    ReadableLines,
 ]
 
 
