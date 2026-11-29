@@ -66,9 +66,15 @@ Riesgos aceptados de la puerta:
 - Las revisiones no relanzan `pull_request_target`. Si el owner retira su aprobación en un PR que solo es «control» por contenido, el `gate` verde sigue en pie hasta otro evento: quien retira la aprobación pone también una etiqueta. Los controles por ruta los cubre además la revisión de code owners del ruleset.
 - Un paquete del registry con wheels solo para otras plataformas se construye desde su sdist en esta, y el lector de `uv.lock` no lo ve.
 - Si el agente conserva la sesión de `gh` del dueño, puede aprobar como owner y la puerta cae: cerrar esa sesión es parte de la puesta en marcha de la App.
-- El job `plan` de `ci.yml` corre con `pull_request` y asume por OIDC el rol de plan, que lee el estado de Terraform. Quien pueda empujar una rama puede cambiar lo que ese job ejecuta (código de `infra/` con data sources externos, los scripts que llama) y obtener credenciales de ese rol sin fusionar nada ni pasar por la puerta. Hoy puede hacerlo la cuenta del dueño, y con la App también el agente, que solo tiene Contents. No lo introduce la puerta, pero la puerta no lo cubre: queda pendiente de decisión de la persona.
+- Hasta que se aplique la decisión sobre el plan (abajo), el job `plan` de `ci.yml` corre con `pull_request` y asume por OIDC el rol de plan, que lee el estado de Terraform. Quien pueda empujar una rama puede cambiar lo que ese job ejecuta (código de `infra/` con data sources externos, los scripts que llama) y obtener credenciales de ese rol sin fusionar nada ni pasar por la puerta. Hoy puede hacerlo la cuenta del dueño, y con la App también el agente, que solo tiene Contents. No lo introduce la puerta, pero la puerta no lo cubre.
 - Un `gate` verde no se vuelve a juzgar cuando `main` endurece `team.toml` o los scripts de la puerta: vale hasta el siguiente evento del PR. Exigir la rama al día con `main` lo cerraría, pero costaría una re-aprobación de la persona en cada PR de control tras cada fusión.
 - El lector de `pnpm-lock.yaml` solo acepta, línea a línea, el subconjunto de YAML que escribe pnpm, y falla con cualquier otra forma. Si una versión de pnpm cambiara su forma de escribir, la puerta fallaría en los PR que tocan el lockfile hasta adaptarlo: un fallo cerrado, no un hueco.
+
+Decidido por la persona el 29 de noviembre, a la vista de la puerta construida:
+
+- **El `plan` del stack corre solo en `main`.** El rol `twochi-plan` confía solo en `ref:refs/heads/main` del `sub` inmutable del repositorio, y los PR dejan de ejecutar el job `plan` y su comentario. El revisor de un PR ya no ve el plan; los cambios de `infra/` son de todos modos «control» y la persona revisa su código. El riesgo del apartado anterior queda cerrado cuando ese cambio se fusiona y se aplica `bootstrap`.
+- **El ruleset no exige aprobar el último push** (`require_last_push_approval` apagado). Los PR que tocan workflows los empuja la persona, porque la App no tiene Workflows, y no puede aprobar su propio push: se quedarían atascados con el bypass vacío. Un push tras la aprobación ya lo cubren `dismiss_stale_reviews_on_push` y la comprobación `commit_id == head` de la puerta.
+- **Las migraciones e `infra/` siguen siendo «control» por ruta**, con el coste medido arriba: toda migración espera a la persona.
 
 ### Escalado a Fable
 
