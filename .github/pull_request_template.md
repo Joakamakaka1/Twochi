@@ -10,6 +10,10 @@
 
 <!-- Si pasa de unas 600 líneas sin contar lockfiles, por qué no se partió. -->
 
+## Decisiones
+
+<!-- Lo reversible que decidiste sin preguntar (ADR 0020, «decide y deja constancia»): enfoque, nombres, estructura, empujar la rama, abrir el PR, activar Auto-fix. Cada decisión con su porqué en una línea. Lo irreversible, lo que cuesta dinero, producción y los controles no se deciden aquí: van a la persona. -->
+
 ## Tests existentes cambiados
 
 <!-- Solo si modifica o borra tests o snapshots existentes, o añade un skip o un `only`: la ruta de cada fichero y por qué cambia el comportamiento. Si no, borra la sección. -->

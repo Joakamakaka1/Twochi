@@ -8,6 +8,7 @@ import sys
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
+import flujo
 import pytest
 from agent_gate import (
     ApiError,
@@ -222,6 +223,26 @@ def test_codeowners_and_the_control_mark_list_the_same_paths() -> None:
             path += "**"
         owned.add(path.removeprefix("/"))
     assert owned == set(control.paths)
+
+
+def test_the_pr_template_has_every_section_the_checks_and_the_docs_ask_for() -> None:
+    """A section the template lacks is one the author forgets: the gate's and flujo's
+    sections, and «Decisiones», where the agent records what it decided (ADR 0020)."""
+    config = load_config((ROOT / ".claude" / "team.toml").read_text(encoding="utf-8"))
+    template = (ROOT / ".github" / "pull_request_template.md").read_text(
+        encoding="utf-8"
+    )
+    headings = set(re.findall(r"(?m)^## (.+?)\s*$", template))
+    wanted = {
+        config.size_section,
+        config.tests_section,
+        config.deps_section,
+        flujo.SIZE_SECTION,
+        flujo.REVIEW_SECTION,
+        *flujo.REQUIRED_SECTIONS,
+        "Decisiones",
+    }
+    assert wanted <= headings, wanted - headings
 
 
 def test_config_rejects_an_approval_mark_that_is_not_a_mark() -> None:
