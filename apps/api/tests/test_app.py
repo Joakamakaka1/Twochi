@@ -347,7 +347,14 @@ def test_every_api_collection_is_a_plural_noun() -> None:
     collections = collections_of(paths)
     singular = {c for c in collections if not c.endswith("s")} - singular_allowed
 
-    assert {"homes", "pets", "tastes", "personas", "persona-traits"} <= collections
+    assert {
+        "homes",
+        "pets",
+        "tastes",
+        "personas",
+        "persona-traits",
+        "style-samples",
+    } <= collections
     assert {"/api/pets/{pet_id}/turns", "/api/pets/{pet_id}/messages"} <= set(paths)
     assert singular == set()
 
@@ -816,6 +823,14 @@ ALL_CATEGORIES = [
 ]
 PARTNER_CATEGORIES = [c for c in ALL_CATEGORIES if c != "sensitive"]
 
+# What the Ficha holds for style samples and what it asks for (TWO-63).
+SAMPLE_LIMITS = {
+    "style_sample_max_length": 300,
+    "style_sample_max_count": 20,
+    "style_samples_recommended": 10,
+    "own_traits_recommended": 5,
+}
+
 
 def trait_body(
     content: str = "Odia el cilantro", category: str = "likes", key: str | None = None
@@ -867,6 +882,8 @@ async def test_a_trait_added_shows_in_both_peoples_ficha(
             "add_categories": PARTNER_CATEGORIES,
         },
         "trait_max_length": 200,
+        "style_samples": [],
+        **SAMPLE_LIMITS,
     }
     assert my_persona(game, bruno).json() == {
         "about_me": {
@@ -880,6 +897,8 @@ async def test_a_trait_added_shows_in_both_peoples_ficha(
             "add_categories": PARTNER_CATEGORIES,
         },
         "trait_max_length": 200,
+        "style_samples": [],
+        **SAMPLE_LIMITS,
     }
 
 
@@ -1022,6 +1041,8 @@ async def test_the_ficha_has_no_pets_until_both_people_arrive(
         "about_me": {"pet_id": None, "traits": [], "add_categories": None},
         "about_partner": {"pet_id": None, "traits": [], "add_categories": None},
         "trait_max_length": 200,
+        "style_samples": [],
+        **SAMPLE_LIMITS,
     }
 
 
@@ -1183,7 +1204,13 @@ def test_the_ficha_contract_names_the_categories_and_perspectives() -> None:
         "about_me",
         "about_partner",
         "trait_max_length",
+        "style_samples",
+        "style_sample_max_length",
+        "style_sample_max_count",
+        "own_traits_recommended",
+        "style_samples_recommended",
     ]
+    assert schemas["StyleSampleOut"]["required"] == ["id", "content", "created_at"]
     assert "action" in schemas["TraitOut"]["required"]
     assert "add_categories" in schemas["PersonaSideOut"]["required"]
 
@@ -1464,3 +1491,331 @@ async def test_a_message_of_exactly_a_thousand_characters_goes_through(
     )
 
     assert response.status_code == 200
+
+
+# Style samples (TWO-63): only their author ever sees them; the use cases decide who may
+# add and delete (test_persona.py), here the contract and the problems.
+
+
+def add_sample(
+    client: TestClient, auth: str | None, pet_id: object, body: object
+) -> Any:
+    headers = {} if auth is None else {"X-Twochi-Auth": auth}
+    return client.post(f"/api/pets/{pet_id}/style-samples", json=body, headers=headers)
+
+
+def delete_sample(client: TestClient, auth: str | None, sample_id: object) -> Any:
+    headers = {} if auth is None else {"X-Twochi-Auth": auth}
+    return client.delete(f"/api/style-samples/{sample_id}", headers=headers)
+
+
+def sample_body(
+    content: str = "jajaja vale, pero tú pagas", key: str | None = None
+) -> dict[str, str]:
+    return {"content": content, "idempotency_key": key or str(uuid.uuid4())}
+
+
+@pytest.mark.anyio
+async def test_a_style_sample_shows_only_in_its_authors_ficha(
+    couples: Couples, game: TestClient
+) -> None:
+    couple = await couples.create()
+    alice, bruno = token_of(couple, couple.alice), token_of(couple, couple.bruno)
+
+    added = add_sample(game, alice, couple.pet_of_alice.id, sample_body("  me muero  "))
+
+    assert added.status_code == 201
+    sample = added.json()
+    assert set(sample) == {"id", "content", "created_at"}
+    assert sample["content"] == "me muero"
+    assert sample["created_at"] == "2026-11-22T12:00:00Z"
+    assert my_persona(game, alice).json()["style_samples"] == [sample]
+    brunos = my_persona(game, bruno).json()
+    assert brunos["style_samples"] == []
+    assert "me muero" not in json.dumps(brunos)
+
+
+@pytest.mark.anyio
+async def test_a_style_sample_keeps_the_joiners_of_its_emoji(
+    couples: Couples, game: TestClient
+) -> None:
+    couple = await couples.create()
+    shrug = "\U0001f937\u200d\u2640\ufe0f pues vale"
+
+    added = add_sample(
+        game, token_of(couple, couple.alice), couple.pet_of_alice.id, sample_body(shrug)
+    )
+
+    assert added.status_code == 201
+    assert added.json()["content"] == shrug
+
+
+@pytest.mark.anyio
+async def test_the_author_deletes_a_style_sample_and_again_changes_nothing(
+    couples: Couples, game: TestClient
+) -> None:
+    couple = await couples.create()
+    alice = token_of(couple, couple.alice)
+    sample = add_sample(game, alice, couple.pet_of_alice.id, sample_body()).json()
+
+    first = delete_sample(game, alice, sample["id"])
+    again = delete_sample(game, alice, sample["id"])
+
+    assert (first.status_code, again.status_code) == (204, 204)
+    assert my_persona(game, alice).json()["style_samples"] == []
+
+
+@pytest.mark.anyio
+async def test_samples_on_the_pet_one_cares_for_or_of_someone_else_are_404_problems(
+    couples: Couples, game: TestClient
+) -> None:
+    ours = await couples.create()
+    theirs = await couples.create()
+    alice, bruno = token_of(ours, ours.alice), token_of(ours, ours.bruno)
+    sample = add_sample(game, alice, ours.pet_of_alice.id, sample_body()).json()
+    stranger = token_of(theirs, theirs.alice)
+
+    responses = [
+        add_sample(game, bruno, ours.pet_of_alice.id, sample_body()),
+        add_sample(game, stranger, ours.pet_of_alice.id, sample_body()),
+        delete_sample(game, bruno, sample["id"]),
+        delete_sample(game, stranger, sample["id"]),
+    ]
+
+    assert [r.status_code for r in responses] == [404, 404, 404, 404]
+    assert {r.json()["code"] for r in responses} == {"not_found"}
+    assert my_persona(game, alice).json()["style_samples"] == [sample]
+
+
+@pytest.mark.anyio
+async def test_the_same_key_adds_one_sample_and_other_words_with_it_are_refused(
+    couples: Couples, game: TestClient
+) -> None:
+    couple = await couples.create()
+    alice = token_of(couple, couple.alice)
+    pet = couple.pet_of_alice.id
+
+    first = add_sample(game, alice, pet, sample_body(key="tap-1"))
+    retried = add_sample(game, alice, pet, sample_body(key="tap-1"))
+    reused = add_sample(game, alice, pet, sample_body("otra cosa", key="tap-1"))
+
+    assert retried.json() == first.json()
+    assert reused.status_code == 422
+    assert reused.json()["code"] == "idempotency_key_reused"
+
+
+@pytest.mark.anyio
+async def test_a_sample_past_the_cap_is_a_422_problem(
+    couples: Couples, game: TestClient
+) -> None:
+    couple = await couples.create()
+    alice = token_of(couple, couple.alice)
+    pet = couple.pet_of_alice.id
+    for n in range(20):
+        assert (
+            add_sample(game, alice, pet, sample_body(f"mensaje {n}")).status_code == 201
+        )
+
+    response = add_sample(game, alice, pet, sample_body("uno más"))
+
+    assert response.status_code == 422
+    assert response.headers["content-type"] == "application/problem+json"
+    assert response.json()["code"] == "style_samples_full"
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"content": "", "idempotency_key": "k"},
+        {"content": "   ", "idempotency_key": "k"},
+        {"content": "x" * 301, "idempotency_key": "k"},
+        {"content": "una\nlinea", "idempotency_key": "k"},
+        {"content": "nul\u0000", "idempotency_key": "k"},
+        {"content": "\u200d", "idempotency_key": "k"},
+        {"content": " \u200d \u200d ", "idempotency_key": "k"},
+        {"content": "x"},
+        {"content": "x", "idempotency_key": "nul\u0000"},
+    ],
+    ids=[
+        "empty",
+        "blank",
+        "long",
+        "newline",
+        "nul",
+        "only-a-joiner",
+        "only-joiners",
+        "no-key",
+        "bad-key",
+    ],
+)
+def test_an_invalid_style_sample_is_a_422_problem(
+    game: TestClient, body: object
+) -> None:
+    response = add_sample(game, token(), USER_ID, body)
+
+    assert response.status_code == 422
+    assert response.headers["content-type"] == "application/problem+json"
+    assert response.json()["code"] == "invalid_request"
+
+
+@pytest.mark.parametrize(
+    "content",
+    ["a\u0085b", "\u200b", "a\u200cb", "a\u200fb", "abc\u202e", "a\u2066b", "a\u2028b"],
+    ids=[
+        "c1-nel",
+        "zero-width-space",
+        "zero-width-non-joiner",
+        "rtl-mark",
+        "rtl-override",
+        "ltr-isolate",
+        "line-separator",
+    ],
+)
+def test_a_style_sample_with_hidden_characters_is_a_422_problem(
+    game: TestClient, content: str
+) -> None:
+    response = add_sample(game, token(), USER_ID, sample_body(content))
+
+    assert response.status_code == 422
+    assert response.json()["code"] == "invalid_request"
+
+
+# Every invisible character, not only the first list (TWO-63's review): format
+# characters (Cf) anywhere but the joiner of a sample, and a text with nothing to read,
+# for the traits, the chat and the style samples alike.
+INVISIBLE = pytest.mark.parametrize(
+    "content",
+    [
+        "a\u2060b",
+        "a\ufeffb",
+        "a\U000e0041b",
+        "a\u00adb",
+        "a\u180eb",
+        "\ufe0f",
+        "\u0301",
+        "a" + "\U000e0100" * 50,
+        "a\u034fb",
+        "a\ufe00b",
+        "a\ufe0f\ufe0f",
+        "\ufe0fa",
+        "a" + "\u0301" * 5,
+        "\u3164\u3164",
+        "\uffa0",
+        "\u115f\u1160",
+        "\u2800",
+        "\U0001f3f4\U000e0067\U000e0062",
+        "a\U000e0067\U000e007f",
+        "\u2065",
+        "\ufff0\ufff8",
+        "a" + "\U000e0080" * 10,
+        "a\U000e01f0b",
+        "\uffff",
+        "a\ufdd0b",
+        "a\U0001fffeb",
+    ],
+    ids=[
+        "word-joiner",
+        "byte-order-mark",
+        "tag",
+        "soft-hyphen",
+        "mongolian-vowel-separator",
+        "only-a-variation-selector",
+        "only-a-combining-mark",
+        "supplementary-variation-selectors",
+        "grapheme-joiner",
+        "a-text-variation-selector",
+        "two-variation-selectors",
+        "a-variation-selector-first",
+        "five-combining-marks",
+        "hangul-fillers",
+        "halfwidth-filler",
+        "jamo-fillers",
+        "braille-blank",
+        "a-flag-cut-short",
+        "tags-without-a-flag",
+        "unassigned-ignorable",
+        "unassigned-specials",
+        "unassigned-tags",
+        "unassigned-past-the-selectors",
+        "noncharacter",
+        "noncharacter-in-arabic-forms",
+        "noncharacter-of-a-plane",
+    ],
+)
+
+
+@INVISIBLE
+def test_a_trait_with_any_invisible_character_is_a_422_problem(
+    game: TestClient, content: str
+) -> None:
+    added = add_trait(game, token(), USER_ID, trait_body(content))
+    changed = change_trait(game, token(), USER_ID, {"content": content})
+
+    for response in (added, changed):
+        assert response.status_code == 422
+        assert response.json()["code"] == "invalid_request"
+
+
+@INVISIBLE
+def test_a_turn_with_any_invisible_character_is_a_422_problem(
+    chat: TestClient, content: str
+) -> None:
+    response = talk(chat, token(), USER_ID, say(content))
+
+    assert response.status_code == 422
+    assert response.json()["code"] == "invalid_request"
+
+
+@INVISIBLE
+def test_a_style_sample_with_any_invisible_character_is_a_422_problem(
+    game: TestClient, content: str
+) -> None:
+    response = add_sample(game, token(), USER_ID, sample_body(content))
+
+    assert response.status_code == 422
+    assert response.json()["code"] == "invalid_request"
+
+
+@pytest.mark.anyio
+async def test_emoji_with_their_variation_selectors_still_pass(
+    couples: Couples, game: TestClient
+) -> None:
+    couple = await couples.create()
+    alice = token_of(couple, couple.alice)
+    heart = "Dice «te quiero» con \u2764\ufe0f"
+
+    trait = add_trait(game, alice, couple.pet_of_alice.id, trait_body(heart))
+    sample = add_sample(game, alice, couple.pet_of_alice.id, sample_body(heart))
+
+    assert (trait.status_code, sample.status_code) == (201, 201)
+    assert trait.json()["content"] == sample.json()["content"] == heart
+
+
+# What the rule must let through (the orchestrator's verdict on #59): a character newer
+# than our Unicode, a subdivision flag, a keycap, a skin tone and decomposed accents.
+WRITTEN = pytest.mark.parametrize(
+    "content",
+    [
+        "\U0001f6d8",
+        "Vamos \U0001f3f4\U000e0067\U000e0062\U000e0065\U000e006e\U000e0067\U000e007f",
+        "1\ufe0f\u20e3",
+        "\U0001f44d\U0001f3fd vale",
+        "Tie\u0302\u0301ng Vie\u0323\u0302t",
+    ],
+    ids=["newer-than-our-unicode", "england", "keycap", "skin-tone", "decomposed"],
+)
+
+
+@WRITTEN
+@pytest.mark.anyio
+async def test_what_a_person_really_writes_passes_everywhere(
+    couples: Couples, game: TestClient, content: str
+) -> None:
+    couple = await couples.create()
+    alice = token_of(couple, couple.alice)
+
+    trait = add_trait(game, alice, couple.pet_of_alice.id, trait_body(content))
+    sample = add_sample(game, alice, couple.pet_of_alice.id, sample_body(content))
+
+    assert (trait.status_code, sample.status_code) == (201, 201)
+    assert trait.json()["content"] == sample.json()["content"] == content

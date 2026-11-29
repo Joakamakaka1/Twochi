@@ -20,6 +20,7 @@ TABLES = [
     "pet_events",
     "item_affinities",
     "persona_traits",
+    "style_samples",
     "persona_versions",
     "conversations",
     "messages",
@@ -82,6 +83,8 @@ async def add_event(couples: Couples, couple: TestCouple) -> None:
     )
     await add_trait(couples, couple, category="likes", key="seed")
     await add_chat(couples, couple)
+    # A style sample is read by its author alone: Bruno's own, on his pet.
+    await add_sample(couples, couple, by_alice=False)
 
 
 async def add_chat(couples: Couples, couple: TestCouple) -> UUID:
@@ -140,6 +143,34 @@ async def add_partner_trait(couples: Couples, couple: TestCouple) -> UUID:
         couple.id,
         couple.pet_of_alice.id,
         couple.bruno,
+    )
+    return uuid_at(rows[0], "id")
+
+
+async def add_sample(
+    couples: Couples,
+    couple: TestCouple,
+    *,
+    by_alice: bool = True,
+    key: str = "s",
+    deleted: bool = False,
+) -> UUID:
+    """A style sample its person pasted on the pet that represents them."""
+    author, pet = (
+        (couple.alice, couple.pet_of_alice.id)
+        if by_alice
+        else (couple.bruno, couple.pet_of_bruno.id)
+    )
+    rows = await couples.admin.fetch(
+        "insert into app.style_samples (couple_id, pet_id, author_user_id, content, "
+        "idempotency_key, deleted_at) "
+        "values ($1, $2, $3, 'jajaja vale, tú pagas', $4, "
+        "  case when $5::boolean then now() end) returning id",
+        couple.id,
+        pet,
+        author,
+        key,
+        deleted,
     )
     return uuid_at(rows[0], "id")
 
@@ -378,6 +409,7 @@ GRANTS = {
     "pet_events": {"SELECT", "INSERT"},
     "item_affinities": {"SELECT", "INSERT", "UPDATE"},
     "persona_traits": {"SELECT", "INSERT", "UPDATE"},
+    "style_samples": {"SELECT", "INSERT", "UPDATE"},
     "persona_versions": {"SELECT", "INSERT"},
     "conversations": {"SELECT", "INSERT", "UPDATE"},
     "messages": {"SELECT", "INSERT", "UPDATE"},
@@ -415,6 +447,7 @@ UPDATABLE_COLUMNS = {
     "pet_needs": {"value", "updated_at"},
     "item_affinities": {"affinity", "updated_at"},
     "persona_traits": {"content", "is_active", "deleted_at"},
+    "style_samples": {"deleted_at"},
     "conversations": {"last_message_at"},
     "messages": {"status"},
 }
@@ -875,14 +908,18 @@ async def test_the_turns_function_answers_only_the_apis_own_session(
     assert await as_authenticated(bruno, FOR_TURN, pet, url=API_URL) == 1
 
 
-async def test_only_authenticated_may_call_the_turns_function() -> None:
+@pytest.mark.parametrize(
+    "function", ["persona_traits_for_turn", "style_samples_for_turn"]
+)
+async def test_only_authenticated_may_call_the_turns_function(function: str) -> None:
     connection = await connect(ADMIN_URL)
     try:
         rows = await connection.fetch(
             "select r.rolname::text as role, has_function_privilege("
-            "  r.oid, 'app.persona_traits_for_turn(uuid)', 'EXECUTE') as allowed "
+            "  r.oid, $1, 'EXECUTE') as allowed "
             "from pg_roles r where r.rolname in "
-            "  ('anon', 'authenticated', 'twochi_api', 'twochi_backup')"
+            "  ('anon', 'authenticated', 'twochi_api', 'twochi_backup')",
+            f"app.{function}(uuid)",
         )
     finally:
         await connection.close()
@@ -1122,3 +1159,159 @@ async def test_an_answer_only_names_emotions_and_clips_of_the_engine(
             values["animation"],
             int_at(asked[0], "id"),
         )
+
+
+# Style samples (TWO-63): read and written by their author alone, who is always the
+# person the pet represents; the caretaker's turn gets them only through the scoped
+# function, as the sensitive topics (ADR 0018).
+
+WRITE_SAMPLE = """
+with added as (
+  insert into app.style_samples
+    (couple_id, pet_id, author_user_id, content, idempotency_key)
+  values ($1, $2, $3, 'me muero de sueño', gen_random_uuid()::text)
+  returning 1
+)
+select count(*) as value from added
+"""
+
+READ_SAMPLE = "select count(*) as value from app.style_samples where id = $1"
+
+DELETE_SAMPLE = """
+with changed as (
+  update app.style_samples set deleted_at = now() where id = $1 returning 1
+)
+select count(*) as value from changed
+"""
+
+EDIT_SAMPLE = """
+with changed as (
+  update app.style_samples set content = 'Otra cosa' where id = $1 returning 1
+)
+select count(*) as value from changed
+"""
+
+SAMPLES_FOR_TURN = "select count(*) as value from app.style_samples_for_turn($1)"
+
+
+async def write_sample(
+    couple: TestCouple,
+    writer: UserId,
+    pet: UUID,
+    *,
+    author: UUID | None = None,
+    aal: str = "aal2",
+) -> object:
+    return await as_authenticated(
+        couple.actor(writer, aal=aal).claims,
+        WRITE_SAMPLE,
+        couple.id,
+        pet,
+        author or writer,
+    )
+
+
+async def test_only_its_author_reads_a_style_sample(couples: Couples) -> None:
+    couple = await couples.create()
+    sample = await add_sample(couples, couple)
+    alice = couple.actor(couple.alice).claims
+    bruno = couple.actor(couple.bruno).claims
+
+    assert await as_authenticated(alice, READ_SAMPLE, sample) == 1
+    assert await as_authenticated(bruno, READ_SAMPLE, sample) == 0
+    assert await as_authenticated(bruno, READ_SAMPLE, sample, url=API_URL) == 0
+
+
+async def test_a_person_writes_style_samples_only_on_the_pet_that_represents_them(
+    couples: Couples,
+) -> None:
+    couple = await couples.create()
+    alis = couple.pet_of_alice.id
+
+    assert await write_sample(couple, couple.alice, alis) == 1
+    # Bruno cares for Alice's pet: her samples are not his to write.
+    with pytest.raises(Exception, match="row-level security"):
+        await write_sample(couple, couple.bruno, alis)
+    with pytest.raises(Exception, match="row-level security"):
+        await write_sample(couple, couple.bruno, alis, author=couple.alice)
+
+
+async def test_only_its_author_deletes_a_style_sample_and_nobody_edits_it(
+    couples: Couples,
+) -> None:
+    couple = await couples.create()
+    sample = await add_sample(couples, couple)
+    alice = couple.actor(couple.alice).claims
+    bruno = couple.actor(couple.bruno).claims
+
+    assert await as_authenticated(bruno, DELETE_SAMPLE, sample) == 0
+    with pytest.raises(Exception, match="permission denied"):
+        await as_authenticated(alice, EDIT_SAMPLE, sample)
+    assert await as_authenticated(alice, DELETE_SAMPLE, sample) == 1
+    # Deleted for good: its author still finds it, and it never changes again.
+    assert await as_authenticated(alice, DELETE_SAMPLE, sample) == 0
+    assert await as_authenticated(alice, READ_SAMPLE, sample) == 1
+
+
+async def test_a_token_without_the_second_factor_neither_reads_nor_writes_samples(
+    couples: Couples,
+) -> None:
+    couple = await couples.create()
+    sample = await add_sample(couples, couple)
+    alice = couple.actor(couple.alice, aal="aal1").claims
+
+    assert await as_authenticated(alice, READ_SAMPLE, sample) == 0
+    assert await as_authenticated(alice, DELETE_SAMPLE, sample) == 0
+    with pytest.raises(Exception, match="row-level security"):
+        await write_sample(couple, couple.alice, couple.pet_of_alice.id, aal="aal1")
+
+
+async def test_a_couple_never_writes_another_couples_style_samples(
+    couples: Couples,
+) -> None:
+    ours = await couples.create()
+    theirs = await couples.create()
+    sample = await add_sample(couples, theirs)
+    # Our Alice's claims on their pet and their sample.
+    claims = ours.actor(ours.alice).claims
+
+    with pytest.raises(Exception, match="row-level security"):
+        await as_authenticated(
+            claims, WRITE_SAMPLE, theirs.id, theirs.pet_of_alice.id, ours.alice
+        )
+    assert await as_authenticated(claims, READ_SAMPLE, sample) == 0
+    assert await as_authenticated(claims, DELETE_SAMPLE, sample) == 0
+
+
+async def test_the_caretaker_gets_style_samples_only_through_the_turns_function(
+    couples: Couples,
+) -> None:
+    couple = await couples.create()
+    kept = await add_sample(couples, couple, key="kept")
+    await add_sample(couples, couple, key="gone", deleted=True)
+    bruno = couple.actor(couple.bruno).claims
+    pet = couple.pet_of_alice.id
+
+    assert await as_authenticated(bruno, READ_SAMPLE, kept, url=API_URL) == 0
+    # The deleted one stays out.
+    assert await as_authenticated(bruno, SAMPLES_FOR_TURN, pet, url=API_URL) == 1
+
+
+async def test_nobody_but_the_caretaker_gets_samples_from_the_turns_function(
+    couples: Couples,
+) -> None:
+    ours = await couples.create()
+    theirs = await couples.create()
+    await add_sample(couples, ours)
+    pet = ours.pet_of_alice.id
+
+    # Alice reads her own samples under RLS; the function is not her way in either.
+    alice = ours.actor(ours.alice).claims
+    stranger = theirs.actor(theirs.bruno).claims
+    no_second_factor = ours.actor(ours.bruno, aal="aal1").claims
+    for claims in (alice, stranger, no_second_factor):
+        assert await as_authenticated(claims, SAMPLES_FOR_TURN, pet, url=API_URL) == 0
+    # The caretaker's token through any other login gets nothing either.
+    bruno = ours.actor(ours.bruno).claims
+    assert await as_authenticated(bruno, SAMPLES_FOR_TURN, pet) == 0
+    assert await as_authenticated(bruno, SAMPLES_FOR_TURN, pet, url=API_URL) == 1

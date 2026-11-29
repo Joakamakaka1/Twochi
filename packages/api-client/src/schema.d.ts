@@ -158,6 +158,40 @@ export interface paths {
         patch: operations["change_trait_api_persona_traits__trait_id__patch"];
         trace?: never;
     };
+    "/api/pets/{pet_id}/style-samples": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Add Sample */
+        post: operations["add_sample_api_pets__pet_id__style_samples_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/style-samples/{sample_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete Sample */
+        delete: operations["delete_sample_api_style_samples__sample_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/pets/{pet_id}/turns": {
         parameters: {
             query?: never;
@@ -421,6 +455,16 @@ export interface components {
             about_partner: components["schemas"]["PersonaSideOut"];
             /** Trait Max Length */
             trait_max_length: number;
+            /** Style Samples */
+            style_samples: components["schemas"]["StyleSampleOut"][];
+            /** Style Sample Max Length */
+            style_sample_max_length: number;
+            /** Style Sample Max Count */
+            style_sample_max_count: number;
+            /** Own Traits Recommended */
+            own_traits_recommended: number;
+            /** Style Samples Recommended */
+            style_samples_recommended: number;
         };
         /**
          * PersonaSideOut
@@ -502,6 +546,35 @@ export interface components {
          * @enum {string}
          */
         SicknessChange: "fell_sick" | "healed";
+        StyleSampleContent: string;
+        /**
+         * StyleSampleIn
+         * @description A style sample to add; the front reuses its key when it retries that same
+         *     «añadir». No author: it is the caller, on the pet that represents them.
+         */
+        StyleSampleIn: {
+            content: components["schemas"]["StyleSampleContent"];
+            /** Idempotency Key */
+            idempotency_key: string;
+        };
+        /**
+         * StyleSampleOut
+         * @description A style sample of the caller's own: nobody else ever sees it.
+         */
+        StyleSampleOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Content */
+            content: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+        };
         /**
          * TasteIn
          * @description The caller's affinity with one item, from -2 (hates) to 2 (loves).
@@ -970,6 +1043,74 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["TraitOut"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    add_sample_api_pets__pet_id__style_samples_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Twochi-Auth"?: string | null;
+            };
+            path: {
+                pet_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StyleSampleIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StyleSampleOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_sample_api_style_samples__sample_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Twochi-Auth"?: string | null;
+            };
+            path: {
+                sample_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {

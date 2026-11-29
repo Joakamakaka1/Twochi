@@ -1,6 +1,7 @@
 export { needValueAt } from "./lib/needs";
 export type { NeedReading } from "./lib/needs";
 export { onForeground } from "./lib/foreground";
+export { dropInvisible, hasSomethingToRead, JOINER, LINE_BREAK } from "./lib/text";
 export type { VisibilitySource } from "./lib/foreground";
 export {
   ApiError,
@@ -34,6 +35,7 @@ export type {
   ItemKey,
   Mood,
   Need,
+  NewStyleSampleBody,
   NewTraitBody,
   Persona,
   PersonaSide,
@@ -41,6 +43,7 @@ export type {
   Perspective,
   Pet,
   Rejection,
+  StyleSample,
   TasteRating,
   Tastes,
   TokenSource,

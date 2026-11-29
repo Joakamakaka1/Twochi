@@ -26,6 +26,7 @@ from twochi_data.sql import (
     connect,
     connection_lost,
 )
+from twochi_data.style_samples import PostgresStyleSampleRepository
 
 _log = logging.getLogger(__name__)
 
@@ -38,6 +39,7 @@ class PostgresTransaction:
         self._events = PostgresPetEventRepository(connection)
         self._affinities = PostgresAffinityRepository(connection)
         self._traits = PostgresPersonaTraitRepository(connection)
+        self._style_samples = PostgresStyleSampleRepository(connection)
         self._persona_versions = PostgresPersonaVersionRepository(connection)
         self._chat = PostgresChatRepository(connection)
 
@@ -56,6 +58,10 @@ class PostgresTransaction:
     @property
     def traits(self) -> PostgresPersonaTraitRepository:
         return self._traits
+
+    @property
+    def style_samples(self) -> PostgresStyleSampleRepository:
+        return self._style_samples
 
     @property
     def persona_versions(self) -> PostgresPersonaVersionRepository:

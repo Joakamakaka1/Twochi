@@ -1,10 +1,17 @@
-import { useId, useState } from "react";
+import { Fragment, useId, useState } from "react";
 import type { ReactNode, SyntheticEvent } from "react";
 
 import { texts } from "../../shared";
 import type { PersonaTrait, TraitCategory } from "../../shared";
-import { draftProblem, personaNotice, personaTabs } from "./persona";
-import type { PersonaTab, TraitRow, TraitSection } from "./persona";
+import {
+  draftProblem,
+  missingForVoice,
+  personaNotice,
+  personaTabs,
+  sampleDraftProblem,
+  styleSamplesSection,
+} from "./persona";
+import type { PersonaTab, SampleSection, TraitRow, TraitSection, VoiceMissing } from "./persona";
 import styles from "./PersonaScreen.module.css";
 import { usePersona, usePersonaWrites } from "./usePersona";
 
@@ -31,12 +38,13 @@ export function PersonaScreen({ tastes }: { tastes: ReactNode }) {
 
   const data = persona.data;
   const notice = data === undefined ? null : personaNotice(data);
+  const missing = data === undefined ? null : missingForVoice(data);
   const sections = data === undefined ? [] : (personaTabs(data).find((each) => each.id === tabId)?.sections ?? []);
   return (
     <div className={styles.screen}>
       <h1>{texts.persona.title}</h1>
       {notice !== null && <p className={styles.notice}>{notice}</p>}
-      {writes.failed && <p role="alert">{texts.failure}</p>}
+      {writes.failure !== null && <p role="alert">{writes.failure}</p>}
 
       <div role="tablist" aria-label={texts.persona.title} className={styles.tabs}>
         {TABS.map((each) => (
@@ -58,12 +66,16 @@ export function PersonaScreen({ tastes }: { tastes: ReactNode }) {
       </div>
 
       <div role="tabpanel" id={`${baseId}-panel`} aria-labelledby={`${baseId}-tab-${tabId}`} className={styles.panel}>
+        {tabId === "me" && missing !== null && <MissingView missing={missing} />}
         {tabId === "me" && tastes}
         {data === undefined ? (
           <TraitsPending failed={persona.isError} retry={() => void persona.refetch()} />
         ) : (
           sections.map((section) => (
-            <SectionView key={section.id} section={section} writes={writes} maxLength={data.trait_max_length} />
+            <Fragment key={section.id}>
+              <SectionView section={section} writes={writes} maxLength={data.trait_max_length} />
+              {section.id === "mine" && <SamplesView section={styleSamplesSection(data)} writes={writes} />}
+            </Fragment>
           ))
         )}
       </div>
@@ -170,7 +182,6 @@ function AddTraitForm({
       <input
         id={inputId}
         value={content}
-        maxLength={maxLength * 2}
         autoComplete="off"
         aria-invalid={problem !== null}
         aria-describedby={problem === null ? undefined : problemId}
@@ -266,7 +277,6 @@ function EditableTrait({
         <input
           id={inputId}
           value={draft}
-          maxLength={maxLength * 2}
           autoComplete="off"
           aria-invalid={problem !== null}
           aria-describedby={problem === null ? undefined : problemId}
@@ -326,5 +336,112 @@ function EditableTrait({
         </button>
       </div>
     </>
+  );
+}
+
+// What the Ficha still needs for the pet to sound like its person.
+function MissingView({ missing }: { missing: VoiceMissing }) {
+  const headingId = useId();
+  return (
+    <section aria-labelledby={headingId} className={classes(styles.section, styles.missing)}>
+      <h2 id={headingId}>{texts.persona.missing.title}</h2>
+      {missing.done ? (
+        <p>{missing.lines[0]}</p>
+      ) : (
+        <ul className={styles.missingList}>
+          {missing.lines.map((line) => (
+            <li key={line}>{line}</li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+// «Cómo escribes»: the caller's own style samples, which only they see.
+function SamplesView({ section, writes }: { section: SampleSection; writes: Writes }) {
+  const headingId = useId();
+  return (
+    <section aria-labelledby={headingId} className={styles.section}>
+      <h2 id={headingId}>{texts.persona.samples.title}</h2>
+      {section.hint !== null && <p className={styles.hint}>{section.hint}</p>}
+      {section.count !== null && <p className={styles.note}>{section.count}</p>}
+      {section.full !== null && <p className={styles.note}>{section.full}</p>}
+      {section.add !== null && <AddSampleForm petId={section.add.petId} writes={writes} maxLength={section.maxLength} />}
+      {section.samples.length === 0 ? (
+        <p className={styles.empty}>{texts.persona.samples.empty}</p>
+      ) : (
+        <ul className={styles.traits}>
+          {section.samples.map((sample) => (
+            <li key={sample.id} className={styles.trait}>
+              <p className={styles.content}>{sample.content}</p>
+              <div className={styles.buttons}>
+                <button
+                  type="button"
+                  className={classes(styles.small, styles.quiet)}
+                  aria-label={texts.persona.samples.deleting(sample.content)}
+                  onClick={() => {
+                    writes.removeSample({ sampleId: sample.id });
+                  }}
+                >
+                  {texts.persona.delete}
+                </button>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+function AddSampleForm({ petId, writes, maxLength }: { petId: string; writes: Writes; maxLength: number }) {
+  const [content, setContent] = useState("");
+  const [problem, setProblem] = useState<string | null>(null);
+  const [sending, setSending] = useState(false);
+  const inputId = useId();
+  const problemId = useId();
+
+  const submit = (event: SyntheticEvent) => {
+    event.preventDefault();
+    const found = sampleDraftProblem(content, maxLength);
+    setProblem(found);
+    if (found !== null) return;
+    setSending(true);
+    // One key per «añadir»: the mutation sends it again on its retries.
+    writes
+      .addSample({ petId, body: { content, idempotency_key: crypto.randomUUID() } })
+      .then(() => {
+        setContent("");
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        setSending(false);
+      });
+  };
+
+  return (
+    <form className={styles.form} onSubmit={submit} noValidate>
+      <label htmlFor={inputId}>{texts.persona.samples.label}</label>
+      <input
+        id={inputId}
+        value={content}
+        autoComplete="off"
+        aria-invalid={problem !== null}
+        aria-describedby={problem === null ? undefined : problemId}
+        onChange={(event) => {
+          setContent(event.target.value);
+          setProblem(null);
+        }}
+      />
+      {problem !== null && (
+        <p id={problemId} role="alert">
+          {problem}
+        </p>
+      )}
+      <button type="submit" className={styles.submit} disabled={sending}>
+        {texts.persona.add}
+      </button>
+    </form>
   );
 }

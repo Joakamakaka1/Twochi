@@ -30,6 +30,9 @@ export type TraitAction = Schemas["TraitAction"];
 export type TraitCategory = Schemas["TraitCategory"];
 export type TraitChange = Schemas["TraitChangeIn"];
 export type NewTraitBody = Schemas["TraitIn"];
+// A style sample of the caller's own, and one to add.
+export type StyleSample = Schemas["StyleSampleOut"];
+export type NewStyleSampleBody = Schemas["StyleSampleIn"];
 // The chat: the pet's clips and emotions (one list, from the engine), a turn and the
 // open conversation.
 export type Animation = Schemas["Animation"];
