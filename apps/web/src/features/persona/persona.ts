@@ -1,14 +1,28 @@
 import { mutationOptions, queryOptions } from "@tanstack/react-query";
 import type { MutationKey, QueryClient } from "@tanstack/react-query";
 
-import { apiError, isStillWanted, LeftBehindError, retryApiRead, retryApiWrite, texts } from "../../shared";
+import {
+  ApiError,
+  apiError,
+  dropInvisible,
+  hasSomethingToRead,
+  isAuthFailure,
+  isStillWanted,
+  JOINER,
+  LeftBehindError,
+  retryApiRead,
+  retryApiWrite,
+  texts,
+} from "../../shared";
 import type {
   ApiClient,
+  NewStyleSampleBody,
   NewTraitBody,
   Persona,
   PersonaSide,
   PersonaTrait,
   Perspective,
+  StyleSample,
   TraitAction,
   TraitCategory,
   TraitChange,
@@ -127,24 +141,21 @@ export function personaNotice(persona: Persona): string | null {
 // Every kind of line break: tab, CR, LF, NEL and the Unicode line and paragraph
 // separators. They become a space.
 const LINE_BREAKS = /[\t\r\n\u0085\u2028\u2029]+/g;
-// What the API refuses and nobody would see: C0 and C1 controls, DEL, zero-width marks
-// and direction controls (apps/api, TraitContent). They are dropped.
-// eslint-disable-next-line no-control-regex -- matching control characters is the point
-const HIDDEN = /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069]/g;
 
 /**
  * A text as it is sent: on one line and without invisible characters, so a pasted one
  * never ends in a 422, and trimmed.
  */
 export function cleanTraitText(text: string): string {
-  return text.replace(LINE_BREAKS, " ").replace(HIDDEN, "").trim();
+  return dropInvisible(text.replace(LINE_BREAKS, " ")).trim();
 }
 
 /** Why a draft cannot be saved yet, or null: counted in characters, as the API counts. */
 export function draftProblem(text: string, maxLength: number): string | null {
   // Code points, as Python's len and Postgres's char_length count: not UTF-16 units.
-  const characters = Array.from(cleanTraitText(text)).length;
-  if (characters === 0) return texts.persona.draftProblems.empty;
+  const clean = cleanTraitText(text);
+  if (!hasSomethingToRead(clean)) return texts.persona.draftProblems.empty;
+  const characters = Array.from(clean).length;
   if (characters > maxLength) return texts.persona.draftProblems.too_long(maxLength);
   return null;
 }
@@ -221,5 +232,123 @@ export function changeTraitMutation(api: ApiClient, queryClient: QueryClient) {
 export function deleteTraitMutation(api: ApiClient, queryClient: QueryClient) {
   return personaWrite(queryClient, ["persona", "delete"], (deletion: TraitDeletion) =>
     sendTraitDeletion(api, deletion),
+  );
+}
+
+// Style samples (GLOSSARY.md, «Muestra de estilo»): real messages of one's own, which
+// only their author sees, and what the Ficha still needs for a good voice (TWO-63).
+
+export interface VoiceMissing {
+  done: boolean;
+  // One line for each thing still missing, or what the Ficha says once nothing is.
+  lines: string[];
+}
+
+/**
+ * What is missing for the pet to sound like its person: traits of one's own that are
+ * not sensitive topics, and style samples, against what the API recommends. Nothing
+ * until the pet is born.
+ */
+export function missingForVoice(persona: Persona): VoiceMissing | null {
+  if (persona.about_me.pet_id === null) return null;
+  const ownTraits = persona.about_me.traits.filter(
+    (trait) => trait.perspective === "self" && trait.action === "edit" && trait.category !== "sensitive",
+  ).length;
+  const traitsLeft = persona.own_traits_recommended - ownTraits;
+  const samplesLeft = persona.style_samples_recommended - persona.style_samples.length;
+  const lines = [
+    ...(traitsLeft > 0 ? [texts.persona.missing.traits(traitsLeft)] : []),
+    ...(samplesLeft > 0 ? [texts.persona.missing.samples(samplesLeft)] : []),
+  ];
+  return lines.length === 0 ? { done: true, lines: [texts.persona.missing.done] } : { done: false, lines };
+}
+
+export interface SampleSection {
+  // Where «añadir» writes; null before the pet is born or once there is no room.
+  add: { petId: string } | null;
+  samples: StyleSample[];
+  // What to paste and how many there are; null before the pet is born, when
+  // nothing should invite to paste.
+  hint: string | null;
+  count: string | null;
+  // Why there is nowhere to add, once it holds as many as fit; else null.
+  full: string | null;
+  maxLength: number;
+}
+
+/** The caller's own style samples, in the order pasted, and whether another fits. */
+export function styleSamplesSection(persona: Persona): SampleSection {
+  const petId = persona.about_me.pet_id;
+  const max = persona.style_sample_max_count;
+  const full = persona.style_samples.length >= max;
+  return {
+    add: petId === null || full ? null : { petId },
+    samples: persona.style_samples,
+    hint: petId === null ? null : texts.persona.samples.hint,
+    count: petId === null ? null : texts.persona.samples.count(persona.style_samples.length, max),
+    full: petId !== null && full ? texts.persona.samples.full(max) : null,
+    maxLength: persona.style_sample_max_length,
+  };
+}
+
+/**
+ * A pasted message as it is sent: on one line, without invisible characters but the
+ * joiner inside emoji, which the API takes in a sample, and trimmed.
+ */
+export function cleanSampleText(text: string): string {
+  return dropInvisible(text.replace(LINE_BREAKS, " "), JOINER).trim();
+}
+
+/** Why a sample cannot be saved yet, or null: counted in characters, as the API counts. */
+export function sampleDraftProblem(text: string, maxLength: number): string | null {
+  const clean = cleanSampleText(text);
+  if (!hasSomethingToRead(clean)) return texts.persona.samples.draftProblems.empty;
+  if (Array.from(clean).length > maxLength) return texts.persona.samples.draftProblems.too_long(maxLength);
+  return null;
+}
+
+/** A sample to add on the pet that represents the caller; its key goes with every retry. */
+export interface NewSample {
+  petId: string;
+  body: NewStyleSampleBody;
+}
+
+export interface SampleDeletion {
+  sampleId: string;
+}
+
+export async function sendNewStyleSample(api: ApiClient, { petId, body }: NewSample): Promise<StyleSample> {
+  const { data, error, response } = await api.POST("/api/pets/{pet_id}/style-samples", {
+    params: { path: { pet_id: petId } },
+    body: { ...body, content: cleanSampleText(body.content) },
+  });
+  if (data === undefined) throw apiError(response.status, error);
+  return data;
+}
+
+export async function sendStyleSampleDeletion(api: ApiClient, { sampleId }: SampleDeletion): Promise<void> {
+  const { error, response } = await api.DELETE("/api/style-samples/{sample_id}", {
+    params: { path: { sample_id: sampleId } },
+  });
+  if (!response.ok) throw apiError(response.status, error);
+}
+
+/**
+ * What the Ficha says when a write did not save: that the samples are full, when that
+ * is why, or the usual failure; nothing after an auth failure, when the gate takes over.
+ */
+export function writeFailure(error: unknown): string | null {
+  if (error === undefined || error === null || isAuthFailure(error)) return null;
+  if (error instanceof ApiError && error.code === "style_samples_full") return texts.persona.samples.fullFailure;
+  return texts.failure;
+}
+
+export function addSampleMutation(api: ApiClient, queryClient: QueryClient) {
+  return personaWrite(queryClient, ["persona", "addSample"], (sample: NewSample) => sendNewStyleSample(api, sample));
+}
+
+export function deleteSampleMutation(api: ApiClient, queryClient: QueryClient) {
+  return personaWrite(queryClient, ["persona", "deleteSample"], (deletion: SampleDeletion) =>
+    sendStyleSampleDeletion(api, deletion),
   );
 }

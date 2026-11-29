@@ -21,12 +21,16 @@ from twochi_api.chat import (
 from twochi_api.home import HomeOut, home_out
 from twochi_api.persona import (
     PersonaOut,
+    StyleSampleIn,
+    StyleSampleOut,
     TraitChangeIn,
     TraitIn,
     TraitOut,
     add_command,
     change_command,
     persona_out,
+    sample_command,
+    sample_out,
     trait_out,
 )
 from twochi_api.tastes import (
@@ -43,15 +47,18 @@ from twochi_application.chat import list_open_messages, take_turn
 from twochi_application.home import get_home
 from twochi_application.persona import (
     DeletePersonaTrait,
+    DeleteStyleSample,
     add_persona_trait,
+    add_style_sample,
     change_persona_trait,
     delete_persona_trait,
+    delete_style_sample,
     get_persona,
 )
 from twochi_application.ports import Clock, Database, PetVoice
 from twochi_application.tastes import get_my_tastes, rate_taste
 from twochi_domain.catalog import ActivityKey, FoodKey
-from twochi_domain.ids import PetId, TraitId, UserId
+from twochi_domain.ids import PetId, StyleSampleId, TraitId, UserId
 
 
 class Health(BaseModel):
@@ -175,6 +182,27 @@ def create_app(
     ) -> Response:
         command = DeletePersonaTrait(actor=_actor(who), trait_id=TraitId(trait_id))
         await delete_persona_trait(command, db=db, clock=clock)
+        return Response(status_code=204)
+
+    # Only on the pet that represents the caller; nobody else ever sees them.
+    @app.post("/api/pets/{pet_id}/style-samples", status_code=201)
+    async def add_sample(  # pyright: ignore[reportUnusedFunction]
+        pet_id: UUID,
+        body: StyleSampleIn,
+        who: Annotated[Principal, Depends(principal)],
+    ) -> StyleSampleOut:
+        command = sample_command(_actor(who), pet_id, body)
+        return sample_out(await add_style_sample(command, db=db, clock=clock))
+
+    @app.delete("/api/style-samples/{sample_id}", status_code=204)
+    async def delete_sample(  # pyright: ignore[reportUnusedFunction]
+        sample_id: UUID,
+        who: Annotated[Principal, Depends(principal)],
+    ) -> Response:
+        command = DeleteStyleSample(
+            actor=_actor(who), sample_id=StyleSampleId(sample_id)
+        )
+        await delete_style_sample(command, db=db, clock=clock)
         return Response(status_code=204)
 
     # One turn of the chat, in JSON (the SSE comes with TWO-71). A retry with the key

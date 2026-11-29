@@ -63,6 +63,30 @@ export const texts = {
       empty: "Escribe el rasgo antes de guardarlo.",
       too_long: (max: number) => `Un rasgo es una frase: como mucho ${String(max)} caracteres.`,
     },
+    // Style samples (GLOSSARY.md, «Muestra de estilo»): only their author sees them.
+    samples: {
+      title: "Cómo escribes",
+      hint: "Pega mensajes reales y cortos tuyos, tal como los escribes. Solo los ves tú; tu mascota los usa para imitar cómo escribes, no para citarlos.",
+      empty: "Aún no has pegado ninguna muestra.",
+      label: "Mensaje",
+      count: (count: number, max: number) => `${String(count)} de ${String(max)} muestras`,
+      full: (max: number) => `Ya tienes ${String(max)}, el máximo. Borra una para añadir otra.`,
+      fullFailure: "Ya tienes el máximo de muestras. Borra una para añadir otra.",
+      deleting: (content: string) => `Borrar la muestra «${content}»`,
+      draftProblems: {
+        empty: "Pega el mensaje antes de guardarlo.",
+        too_long: (max: number) => `Una muestra es un mensaje corto: como mucho ${String(max)} caracteres.`,
+      },
+    },
+    // What the Ficha still needs for the pet to sound like its person.
+    missing: {
+      title: "Para que tu mascota suene a ti",
+      traits: (count: number) =>
+        count === 1 ? "Falta 1 rasgo tuyo" : `Faltan ${String(count)} rasgos tuyos`,
+      samples: (count: number) =>
+        count === 1 ? "Falta 1 muestra de estilo" : `Faltan ${String(count)} muestras de estilo`,
+      done: "Tu ficha ya tiene lo que tu mascota necesita para sonar a ti.",
+    },
   },
   // The chat over Casa (GLOSSARY.md, «Conversación» and «Turno»).
   chat: {

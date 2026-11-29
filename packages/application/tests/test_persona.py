@@ -12,30 +12,39 @@ from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 import pytest
-from conftest import API_URL, Couples, TestCouple
+from conftest import ADMIN_URL, API_URL, Couples, TestCouple
 
 from twochi_application.actors import UserActor
 from twochi_application.care import IdempotencyKeyReusedError, PetNotFoundError
 from twochi_application.persona import (
     AddPersonaTrait,
+    AddStyleSample,
     CategoryNotAllowedError,
     ChangePersonaTrait,
     DeletePersonaTrait,
+    DeleteStyleSample,
     PersonaSide,
     PersonaView,
+    StyleSampleNotFoundError,
+    StyleSamplesFullError,
     TraitChangeRefusedError,
     TraitNotFoundError,
     add_persona_trait,
+    add_style_sample,
     change_persona_trait,
     delete_persona_trait,
+    delete_style_sample,
     get_persona,
 )
 from twochi_application.testing import FixedClock
 from twochi_data.database import PostgresDatabase
-from twochi_domain.ids import PetId, TraitId
+from twochi_data.sql import Connection, connect, int_at
+from twochi_domain.ids import PetId, StyleSampleId, TraitId
 from twochi_domain.persona import (
+    STYLE_SAMPLE_MAX_COUNT,
     PersonaTrait,
     Perspective,
+    StyleSample,
     TraitAction,
     TraitCategory,
 )
@@ -513,3 +522,287 @@ async def test_the_key_of_a_deleted_trait_adds_nothing_again(
     with pytest.raises(IdempotencyKeyReusedError):
         await add(db, alice, couple.pet_of_alice.id, key="tap-1")
     assert traits_of((await persona(db, alice)).about_me) == ()
+
+
+# Style samples (TWO-63): each person pastes real messages of their own on the pet that
+# represents them, and only they ever see them.
+
+
+async def add_sample(
+    db: PostgresDatabase,
+    actor: UserActor,
+    pet_id: PetId,
+    *,
+    content: str = "jajaja vale, pero tú pagas el café",
+    key: str | None = None,
+    at: datetime = T0,
+) -> StyleSample:
+    command = AddStyleSample(
+        actor=actor, pet_id=pet_id, content=content, idempotency_key=key or str(uuid4())
+    )
+    return await add_style_sample(command, db=db, clock=FixedClock(at))
+
+
+async def delete_sample(
+    db: PostgresDatabase, actor: UserActor, sample_id: StyleSampleId
+) -> None:
+    command = DeleteStyleSample(actor=actor, sample_id=sample_id)
+    await delete_style_sample(command, db=db, clock=FixedClock(T0))
+
+
+async def test_a_person_pastes_style_samples_of_their_own_in_the_order_pasted(
+    couples: Couples, db: PostgresDatabase
+) -> None:
+    couple = await couples.create()
+    alice = couple.actor(couple.alice)
+
+    first = await add_sample(db, alice, couple.pet_of_alice.id, content="buah")
+    later = T0 + timedelta(minutes=1)
+    second = await add_sample(db, alice, couple.pet_of_alice.id, at=later)
+
+    assert (first.author_user_id, first.pet_id) == (
+        couple.alice,
+        couple.pet_of_alice.id,
+    )
+    assert (first.content, first.created_at) == ("buah", T0)
+    assert (await persona(db, alice)).style_samples == (first, second)
+
+
+async def test_only_their_author_ever_sees_style_samples(
+    couples: Couples, db: PostgresDatabase
+) -> None:
+    couple = await couples.create()
+    await add_sample(db, couple.actor(couple.alice), couple.pet_of_alice.id)
+
+    # Bruno cares for Alice's pet, and his own Ficha has no samples of hers.
+    assert (await persona(db, couple.actor(couple.bruno))).style_samples == ()
+
+
+async def test_nobody_pastes_samples_on_the_pet_they_care_for(
+    couples: Couples, db: PostgresDatabase
+) -> None:
+    couple = await couples.create()
+    alice = couple.actor(couple.alice)
+
+    with pytest.raises(PetNotFoundError):
+        await add_sample(db, alice, couple.pet_of_bruno.id)
+    assert (await persona(db, couple.actor(couple.bruno))).style_samples == ()
+
+
+async def test_the_same_key_adds_one_style_sample(
+    couples: Couples, db: PostgresDatabase
+) -> None:
+    couple = await couples.create()
+    alice = couple.actor(couple.alice)
+
+    first = await add_sample(db, alice, couple.pet_of_alice.id, key="tap-1")
+    retried = await add_sample(db, alice, couple.pet_of_alice.id, key="tap-1")
+
+    assert retried == first
+    assert (await persona(db, alice)).style_samples == (first,)
+
+
+async def test_two_samples_with_the_same_key_at_once_add_one(couples: Couples) -> None:
+    couple = await couples.create()
+    alice = couple.actor(couple.alice)
+    first_db = PostgresDatabase(API_URL, require_tls=False)
+    second_db = PostgresDatabase(API_URL, require_tls=False)
+    try:
+        first, second = await asyncio.gather(
+            add_sample(first_db, alice, couple.pet_of_alice.id, key="tap-1"),
+            add_sample(second_db, alice, couple.pet_of_alice.id, key="tap-1"),
+        )
+        view = await persona(first_db, alice)
+    finally:
+        await first_db.close()
+        await second_db.close()
+
+    assert first == second
+    assert view.style_samples == (first,)
+
+
+async def test_a_sample_key_reused_with_other_words_or_once_deleted_is_refused(
+    couples: Couples, db: PostgresDatabase
+) -> None:
+    couple = await couples.create()
+    alice = couple.actor(couple.alice)
+    added = await add_sample(db, alice, couple.pet_of_alice.id, key="tap-1")
+
+    with pytest.raises(IdempotencyKeyReusedError):
+        await add_sample(db, alice, couple.pet_of_alice.id, key="tap-1", content="otra")
+    await delete_sample(db, alice, added.id)
+    with pytest.raises(IdempotencyKeyReusedError):
+        await add_sample(db, alice, couple.pet_of_alice.id, key="tap-1")
+
+
+async def test_a_person_pastes_at_most_the_cap_of_style_samples(
+    couples: Couples, db: PostgresDatabase
+) -> None:
+    couple = await couples.create()
+    alice = couple.actor(couple.alice)
+    pet = couple.pet_of_alice.id
+    added = [
+        await add_sample(db, alice, pet, content=f"mensaje {n}", key=f"tap-{n}")
+        for n in range(STYLE_SAMPLE_MAX_COUNT)
+    ]
+
+    with pytest.raises(StyleSamplesFullError):
+        await add_sample(db, alice, pet, content="uno más")
+    # A retry of one already stored still answers, and deleting one makes room.
+    last = STYLE_SAMPLE_MAX_COUNT - 1
+    retried = await add_sample(
+        db, alice, pet, content=f"mensaje {last}", key=f"tap-{last}"
+    )
+    assert retried == added[-1]
+    await delete_sample(db, alice, added[0].id)
+    assert (await add_sample(db, alice, pet, content="uno más")).content == "uno más"
+
+
+async def test_the_author_deletes_a_style_sample_once_and_for_all(
+    couples: Couples, db: PostgresDatabase
+) -> None:
+    couple = await couples.create()
+    alice = couple.actor(couple.alice)
+    added = await add_sample(db, alice, couple.pet_of_alice.id)
+
+    await delete_sample(db, alice, added.id)
+    await delete_sample(db, alice, added.id)
+
+    assert (await persona(db, alice)).style_samples == ()
+
+
+async def test_nobody_else_deletes_a_style_sample(
+    couples: Couples, db: PostgresDatabase
+) -> None:
+    ours = await couples.create()
+    theirs = await couples.create()
+    alice = ours.actor(ours.alice)
+    added = await add_sample(db, alice, ours.pet_of_alice.id)
+
+    for intruder in (
+        ours.actor(ours.bruno),
+        theirs.actor(ours.alice),
+        ours.actor(ours.alice, aal="aal1"),
+    ):
+        with pytest.raises(StyleSampleNotFoundError):
+            await delete_sample(db, intruder, added.id)
+    with pytest.raises(StyleSampleNotFoundError):
+        await delete_sample(db, alice, StyleSampleId(uuid4()))
+    assert (await persona(db, alice)).style_samples == (added,)
+
+
+async def test_another_couple_or_a_first_factor_token_pastes_no_sample(
+    couples: Couples, db: PostgresDatabase
+) -> None:
+    ours = await couples.create()
+    theirs = await couples.create()
+
+    with pytest.raises(PetNotFoundError):
+        await add_sample(db, theirs.actor(ours.alice), ours.pet_of_alice.id)
+    with pytest.raises(PetNotFoundError):
+        await add_sample(db, ours.actor(ours.alice, aal="aal1"), ours.pet_of_alice.id)
+    assert (await persona(db, ours.actor(ours.alice))).style_samples == ()
+
+
+async def test_before_the_pets_are_born_there_are_no_samples(
+    couples: Couples, db: PostgresDatabase
+) -> None:
+    couple = await couples.create(with_pets=False)
+    alice = couple.actor(couple.alice)
+
+    assert (await persona(db, alice)).style_samples == ()
+    with pytest.raises(PetNotFoundError):
+        await add_sample(db, alice, couple.pet_of_alice.id)
+
+
+async def blocked_by(holder: Connection, count: int) -> None:
+    """Wait until `count` sessions wait, directly or behind another waiter, on a lock
+    `holder` holds: the race is set. It asks from another session, since a transaction
+    sees the activity it first read."""
+    holder_pid = int_at(
+        (await holder.fetch("select pg_backend_pid() as pid"))[0], "pid"
+    )
+    watcher = await connect(ADMIN_URL)
+    try:
+        async with asyncio.timeout(10):
+            while True:
+                rows = await watcher.fetch(_WAITING_ON, holder_pid)
+                if int_at(rows[0], "value") >= count:
+                    return
+                await asyncio.sleep(0.01)
+    finally:
+        await watcher.close()
+
+
+# A second waiter on the same row waits behind the first, not on the holder: follow the
+# chain of who waits on whom.
+_WAITING_ON = """
+with recursive waiting (pid) as (
+  select pid from pg_stat_activity where $1 = any(pg_blocking_pids(pid))
+  union
+  select a.pid from pg_stat_activity a
+  join waiting w on w.pid = any(pg_blocking_pids(a.pid))
+)
+select count(*) as value from waiting
+"""
+
+
+async def test_two_samples_at_once_never_pass_the_cap(couples: Couples) -> None:
+    couple = await couples.create()
+    alice = couple.actor(couple.alice)
+    pet = couple.pet_of_alice.id
+    first_db = PostgresDatabase(API_URL, require_tls=False)
+    second_db = PostgresDatabase(API_URL, require_tls=False)
+    holder = await connect(ADMIN_URL)
+    try:
+        for n in range(STYLE_SAMPLE_MAX_COUNT - 1):
+            await add_sample(first_db, alice, pet, content=f"mensaje {n}")
+        # Both adds wait on the pet, then go one after the other: the last place is
+        # taken once, whichever comes first.
+        async with holder.transaction():
+            await holder.execute("select 1 from app.pets where id = $1 for update", pet)
+            adds = asyncio.gather(
+                add_sample(first_db, alice, pet, content="uno"),
+                add_sample(second_db, alice, pet, content="otro"),
+                return_exceptions=True,
+            )
+            await blocked_by(holder, 2)
+        results = await adds
+        view = await persona(first_db, alice)
+    finally:
+        await holder.close()
+        await first_db.close()
+        await second_db.close()
+
+    assert sorted(type(result).__name__ for result in results) == [
+        "StyleSample",
+        "StyleSamplesFullError",
+    ]
+    assert len(view.style_samples) == STYLE_SAMPLE_MAX_COUNT
+
+
+async def test_a_sample_deleted_meanwhile_is_still_deleted_without_a_404(
+    couples: Couples, db: PostgresDatabase
+) -> None:
+    couple = await couples.create()
+    alice = couple.actor(couple.alice)
+    added = await add_sample(db, alice, couple.pet_of_alice.id)
+    # The first delete holds the row: the second has read it as not deleted, and its
+    # update waits, then finds it deleted, as on a double tap or a retry in flight.
+    holder = await connect(ADMIN_URL)
+    try:
+        async with holder.transaction():
+            await holder.execute(
+                "select 1 from app.style_samples where id = $1 for update", added.id
+            )
+            pending = asyncio.ensure_future(delete_sample(db, alice, added.id))
+            await blocked_by(holder, 1)
+            await holder.execute(
+                "update app.style_samples set deleted_at = now() where id = $1",
+                added.id,
+            )
+        await pending
+    finally:
+        await holder.close()
+
+    assert (await persona(db, alice)).style_samples == ()

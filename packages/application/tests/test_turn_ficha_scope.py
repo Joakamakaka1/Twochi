@@ -27,3 +27,12 @@ def test_only_the_turn_reads_the_ficha_through_the_scoped_function() -> None:
     assert calls_of("persona_traits_for_turn") == {
         "packages/data/src/twochi_data/persona.py"
     }
+
+
+def test_only_the_turn_reads_style_samples_through_the_scoped_function() -> None:
+    assert calls_of("style_samples.for_turn(") == {
+        "packages/application/src/twochi_application/chat.py"
+    }
+    assert calls_of("style_samples_for_turn") == {
+        "packages/data/src/twochi_data/style_samples.py"
+    }

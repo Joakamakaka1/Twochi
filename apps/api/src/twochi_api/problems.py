@@ -13,6 +13,8 @@ from twochi_application.care import IdempotencyKeyReusedError, PetNotFoundError
 from twochi_application.chat import TurnInProgressError
 from twochi_application.persona import (
     CategoryNotAllowedError,
+    StyleSampleNotFoundError,
+    StyleSamplesFullError,
     TraitChangeRefusedError,
     TraitNotFoundError,
 )
@@ -70,6 +72,15 @@ async def _trait_change_refused(_request: Request, _error: Exception) -> JSONRes
 
 async def _category_not_allowed(_request: Request, _error: Exception) -> JSONResponse:
     return problem(422, "category_not_allowed", "Category not allowed here")
+
+
+async def _style_sample_not_found(_request: Request, _error: Exception) -> JSONResponse:
+    # Unknown or anyone else's: only its author ever sees a sample.
+    return problem(404, "not_found", "Request failed")
+
+
+async def _style_samples_full(_request: Request, _error: Exception) -> JSONResponse:
+    return problem(422, "style_samples_full", "No room for another style sample")
 
 
 async def _turn_in_progress(_request: Request, _error: Exception) -> JSONResponse:
@@ -146,6 +157,8 @@ def install(app: FastAPI) -> None:
     app.add_exception_handler(TraitNotFoundError, _trait_not_found)
     app.add_exception_handler(TraitChangeRefusedError, _trait_change_refused)
     app.add_exception_handler(CategoryNotAllowedError, _category_not_allowed)
+    app.add_exception_handler(StyleSampleNotFoundError, _style_sample_not_found)
+    app.add_exception_handler(StyleSamplesFullError, _style_samples_full)
     app.add_exception_handler(InvalidItemError, _invalid_item)
     app.add_exception_handler(RequestValidationError, _invalid_request)
     app.add_exception_handler(HTTPException, _http_error)
