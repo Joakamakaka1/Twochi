@@ -143,7 +143,7 @@ ignore = ["tool.uv.sources"]
 # configuration does. A tripwire for one-line constructs, not a boundary.
 [[gate.marks.content]]
 paths = ["**/*.py"]
-pattern = '^\s*#\s*((ruff|flake8)\s*:\s*noqa|pyright\s*:|type\s*:\s*ignore\s*$)'
+pattern = '^﻿?\s*#\s*((ruff|flake8)\s*:\s*noqa|pyright\s*:|type\s*:\s*ignore\b)'
 
 [[gate.marks.content]]
 paths = [

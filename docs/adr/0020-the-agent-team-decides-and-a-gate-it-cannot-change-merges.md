@@ -64,6 +64,8 @@ Riesgos aceptados de la puerta:
 - Las revisiones no relanzan `pull_request_target`. Si el owner retira su aprobación en un PR que solo es «control» por contenido, el `gate` verde sigue en pie hasta otro evento: quien retira la aprobación pone también una etiqueta. Los controles por ruta los cubre además la revisión de code owners del ruleset.
 - Un paquete del registry con wheels solo para otras plataformas se construye desde su sdist en esta, y el lector de `uv.lock` no lo ve.
 - Si el agente conserva la sesión de `gh` del dueño, puede aprobar como owner y la puerta cae: cerrar esa sesión es parte de la puesta en marcha de la App.
+- El job `plan` de `ci.yml` corre con `pull_request` y asume por OIDC el rol de plan, que lee el estado de Terraform. Quien pueda empujar una rama puede cambiar lo que ese job ejecuta (código de `infra/` con data sources externos, los scripts que llama) y obtener credenciales de ese rol sin fusionar nada ni pasar por la puerta. Hoy puede hacerlo la cuenta del dueño, y con la App también el agente, que solo tiene Contents. No lo introduce la puerta, pero la puerta no lo cubre: queda pendiente de decisión de la persona.
+- El lector de `pnpm-lock.yaml` solo acepta, línea a línea, el subconjunto de YAML que escribe pnpm, y falla con cualquier otra forma. Si una versión de pnpm cambiara su forma de escribir, la puerta fallaría en los PR que tocan el lockfile hasta adaptarlo: un fallo cerrado, no un hueco.
 
 ### Escalado a Fable
 

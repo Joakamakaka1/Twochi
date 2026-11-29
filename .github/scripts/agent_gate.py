@@ -593,6 +593,32 @@ _PNPM_SECTION = re.compile(r"""^(['"]?)packages\1\s*:(?P<rest>.*)$""")
 _PNPM_TOP = re.compile(r"""^(---\s*$|(['"]?)[A-Za-z][\w-]*\2\s*:)""")
 _PNPM_RESOLUTION = re.compile(r"^resolution: \{(?P<value>.*)\}\s*$")
 _PNPM_REGISTRY = re.compile(r"^integrity: (?P<digest>sha\d+-[A-Za-z0-9+/]+=*)$")
+# The subset of YAML pnpm writes, one line at a time: `key:`, `key: value` or
+# `- value`, where a value is a quoted string, a plain scalar or a flow collection that
+# closes on its own line. Within it, every line means what it looks like: no comment,
+# block scalar, multi-line string, anchor, alias, tag or complex key can change what
+# a line belongs to.
+_SQ = r"'(?:[^']|'')*'"
+_DQ = r'"(?:[^"\\]|\\.)*"'
+_FLOW = rf"""(?:[^{{}}\[\]'"]|{_SQ}|{_DQ})*"""
+_PLAIN_KEY = r"""[^\s'"#&*!|>{}\[\],%@`?:-][^:#'"]*?"""
+_PLAIN_VALUE = r"""[^\s'"#&*!|>{}\[\],%@`?-](?:[^#:]|:(?!\s))*?"""
+_VALUE = rf"(?:{_SQ}|{_DQ}|\{{{_FLOW}\}}|\[{_FLOW}\]|{_PLAIN_VALUE})"
+_PNPM_LINE = re.compile(
+    rf"^(?:(?:{_SQ}|{_DQ}|{_PLAIN_KEY}):(?: {_VALUE})?|- {_VALUE})\s*$"
+)
+
+
+def _pnpm_shape_errors(text: str) -> str | None:
+    """The first line outside the subset of YAML pnpm writes, or None."""
+    for number, line in enumerate(text.split("\n"), start=1):
+        line = line.removesuffix("\r")
+        if not line.strip() or line == "---":
+            continue
+        content = line.lstrip(" ")
+        if content.startswith("\t") or not _PNPM_LINE.match(content):
+            return f"line {number}: {line!r}"
+    return None
 
 
 def _pnpm_packages(text: str) -> Packages:
@@ -608,11 +634,16 @@ def _pnpm_packages(text: str) -> Packages:
     an anchor, a directive) or an entry it cannot place fails, rather than guess at
     YAML a full parser would read differently.
     """
+    odd = _pnpm_shape_errors(text)
+    if odd:
+        raise LockfileError(f"pnpm lockfile: a line pnpm does not write ({odd}).")
     entries: dict[tuple[str, str], dict[str, str | bool]] = {}
     current: tuple[str, str] | None = None
     inside = False
     # The keys' indentation, from each section's first entry: pnpm accepts any.
     indent: int | None = None
+    # The indentation of the current entry's own fields: deeper lines belong to them.
+    fields: int | None = None
     for line in text.splitlines():
         if line and not line[0].isspace():
             if not _PNPM_TOP.match(line):
@@ -628,6 +659,7 @@ def _pnpm_packages(text: str) -> Packages:
             current = None
             # Each YAML document, and each section, sets its own indentation.
             indent = None
+            fields = None
             continue
         if not inside or not line.strip():
             continue
@@ -635,8 +667,10 @@ def _pnpm_packages(text: str) -> Packages:
         if indent is None:
             indent = depth
         content = line.strip()
+        if depth > indent and fields is None:
+            fields = depth
         key = _PNPM_KEY.match(content) if depth == indent else None
-        resolution = _PNPM_RESOLUTION.match(content) if depth > indent else None
+        resolution = _PNPM_RESOLUTION.match(content) if depth == fields else None
         if depth < indent:
             raise LockfileError(
                 f"pnpm lockfile: an unexpected line in packages: {line!r}"
@@ -649,7 +683,10 @@ def _pnpm_packages(text: str) -> Packages:
             name, version = (spec[:at], spec[at + 1 :]) if at > 0 else (spec, "")
             current = (normalized_package(name), version)
             entries[current] = {"source": "unread", "digest": "", "runs_code": False}
+            fields = None
         elif current and resolution:
+            if entries[current]["source"] != "unread":
+                raise LockfileError(f"pnpm lockfile: a second resolution: {line!r}")
             value = resolution.group("value").strip()
             registry = _PNPM_REGISTRY.match(value)
             entries[current]["source"] = "registry" if registry else value
@@ -781,14 +818,24 @@ def _subtree(document: object, dotted: str) -> object:
     return node
 
 
-def _pruned(node: object) -> object:
-    """The tree without empty tables: an empty one means the same as a missing one."""
-    if not isinstance(node, dict):
-        return node
-    pruned = {
-        key: _pruned(value) for key, value in cast("dict[str, object]", node).items()
-    }
-    return {key: value for key, value in pruned.items() if value != {}}
+def _remove(tree: object, path: Sequence[str]) -> None:
+    """Remove the key at `path`, and the tables that only it kept from being empty.
+
+    Only those: an empty table the file writes itself (`[tool.ruff]`) still counts,
+    since its presence alone can change what a tool reads.
+    """
+    if not isinstance(tree, dict) or not path:
+        return
+    table = cast("dict[str, object]", tree)
+    head, *rest = path
+    if not rest:
+        table.pop(head, None)
+        return
+    child = table.get(head)
+    if isinstance(child, dict) and child:
+        _remove(child, rest)
+        if not child:
+            table.pop(head)
 
 
 def _without(node: object, key: str, ignore: Sequence[str]) -> str:
@@ -796,19 +843,9 @@ def _without(node: object, key: str, ignore: Sequence[str]) -> str:
     a missing subtree read as an empty table."""
     tree = {} if node is _MISSING else json.loads(json.dumps(node, default=str))
     for dotted in ignore:
-        if not dotted.startswith(f"{key}."):
-            continue
-        parent: object = tree
-        *path, last = dotted.removeprefix(f"{key}.").split(".")
-        for part in path:
-            parent = (
-                cast("dict[str, object]", parent).get(part, {})
-                if isinstance(parent, dict)
-                else {}
-            )
-        if isinstance(parent, dict):
-            cast("dict[str, object]", parent).pop(last, None)
-    return json.dumps(_pruned(tree), sort_keys=True)
+        if dotted.startswith(f"{key}."):
+            _remove(tree, dotted.removeprefix(f"{key}.").split("."))
+    return json.dumps(tree, sort_keys=True)
 
 
 def _keys_differ(rule: ContentRule, texts: tuple[str | None, str | None]) -> bool:

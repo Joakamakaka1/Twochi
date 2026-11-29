@@ -696,7 +696,7 @@ def test_pnpm_entries_are_read_at_any_indentation() -> None:
 
 def test_pnpm_packages_in_flow_style_cannot_be_read() -> None:
     after = "lockfileVersion: '9.0'\npackages: {sneaky@1.0.0: {}}\n"
-    with pytest.raises(LockfileError, match="flow style"):
+    with pytest.raises(LockfileError, match=r"pnpm does not write|flow style"):
         check(
             lock_pr(PNPM_BEFORE, after, body(), path="pnpm-lock.yaml"),
             CONFIG,
@@ -787,12 +787,56 @@ def test_a_pnpm_comment_at_column_zero_cannot_hide_a_package() -> None:
         "\nsnapshots:",
         "# x\n  evil@1.0.0:\n    resolution: {integrity: sha512-x}\n\nsnapshots:",
     )
-    with pytest.raises(LockfileError, match="top-level line pnpm does not write"):
+    with pytest.raises(LockfileError, match="pnpm does not write"):
         check(
             lock_pr(PNPM_BEFORE, after, body(), path="pnpm-lock.yaml"),
             CONFIG,
             no_reviews,
         )
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        # A resolution nested under another field does not replace the entry's own.
+        "  evil@2.0.0:\n    resolution: {tarball: https://e/x.tgz}\n"
+        "    engines:\n      resolution: {integrity: sha512-AAAA}\n",
+        # A block scalar could hold anything.
+        "  evil@2.0.0:\n    resolution: {tarball: https://e/x.tgz}\n"
+        "    deprecated: |\n      resolution: {integrity: sha512-AAAA}\n",
+        # A string over two lines hides the next entry from a line reader.
+        '  ok@1.0.0:\n    resolution: {integrity: sha512-AAAA}\n    deprecated: "a\n'
+        'z: b"\n  evil@2.0.0:\n    resolution: {tarball: https://e/x.tgz}\n',
+        # Two resolutions for one entry.
+        "  evil@2.0.0:\n    resolution: {tarball: https://e/x.tgz}\n"
+        "    resolution: {integrity: sha512-AAAA}\n",
+    ],
+)
+def test_pnpm_yaml_a_line_reader_could_misread_fails_or_reads_right(entry: str) -> None:
+    after = PNPM_BEFORE.replace("\nsnapshots:", f"{entry}\nsnapshots:")
+    text = body("small, control", new_dependencies="evil ok")
+    pull = lock_pr(PNPM_BEFORE, after, text, path="pnpm-lock.yaml")
+    try:
+        verdict = check(pull, CONFIG, no_reviews)
+    except LockfileError:
+        return
+    assert "control" in verdict.marks
+
+
+def test_the_projects_real_lockfiles_read_cleanly() -> None:
+    """No false failure on what pnpm and uv actually write."""
+    config = project_config()
+    for lockfile in config.lockfiles:
+        text = (ROOT / lockfile.path).read_text(encoding="utf-8")
+        pull = lock_pr(text, text + "\n", body(), path=lockfile.path)
+        assert check(pull, config, no_reviews).errors == ()
+
+
+def test_an_empty_tool_table_written_by_a_member_is_control() -> None:
+    before = '[project]\nname = "x"\n'
+    after = before + "[tool.ruff]\n"
+    pull = pr(change("packages/x/pyproject.toml", texts=(before, after)), text=body())
+    assert "control" in check(pull, project_config(), no_reviews).marks
 
 
 def test_a_pnpm_tarball_after_the_integrity_is_not_the_registry() -> None:
@@ -823,6 +867,9 @@ def test_a_uv_file_from_a_new_host_is_control() -> None:
     [
         ("packages/x/src/a.py", "# pyright: reportAssignmentType=false"),
         ("packages/x/src/a.py", "# type: ignore"),
+        ("packages/x/src/a.py", "# type: ignore[reportAssignmentType]"),
+        ("packages/x/src/a.py", "# type: ignore # why"),
+        ("packages/x/src/a.py", "﻿# ruff: noqa"),
         ("apps/web/src/a.ts", '/* eslint @typescript-eslint/no-unused-vars: "off" */'),
         ("apps/web/src/a.mts", "// @ts-nocheck"),
     ],
