@@ -167,15 +167,15 @@ export interface NewTrait {
 }
 
 /**
- * What a draft box holds once its «añadir» ends: empty if the API stored it, and what
- * the person wrote if it refused it (the trait cap, say), so nothing they wrote is lost.
+ * Whether the API stored a trait the person sent from a draft box: the box empties only
+ * then. Refused (the trait cap, say), it is left as it is, so nothing they wrote is lost.
  */
-export async function settledDraft(write: Promise<unknown>, draft: string): Promise<string> {
+export async function wasStored(write: Promise<unknown>): Promise<boolean> {
   try {
     await write;
-    return "";
+    return true;
   } catch {
-    return draft;
+    return false;
   }
 }
 

@@ -18,8 +18,8 @@ import {
   personaTabs,
   readPersona,
   sampleDraftProblem,
-  settledDraft,
   styleSamplesSection,
+  wasStored,
   writeFailure,
 } from "./persona";
 
@@ -378,12 +378,12 @@ describe("adding a trait", () => {
     expect(sent).toHaveLength(1);
   });
 
-  it("keeps what the person wrote when it is refused, and empties the box when it is stored", async () => {
+  it("empties the box only when the API stored it: a refusal leaves what was written", async () => {
     const refusing = adding(apiAnswering(problem(422, "traits_full")).api);
     const storing = adding(apiAnswering(() => Response.json(added, { status: 201 })).api);
 
-    expect(await settledDraft(refusing.observer.mutate({ petId: ALI, body }), "Ronca bajito")).toBe("Ronca bajito");
-    expect(await settledDraft(storing.observer.mutate({ petId: ALI, body }), "Ronca bajito")).toBe("");
+    expect(await wasStored(refusing.observer.mutate({ petId: ALI, body }))).toBe(false);
+    expect(await wasStored(storing.observer.mutate({ petId: ALI, body }))).toBe(true);
   });
 });
 

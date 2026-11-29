@@ -9,8 +9,8 @@ import {
   personaNotice,
   personaTabs,
   sampleDraftProblem,
-  settledDraft,
   styleSamplesSection,
+  wasStored,
 } from "./persona";
 import type { PersonaTab, SampleSection, TraitRow, TraitSection, VoiceMissing } from "./persona";
 import styles from "./PersonaScreen.module.css";
@@ -148,12 +148,13 @@ function AddTraitForm({
     if (found !== null) return;
     setSending(true);
     // One key per «añadir»: the mutation sends it again on its retries. The box empties
-    // only once the API stored the trait: refused (the cap, say), what was written stays.
-    void settledDraft(
-      writes.add({ petId: add.petId, body: { category, content, idempotency_key: crypto.randomUUID() } }),
-      content,
-    ).then((left) => {
-      setContent(left);
+    // only once the API stored the trait, and only if nothing else was typed meanwhile:
+    // refused (the cap, say), what was written stays.
+    const sent = content;
+    void wasStored(
+      writes.add({ petId: add.petId, body: { category, content: sent, idempotency_key: crypto.randomUUID() } }),
+    ).then((stored) => {
+      if (stored) setContent((now) => (now === sent ? "" : now));
       setSending(false);
     });
   };
