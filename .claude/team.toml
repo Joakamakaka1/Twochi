@@ -83,7 +83,7 @@ paths = [
   # Python: packaging, the supply-chain cooldown, lint, types, tests and coverage.
   "pyproject.toml",
   "uv.toml",
-  "conftest.py",
+  "**/conftest.py",
   "**/pytest.ini",
   "**/.pytest.ini",
   "**/pytest.toml",
@@ -97,6 +97,7 @@ paths = [
   "package.json",
   "pnpm-workspace.yaml",
   ".npmrc",
+  ".pnpmfile.*",
   "**/eslint.config.*",
   "**/vite.config.*",
   "**/vitest.config.*",
@@ -117,28 +118,57 @@ paths = [
 ]
 
 # A database role's rights (ADR 0014) and what can widen them indirectly: dynamic SQL,
-# owners, roles, extensions, row level security, policies and views (a view without
-# security_invoker reads past row level security).
+# owners, roles, schemas, extensions, row level security, policies, views and tables
+# built from a query, and rewriting a function (row level security calls helpers such
+# as the current couple). The whole migration is read with comments stripped and
+# strings kept, so splitting a statement over lines or a comment inside it hides
+# nothing. Every new table brings its policies, so it needs the person too.
 [[gate.marks.content]]
 paths = ["supabase/migrations/**"]
-pattern = '(?i)\b(grant|revoke|alter\s+role|create\s+role|alter\s+default\s+privileges|security\s+definer|security_invoker|bypassrls|row\s+level\s+security|execute(?!\s+(?:function|procedure)\b)|owner\s+to|set\s+role|set\s+session\s+authorization|create\s+extension|(create|alter|drop)\s+policy|create\s+(or\s+replace\s+)?view)\b|\b(using|with\s+check)\s*\(\s*true\s*\)'
+scope = "file"
+strip = '''(?s)(?P<keep>'(?:[^']|'')*'|"(?:[^"]|"")*"|\$(?P<tag>\w*)\$.*?\$(?P=tag)\$)|--[^\n]*|/\*.*?\*/'''
+pattern = '''(?i)\b(grant|revoke|alter\s+role|create\s+role|alter\s+default\s+privileges|reassign\s+owned|security\s+definer|security_invoker|bypassrls|(disable|no\s+force)\s+row\s+level\s+security|execute(?!\s+(function|procedure)\b)|owner\s+to|set\s+role|set\s+session\s+authorization|authorization|create\s+extension|(create|alter|drop)\s+policy|create\s+(or\s+replace\s+)?(temp\w*\s+)?(materialized\s+|recursive\s+)?view|create\s+or\s+replace\s+function|drop\s+function|create\s+(unlogged\s+|temp\w*\s+)?table\s+[\w."]+\s+as)\b|\b(using|with\s+check)\s*\(\s*true\s*\)'''
 
-# IAM and resource policies anywhere in the infrastructure, and the modules it loads: a
-# module from elsewhere could hold IAM the rule never reads.
+# IAM and resource policies anywhere in the infrastructure: a file that holds them
+# needs the person on any change, since editing one line of an existing policy
+# document widens it too. Comments are stripped and strings kept.
 [[gate.marks.content]]
 paths = ["infra/**"]
-pattern = '\baws_iam_|"iam:|_policy\b|aws_lambda_permission|\b[Pp]rincipals?\b|authorization_type\s*=\s*"NONE"|^\s*source\s*='
+scope = "file"
+strip = '''(?s)(?P<keep>"(?:[^"\\]|\\.)*")|#[^\n]*|//[^\n]*|/\*.*?\*/'''
+pattern = '''\baws_iam_|"iam:|\biam_policy_document\b|\baws_lambda_permission\b|\baws_(?!cloudfront_)\w+_policy\b|\bpermissions_boundary\b|\bassume_role_policy\b|\bauthorization_type\b'''
 
-# The scripts that run the checks, and the package manager's settings, in any package.
+# The modules the infrastructure loads: one from elsewhere could hold IAM the rule
+# above never reads.
+[[gate.marks.content]]
+paths = ["infra/**"]
+pattern = '\bsource\s*='
+
+# The scripts that run the checks and the package manager's settings, in any package,
+# compared as parsed JSON: escapes, duplicate keys or one-line objects hide nothing.
 [[gate.marks.content]]
 paths = ["**/package.json"]
-pattern = '^\s*"(test|lint|typecheck|check[^"]*|pre[a-z]+|post[a-z]+|install|prepare|pnpm)"\s*:'
+scope = "keys"
+format = "json"
+keys = ["scripts", "pnpm"]
 
-# Tool settings in a workspace member's pyproject.toml, which override the root's for
-# that folder. Its [tool.uv.sources] stays free: a new source shows in uv.lock.
+# Tool settings in any pyproject.toml, which override the root's for that folder,
+# compared as parsed TOML. [tool.uv.sources] stays free: a new source shows in uv.lock.
 [[gate.marks.content]]
 paths = ["**/pyproject.toml"]
-pattern = '^\s*\[\[?tool\.(?!uv\.sources\]\s*$)'
+scope = "keys"
+format = "toml"
+keys = ["tool"]
+ignore = ["tool.uv.sources"]
+
+# File-wide suppressions turn a check off as surely as its configuration does.
+[[gate.marks.content]]
+paths = ["**/*.py"]
+pattern = '^\s*#\s*((ruff|flake8)\s*:\s*noqa|pyright\s*:\s*(basic|standard|off))'
+
+[[gate.marks.content]]
+paths = ["**/*.ts", "**/*.tsx", "**/*.js", "**/*.jsx", "**/*.mjs", "**/*.cjs"]
+pattern = '@ts-nocheck|eslint-disable(?!-next-line|-line)'
 
 [gate.approval]
 # With this mark the PR needs a review APPROVED on its head commit by one of these

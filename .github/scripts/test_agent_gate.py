@@ -86,7 +86,9 @@ def change(
     added: Sequence[str] = (),
     removed: Sequence[str] = (),
     mode: str = "100644",
+    old_mode: str = "100644",
     binary: bool = False,
+    texts: tuple[str | None, str | None] = (None, None),
 ) -> FileChange:
     return FileChange(
         path=path,
@@ -96,7 +98,9 @@ def change(
         added_lines=tuple(added),
         removed_lines=tuple(removed),
         mode=mode,
+        old_mode=old_mode,
         binary=binary,
+        texts=texts,
     )
 
 
@@ -700,6 +704,66 @@ def test_pnpm_packages_in_flow_style_cannot_be_read() -> None:
         )
 
 
+TWO_DOCUMENTS = (
+    "---\nlockfileVersion: '9.0'\n\npackages:\n\n"
+    "  '@pnpm/exe@1.0.0':\n    resolution: {integrity: sha512-p}\n\n"
+    "---\nlockfileVersion: '9.0'\n\npackages:\n\n"
+    "  kept@1.0.0:\n    resolution: {integrity: sha512-a}\n"
+)
+
+
+@pytest.mark.parametrize(
+    "after",
+    [
+        TWO_DOCUMENTS.replace(
+            "  kept@1.0.0:\n    resolution: {integrity: sha512-a}\n",
+            "    kept@1.0.0:\n      resolution: {integrity: sha512-a}\n"
+            "    sneaky@1.0.0:\n      resolution: {integrity: sha512-s}\n",
+        ),
+        TWO_DOCUMENTS.replace("\n\npackages:\n\n  kept", '\n\n"packages":\n\n  kept')
+        + "  sneaky@1.0.0:\n    resolution: {integrity: sha512-s}\n",
+    ],
+)
+def test_pnpm_every_document_and_key_spelling_is_read(after: str) -> None:
+    pull = lock_pr(TWO_DOCUMENTS, after, body(), path="pnpm-lock.yaml")
+    assert any("New dependencies (sneaky)" in e for e in errors(pull))
+
+
+def test_a_new_pnpm_package_from_a_tarball_is_control() -> None:
+    after = PNPM_BEFORE.replace(
+        "\nsnapshots:",
+        "  odd@1.0.0:\n    resolution: {tarball: https://example.com/odd.tgz}\n"
+        "\nsnapshots:",
+    )
+    text = body("small, control", new_dependencies="odd")
+    pull = lock_pr(PNPM_BEFORE, after, text, path="pnpm-lock.yaml")
+    assert "control" in check(pull, CONFIG, no_reviews).marks
+
+
+def test_a_wheel_swapped_at_the_same_version_is_control() -> None:
+    after = UV_BEFORE.replace('wheels = [{ url = "x" }]', 'wheels = [{ url = "y" }]')
+    verdict = check(
+        lock_pr(UV_BEFORE, after, body("small, control")), CONFIG, no_reviews
+    )
+    assert "control" in verdict.marks
+
+
+def test_a_package_from_a_path_is_control() -> None:
+    after = UV_BEFORE.replace(
+        'source = { registry = "https://pypi.org/simple" }',
+        'source = { path = "vendor/requests.whl" }',
+    )
+    verdict = check(
+        lock_pr(UV_BEFORE, after, body("small, control")), CONFIG, no_reviews
+    )
+    assert "control" in verdict.marks
+
+
+def test_a_symlink_turned_into_a_file_is_control() -> None:
+    pull = pr(change("src/link", old_mode="120000"), text=body("small, control"))
+    assert "control" in check(pull, CONFIG, owner_approves).marks
+
+
 def test_pnpm_same_version_with_another_tarball_is_control() -> None:
     after = PNPM_BEFORE.replace(
         "resolution: {integrity: sha512-a}",
@@ -709,40 +773,130 @@ def test_pnpm_same_version_with_another_tarball_is_control() -> None:
     assert "control" in check(pull, CONFIG, no_reviews).marks
 
 
+MIGRATION = "supabase/migrations/2.sql"
+WEB_PACKAGE = "apps/web/package.json"
+SCRIPTS = '{"scripts": {"test": "vitest run"}, "dependencies": {}}'
+
+
 @pytest.mark.parametrize(
-    ("path", "line"),
+    ("path", "before", "after"),
     [
-        ("supabase/migrations/2.sql", "create policy all_rows on pets using (true);"),
-        ("supabase/migrations/2.sql", "drop policy couple_only on pets;"),
+        (MIGRATION, None, "create policy all_rows on pets using (true);"),
+        (MIGRATION, None, "drop policy couple_only on pets;"),
+        (MIGRATION, None, "create policy p on app.pets using (couple_id = couple_id);"),
+        (MIGRATION, None, "create or replace view v as select * from pets;"),
+        (MIGRATION, None, "create materialized view v as select * from pets;"),
+        (MIGRATION, None, "create table app.copy as select * from app.pets;"),
+        (MIGRATION, None, "execute 'gr' || 'ant all on pets to anon';"),
+        (MIGRATION, None, "alter table app.pets disable row\n  level security;"),
+        (MIGRATION, None, "alter table app.pets disable row /* x */ level security;"),
+        (MIGRATION, None, "alter table app.pets disable row --x\n level security;"),
         (
-            "supabase/migrations/2.sql",
-            "create or replace view v as select * from pets;",
+            MIGRATION,
+            None,
+            "select '--'; alter table pets disable row /**/ level security;",
         ),
-        ("supabase/migrations/2.sql", "execute 'gr' || 'ant all on pets to anon';"),
-        ("infra/stack/api.tf", 'resource "aws_lambda_permission" "x" {'),
-        ("infra/stack/api.tf", '  source = "../../lib/iam"'),
-        ("apps/web/package.json", '    "test": "echo ok",'),
-        ("packages/data/pyproject.toml", "[tool.pytest.ini_options]"),
+        (MIGRATION, None, "reassign owned by a to authenticated;"),
+        (MIGRATION, None, "create schema x authorization authenticated;"),
+        (
+            MIGRATION,
+            None,
+            "create or replace function app.current_couple_id() returns uuid\n"
+            "language sql as $$ select null::uuid $$;",
+        ),
+        (
+            "infra/stack/api.tf",
+            'resource "aws_iam_role" "r" {\n  name = "a"\n}\n',
+            'resource "aws_iam_role" "r" {\n  name = "b"\n}\n',
+        ),
+        (
+            "infra/stack/api.tf",
+            'data "aws_iam_policy_document" "d" {\n  actions = ["s3:GetObject"]\n}\n',
+            'data "aws_iam_policy_document" "d" {\n  actions = ["*"]\n}\n',
+        ),
+        ("infra/stack/api.tf", None, 'resource "aws_lambda_permission" "x" {}\n'),
+        (WEB_PACKAGE, SCRIPTS, SCRIPTS.replace("vitest run", "true")),
+        (WEB_PACKAGE, SCRIPTS, '{"scripts": {"build": "x", "test": "true"}}'),
+        (
+            WEB_PACKAGE,
+            SCRIPTS,
+            SCRIPTS.replace('"test"', '"t\\u0065st"').replace("vitest run", "true"),
+        ),
+        (WEB_PACKAGE, SCRIPTS, SCRIPTS[:-1] + ', "scripts": {"test": "true"}}'),
+        (WEB_PACKAGE, SCRIPTS, "{not json"),
+        (
+            "packages/data/pyproject.toml",
+            '[project]\nname = "x"\n',
+            'tool.ruff.lint.select = []\n[project]\nname = "x"\n',
+        ),
+        (
+            "packages/data/pyproject.toml",
+            '[project]\nname = "x"\n',
+            '[project]\nname = "x"\n[ tool.ruff ]\nexclude = ["*"]\n',
+        ),
+        (
+            "packages/data/pyproject.toml",
+            '[project]\nname = "x"\n',
+            '[project]\nname = "x"\n["tool".pytest]\nx = 1\n',
+        ),
     ],
 )
-def test_the_projects_content_rules_raise_control(path: str, line: str) -> None:
-    pull = pr(change(path, added=[line]), text=body())
+def test_the_projects_content_rules_raise_control(
+    path: str, before: str | None, after: str
+) -> None:
+    pull = pr(change(path, texts=(before, after)), text=body())
     assert "control" in check(pull, project_config(), no_reviews).marks
 
 
 @pytest.mark.parametrize(
     ("path", "line"),
     [
-        (
-            "supabase/migrations/2.sql",
-            "create trigger t after insert on pets for each row execute function f();",
-        ),
-        ("packages/data/pyproject.toml", "[tool.uv.sources]"),
-        ("apps/web/package.json", '    "dev": "vite",'),
+        ("infra/stack/api.tf", 'module "m" { source = "git::https://x" }'),
+        ("packages/x/src/a.py", "# ruff: noqa"),
+        ("packages/x/src/a.py", "# pyright: basic"),
+        ("apps/web/src/a.ts", "// @ts-nocheck"),
+        ("apps/web/src/a.tsx", "/* eslint-disable */"),
     ],
 )
-def test_the_projects_content_rules_leave_ordinary_lines(path: str, line: str) -> None:
+def test_the_projects_line_rules_raise_control(path: str, line: str) -> None:
     pull = pr(change(path, added=[line]), text=body())
+    assert "control" in check(pull, project_config(), no_reviews).marks
+
+
+@pytest.mark.parametrize(
+    ("path", "before", "after"),
+    [
+        (
+            MIGRATION,
+            None,
+            "create table app.toys (id uuid primary key);\n"
+            "alter table app.toys enable row level security;\n"
+            "create trigger t after insert on app.toys\n"
+            "  for each row execute function app.touch();\n"
+            "-- execute this later\n",
+        ),
+        (
+            "infra/stack/edge.tf",
+            'data "aws_cloudfront_cache_policy" "o" {}\nviewer_protocol_policy = "a"\n',
+            'data "aws_cloudfront_cache_policy" "o" {}\nviewer_protocol_policy = "b"\n',
+        ),
+        (
+            WEB_PACKAGE,
+            SCRIPTS,
+            SCRIPTS.replace('"dependencies": {}', '"dependencies": {"a": "1"}'),
+        ),
+        (
+            "packages/data/pyproject.toml",
+            '[project]\nname = "x"\n[tool.uv.sources]\na = { workspace = true }\n',
+            '[project]\nname = "x"\n[tool.uv.sources]\na = { workspace = true }\n'
+            "b = { workspace = true }\n",
+        ),
+    ],
+)
+def test_the_projects_content_rules_leave_ordinary_work(
+    path: str, before: str | None, after: str
+) -> None:
+    pull = pr(change(path, texts=(before, after)), text=body())
     assert "control" not in check(pull, project_config(), no_reviews).marks
 
 
@@ -753,6 +907,8 @@ def test_the_projects_content_rules_leave_ordinary_lines(path: str, line: str) -
         "packages/data/ruff.toml",
         "uv.toml",
         "conftest.py",
+        "packages/x/tests/conftest.py",
+        ".pnpmfile.cjs",
         "apps/web/vite.config.ts",
         "mise.local.toml",
     ],

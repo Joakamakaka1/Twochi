@@ -55,7 +55,11 @@ Como el check del propio job pertenece al commit de `main` y no al del PR, el jo
 
 Las revisiones de seguridad del cambio llevaron a la lista de controles los ficheros que sustituyen a otro de la lista (un `pytest.ini` manda sobre el `pyproject.toml`, `uv.toml` sobre `[tool.uv]`, y así), y a marcar «control» por contenido las políticas y las vistas de las migraciones. Crear una política nueva pide a la persona: es la frontera del aislamiento entre parejas.
 
+Las reglas de contenido no buscan palabras línea a línea donde un comentario o un salto de línea las esconde. Una migración y un fichero de `infra/` con IAM se leen enteros, sin comentarios y con las cadenas intactas. Los `scripts` de un `package.json` y las tablas `[tool]` de un `pyproject.toml` se comparan ya analizados. Medido sobre los 20 últimos commits de `main`: 9 se habrían fusionado sin la persona; los 11 «control» eran CI, herramientas o tocaban el test de oráculo de RLS.
+
 Riesgos aceptados de la puerta:
+
+- Las reglas de contenido son una red, no una frontera. Cualquier módulo que importen los tests puede desactivarlos (un hook de pytest, salir antes de tiempo), y una supresión por línea apaga un aviso. La frontera robusta es la lista de controles por ruta. Un check en CI que exija un mínimo de tests recogidos cerraría lo primero: queda como trabajo aparte.
 
 - Las revisiones no relanzan `pull_request_target`. Si el owner retira su aprobación en un PR que solo es «control» por contenido, el `gate` verde sigue en pie hasta otro evento: quien retira la aprobación pone también una etiqueta. Los controles por ruta los cubre además la revisión de code owners del ruleset.
 - Un paquete del registry con wheels solo para otras plataformas se construye desde su sdist en esta, y el lector de `uv.lock` no lo ve.

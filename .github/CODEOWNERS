@@ -2,8 +2,8 @@
 # owner's review, once the ruleset asks for code owners' reviews. Narrow on purpose:
 # everything else merges behind the gate without a person. It lists the same paths
 # as the `control` mark in .claude/team.toml (a test keeps them equal); the gate also
-# raises that mark by content (IAM, database rights, check scripts in package.json
-# files, symlinks), which CODEOWNERS cannot see.
+# raises that mark by content (database rights, IAM, check scripts and tool settings,
+# file-wide suppressions, symlinks), which CODEOWNERS cannot see.
 
 # CI, the agent's configuration and instructions.
 /.github/ @Joakamakaka1
@@ -28,7 +28,7 @@
 # Python: packaging, the supply-chain cooldown, lint, types, tests and coverage.
 /pyproject.toml @Joakamakaka1
 /uv.toml @Joakamakaka1
-/conftest.py @Joakamakaka1
+**/conftest.py @Joakamakaka1
 **/pytest.ini @Joakamakaka1
 **/.pytest.ini @Joakamakaka1
 **/pytest.toml @Joakamakaka1
@@ -43,6 +43,7 @@
 /package.json @Joakamakaka1
 /pnpm-workspace.yaml @Joakamakaka1
 /.npmrc @Joakamakaka1
+/.pnpmfile.* @Joakamakaka1
 **/eslint.config.* @Joakamakaka1
 **/vite.config.* @Joakamakaka1
 **/vitest.config.* @Joakamakaka1

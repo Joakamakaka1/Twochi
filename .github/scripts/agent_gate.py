@@ -65,6 +65,8 @@ CONTROL_CHARACTER = re.compile(r"[\x00-\x1f\x7f]")
 # What separates the paths a body lists: spaces, backticks, commas and the like.
 LIST_SEPARATOR = re.compile(r"[\s`,;()<>\[\]]+")
 LOCK_FORMATS = ("uv", "pnpm")
+# uv.lock sources that are not workspace members (`editable`, `virtual`): own code.
+UV_SOURCES = ("registry", "git", "url", "path", "directory")
 SHOWN = 5
 HTTP_TIMEOUT = 30
 PAGE_SIZE = 100
@@ -95,10 +97,25 @@ class ApiError(GateError):
 
 @dataclass(frozen=True, slots=True)
 class ContentRule:
-    """Changed lines in `paths` that match `pattern` raise the mark."""
+    """Content of a file in `paths` that raises the mark, read as `scope` says.
+
+    - "lines": each changed line (added or removed) against `pattern`.
+    - "file": the whole file at the merge base and at the head, with what `strip`
+      matches (comments, say) turned into a space, against `pattern`: splitting a
+      statement over lines or a comment inside it does not hide it. A match of
+      `strip` with a `keep` group set (a string literal) stays as it is.
+    - "keys": the file parsed as `format` (json or toml); the mark goes up when any of
+      `keys` (dotted) differs between base and head, the dotted keys in `ignore`
+      aside, or when either side does not parse.
+    """
 
     paths: tuple[str, ...]
-    pattern: re.Pattern[str]
+    scope: str = "lines"
+    pattern: re.Pattern[str] | None = None
+    strip: re.Pattern[str] | None = None
+    format: str = ""
+    keys: tuple[str, ...] = ()
+    ignore: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -184,6 +201,34 @@ def _limit(data: object, where: str) -> Limit:
     return Limit(lines=values["lines"], files=values["files"])
 
 
+def _content_rule(table: Mapping[str, Any], where: str) -> ContentRule:
+    scope = str(table.get("scope", "lines"))
+    paths = _texts(table, "paths", where)
+    if scope in ("lines", "file"):
+        strip = table.get("strip")
+        return ContentRule(
+            paths=paths,
+            scope=scope,
+            pattern=_regex(_text(table, "pattern", where), where),
+            strip=_regex(_text(table, "strip", where), where) if strip else None,
+        )
+    if scope == "keys":
+        file_format = _text(table, "format", where)
+        if file_format not in ("json", "toml"):
+            raise ConfigError(f"{where}.format must be json or toml.")
+        keys = _texts(table, "keys", where)
+        if not keys:
+            raise ConfigError(f"{where}.keys must name at least one key.")
+        return ContentRule(
+            paths=paths,
+            scope=scope,
+            format=file_format,
+            keys=keys,
+            ignore=_texts(table, "ignore", where),
+        )
+    raise ConfigError(f"{where}.scope must be lines, file or keys.")
+
+
 def _marks(gate: Mapping[str, Any]) -> tuple[Mark, ...]:
     raw = gate.get("marks")
     if not isinstance(raw, list) or not raw:
@@ -202,15 +247,7 @@ def _marks(gate: Mapping[str, Any]) -> tuple[Mark, ...]:
             rule_where = f"{where}.content[{number}]"
             if not isinstance(rule, dict):
                 raise ConfigError(f"{rule_where} must be a table.")
-            rule_table = cast("Mapping[str, Any]", rule)
-            rules.append(
-                ContentRule(
-                    paths=_texts(rule_table, "paths", rule_where),
-                    pattern=_regex(
-                        _text(rule_table, "pattern", rule_where), rule_where
-                    ),
-                )
-            )
+            rules.append(_content_rule(cast("Mapping[str, Any]", rule), rule_where))
         marks.append(
             Mark(
                 name=_text(table, "name", where).casefold(),
@@ -445,11 +482,14 @@ class FileChange:
     # Added and removed lines, for the content rules and the skip patterns.
     added_lines: tuple[str, ...] = ()
     removed_lines: tuple[str, ...] = ()
-    # git's mode at the head (at the base when deleted): 120000 a symlink, 160000 a
-    # submodule.
+    # git's modes at the head and at the base: 120000 a symlink, 160000 a submodule.
     mode: str = "100644"
-    # Whether git sees binary content: content rules cannot read it.
+    old_mode: str = "100644"
+    # Whether git sees binary content: line rules cannot read it.
     binary: bool = False
+    # The whole file at the merge base and at the head (None where it does not exist),
+    # read only for the file and keys rules.
+    texts: tuple[str | None, str | None] = (None, None)
 
 
 @dataclass(frozen=True, slots=True)
@@ -507,9 +547,10 @@ def _lock_toml(text: str) -> dict[str, Any]:
 def _uv_packages(text: str) -> Packages:
     """Registry, git and URL packages of a uv.lock; workspace members are own code.
 
-    A registry package with no wheel is built from its sdist, and git and URL sources
-    are built too: building runs the package's code. One name may resolve to several
-    versions (a fork by markers), so each name holds a set.
+    A registry package with no wheel is built from its sdist; git, URL, path and
+    directory sources are built or installed from what they point at: either runs code
+    the registry never vetted. One name may resolve to several versions (a fork by
+    markers), so each name holds a set. The digest covers every file the entry pins.
     """
     packages: Packages = {}
     raw = cast("list[object]", _lock_toml(text).get("package", []))
@@ -518,50 +559,55 @@ def _uv_packages(text: str) -> Packages:
             continue
         entry = cast("Mapping[str, Any]", item)
         source = cast("Mapping[str, object]", entry.get("source") or {})
-        if not any(key in source for key in ("registry", "git", "url")):
+        if not any(key in source for key in UV_SOURCES):
             continue
-        wheels = cast("list[Mapping[str, object]]", entry.get("wheels") or [])
-        sdist = cast("Mapping[str, object]", entry.get("sdist") or {})
-        digest = str(sdist.get("hash") or (wheels[0].get("hash") if wheels else ""))
+        wheels = cast("list[object]", entry.get("wheels") or [])
         name = normalized_package(str(entry.get("name", "")))
         packages.setdefault(name, set()).add(
             Package(
                 version=str(entry.get("version", "")),
                 source=json.dumps(dict(source), sort_keys=True),
-                digest=digest,
+                digest=json.dumps(
+                    [entry.get("sdist"), wheels], sort_keys=True, default=str
+                ),
                 runs_code="registry" not in source or not wheels,
             )
         )
     return packages
 
 
-_PNPM_KEY = re.compile(r"^'?(?P<key>[^'\s][^']*?)'?:\s*$")
+_PNPM_KEY = re.compile(r"""^(['"]?)(?P<key>[^'"\s].*?)\1:\s*$""")
+_PNPM_SECTION = re.compile(r"""^(['"]?)packages\1\s*:(?P<rest>.*)$""")
 _PNPM_RESOLUTION = re.compile(r"^resolution: \{(?P<value>.*)\}\s*$")
 _PNPM_REGISTRY = re.compile(r"^integrity: (?P<digest>\S+)$")
 
 
 def _pnpm_packages(text: str) -> Packages:
-    """Entries of the `packages:` section of a pnpm lockfile (v9), read line by line.
+    """Entries of the `packages:` sections of a pnpm lockfile (v9), read line by line.
 
     A resolution with only an integrity hash comes from the registry; any other (a
-    tarball, git or a folder) is its own source. `requiresBuild: true` marks an install
-    script where the lockfile records it, but v9 lockfiles record none: pnpm v10 and
-    later run no install script that its configuration does not allow, so the files
-    that configure it belong among the paths of the install-script mark.
+    tarball, git, a folder, or one written in another style) is its own source and runs
+    code the registry never vetted. `requiresBuild: true` marks an install script where
+    the lockfile records it, but v9 lockfiles record none: pnpm v10 and later run no
+    install script its configuration does not allow, so the files that configure it
+    belong among the paths of the install-script mark. A line it cannot place fails.
     """
     entries: dict[tuple[str, str], dict[str, str | bool]] = {}
     current: tuple[str, str] | None = None
     inside = False
-    # The keys' indentation, from the section's first entry: pnpm accepts any.
+    # The keys' indentation, from each section's first entry: pnpm accepts any.
     indent: int | None = None
     for line in text.splitlines():
         if line and not line[0].isspace():
-            if line.startswith("packages:") and line.rstrip() != "packages:":
+            section = _PNPM_SECTION.match(line.rstrip())
+            if section and section.group("rest").strip():
                 raise LockfileError(
                     "pnpm lockfile: a `packages:` section in flow style."
                 )
-            inside = line.rstrip() == "packages:"
+            inside = section is not None
             current = None
+            # Each YAML document, and each section, sets its own indentation.
+            indent = None
             continue
         if not inside or not line.strip():
             continue
@@ -582,7 +628,7 @@ def _pnpm_packages(text: str) -> Packages:
             at = spec.rfind("@")
             name, version = (spec[:at], spec[at + 1 :]) if at > 0 else (spec, "")
             current = (normalized_package(name), version)
-            entries[current] = {"source": "", "digest": "", "runs_code": False}
+            entries[current] = {"source": "unread", "digest": "", "runs_code": False}
         elif current and resolution:
             value = resolution.group("value").strip()
             registry = _PNPM_REGISTRY.match(value)
@@ -597,7 +643,7 @@ def _pnpm_packages(text: str) -> Packages:
                 version=version,
                 source=str(facts["source"]),
                 digest=str(facts["digest"]),
-                runs_code=bool(facts["runs_code"]),
+                runs_code=bool(facts["runs_code"]) or facts["source"] != "registry",
             )
         )
     return packages
@@ -691,6 +737,91 @@ def measured_size(pr: PullRequest, config: Config) -> tuple[str, int, int]:
     return config.sizes[-1], lines, files
 
 
+_MISSING = object()
+
+
+def _parsed(text: str, file_format: str) -> object:
+    if file_format == "json":
+        return cast("object", json.loads(text))
+    return tomllib.loads(text)
+
+
+def _subtree(document: object, dotted: str) -> object:
+    node = document
+    for part in dotted.split("."):
+        if not isinstance(node, dict) or part not in node:
+            return _MISSING
+        node = cast("dict[str, object]", node)[part]
+    return node
+
+
+def _without(node: object, key: str, ignore: Sequence[str]) -> str:
+    """The subtree at `key` as canonical JSON, the ignored keys under it removed."""
+    tree = json.loads(json.dumps(node, default=str))
+    for dotted in ignore:
+        if not dotted.startswith(f"{key}."):
+            continue
+        parent: object = tree
+        *path, last = dotted.removeprefix(f"{key}.").split(".")
+        for part in path:
+            parent = (
+                cast("dict[str, object]", parent).get(part, {})
+                if isinstance(parent, dict)
+                else {}
+            )
+        if isinstance(parent, dict):
+            cast("dict[str, object]", parent).pop(last, None)
+    return json.dumps(tree, sort_keys=True)
+
+
+def _keys_differ(rule: ContentRule, texts: tuple[str | None, str | None]) -> bool:
+    """Whether any of the rule's keys differs between base and head, or one side does
+    not parse: a file the gate cannot read raises the mark."""
+    documents: list[object] = []
+    for text in texts:
+        if text is None:
+            documents.append({})
+            continue
+        try:
+            documents.append(_parsed(text, rule.format))
+        except ValueError:  # TOMLDecodeError is a ValueError
+            return True
+    before, after = documents
+    for key in rule.keys:
+        old, new = _subtree(before, key), _subtree(after, key)
+        if (old is _MISSING) != (new is _MISSING):
+            return True
+        if old is not _MISSING and _without(old, key, rule.ignore) != _without(
+            new, key, rule.ignore
+        ):
+            return True
+    return False
+
+
+def _stripped(match: re.Match[str]) -> str:
+    """What `strip` leaves of a match: a `keep` group (a string literal, say) stays as
+    it is, so a comment marker inside it is not taken for a comment; the rest goes."""
+    if match.groupdict().get("keep") is not None:
+        return match.group(0)
+    return " "
+
+
+def rule_hits(rule: ContentRule, change: FileChange) -> bool:
+    """Whether a content rule flags this change, as its scope reads the file."""
+    if rule.scope == "keys":
+        return _keys_differ(rule, change.texts)
+    assert rule.pattern is not None  # noqa: S101 - load_config sets it for these scopes
+    pattern = rule.pattern
+    if rule.scope == "file":
+        texts = [text for text in change.texts if text is not None]
+        strip = rule.strip
+        if strip is not None:
+            texts = [strip.sub(_stripped, text) for text in texts]
+        return any(pattern.search(text) for text in texts)
+    lines = (*change.added_lines, *change.removed_lines)
+    return any(pattern.search(line) for line in lines)
+
+
 def raised_marks(
     pr: PullRequest, config: Config, deps: DependencyFacts
 ) -> dict[str, list[str]]:
@@ -702,15 +833,15 @@ def raised_marks(
             if matches(change.path, mark.paths):
                 reasons.append(change.path)
                 continue
-            if mark.name == config.special_mark and change.mode in SPECIAL_MODES:
+            special = {change.mode, change.old_mode} & set(SPECIAL_MODES)
+            if mark.name == config.special_mark and special:
                 reasons.append(f"{change.path} (symlink or submodule)")
                 continue
             ruled = [rule for rule in mark.content if matches(change.path, rule.paths)]
-            lines = (*change.added_lines, *change.removed_lines)
             if ruled and change.binary:
                 # Content the rules cannot read raises the mark: fail closed.
                 reasons.append(f"{change.path} (binary content)")
-            elif any(rule.pattern.search(line) for rule in ruled for line in lines):
+            elif any(rule_hits(rule, change) for rule in ruled):
                 reasons.append(f"{change.path} (content)")
         if mark.name == config.install_script_mark:
             reasons.extend(f"{name} (install script)" for name in deps.runs_code)
@@ -891,23 +1022,20 @@ def read_changes(base: str, head: str, config: Config) -> tuple[FileChange, ...]
     """Every file the PR changes against the merge base, both ends of a move apart."""
     common = ("--no-ext-diff", "--no-textconv", "--no-renames", "-z", base, head)
     # `:old new oldsha newsha S` then the path: the status letter and both modes.
-    raw = _git("diff", "--raw", *common).decode("utf-8").split("\0")
+    raw = _utf8(_git("diff", "--raw", *common)).split("\0")
     letters: dict[str, str] = {}
-    modes: dict[str, str] = {}
+    modes: dict[str, tuple[str, str]] = {}
     for i in range(0, len(raw) - 1, 2):
         fields = raw[i].split()
         if len(fields) < 5:
             continue
         old_mode, new_mode, letter = fields[0].lstrip(":"), fields[1], fields[4][:1]
         letters[raw[i + 1]] = letter
-        modes[raw[i + 1]] = old_mode if letter == "D" else new_mode
-    numstat = _git("diff", "--numstat", *common).decode("utf-8").split("\0")
-    content_paths = [
-        pattern
-        for mark in config.marks
-        for rule in mark.content
-        for pattern in rule.paths
-    ]
+        modes[raw[i + 1]] = (old_mode, new_mode)
+    numstat = _utf8(_git("diff", "--numstat", *common)).split("\0")
+    rules = [rule for mark in config.marks for rule in mark.content]
+    line_paths = [p for rule in rules if rule.scope == "lines" for p in rule.paths]
+    file_paths = [p for rule in rules if rule.scope != "lines" for p in rule.paths]
     changes: list[FileChange] = []
     for entry in numstat:
         if not entry:
@@ -917,8 +1045,12 @@ def read_changes(base: str, head: str, config: Config) -> tuple[FileChange, ...]
         # still has lines, which then count for the size.
         binary = not added.isdigit()
         lines: tuple[tuple[str, ...], tuple[str, ...]] = ((), ())
-        if binary or matches(path, (*config.tests, *content_paths)):
+        if binary or matches(path, (*config.tests, *line_paths)):
             lines = _changed_lines(base, head, path)
+        texts: tuple[str | None, str | None] = (None, None)
+        if matches(path, file_paths):
+            texts = (_blob(base, path), _blob(head, path))
+        old_mode, new_mode = modes.get(path, ("100644", "100644"))
         changes.append(
             FileChange(
                 path=path,
@@ -927,11 +1059,21 @@ def read_changes(base: str, head: str, config: Config) -> tuple[FileChange, ...]
                 deleted=len(lines[1]) if binary else int(deleted),
                 added_lines=lines[0],
                 removed_lines=lines[1],
-                mode=modes.get(path, "100644"),
+                mode=new_mode,
+                old_mode=old_mode,
                 binary=binary,
+                texts=texts,
             )
         )
     return tuple(changes)
+
+
+def _utf8(raw: bytes) -> str:
+    """git's output as text; a path that is not UTF-8 fails the gate, with a reason."""
+    try:
+        return raw.decode("utf-8")
+    except UnicodeDecodeError as error:
+        raise GitError(f"a changed path is not UTF-8 ({error}).") from error
 
 
 def _get(url: str, token: str) -> object:
