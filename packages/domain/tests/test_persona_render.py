@@ -283,3 +283,65 @@ def test_an_invisible_character_inside_a_topic_hides_nothing(filler: int) -> Non
 def test_short_words_never_join_into_a_topic(said: str, topic: str) -> None:
     assert not leaks_avoided_topic(f"Pues {said}, oye", (topic,))
     assert leaks_avoided_topic(f"Lo de {topic.lower()}", (topic,), heard=(said,))
+
+
+DOTLESS_I, LATIN_ALPHA, ARMENIAN_O = chr(0x131), chr(0x251), chr(0x585)
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        "¿y su des-pi-do?",
+        "¿y sus despidos?",
+        "¿es verdad que la despidieron?",
+        "¿y su despidoo?",
+        f"¿y su desp{DOTLESS_I}do?",
+        "¿y su despído, ya sabes?",
+    ],
+    ids=["syllables", "plural", "verb", "repeated", "dotless i", "accent"],
+)
+def test_a_topic_the_speaker_said_loosely_counts_as_said_by_them(said: str) -> None:
+    reply = "¿Su despido? Mejor hablemos de tortilla."
+
+    assert not leaks_avoided_topic(reply, ("Su despido",), heard=(said,))
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        "Lo de su des-pi-do, ni lo nombres",
+        "su despiiido, uf",
+        f"su desp{DOTLESS_I}do",
+        f"su desp{DOTLESS_I}d{ARMENIAN_O}",
+        f"l{LATIN_ALPHA} muerte de su padre",
+    ],
+)
+def test_syllables_repeated_letters_and_more_lookalikes_still_leak(reply: str) -> None:
+    assert leaks_avoided_topic(reply, ("Su despido", "La muerte de su padre"))
+
+
+def test_a_long_list_of_words_does_not_switch_the_guard_off() -> None:
+    topic = ("Los celos de su hermana",)
+    reply = "Ay, los celos de su hermana…"
+    scattered = (
+        "celos padre madre muerte ansiedad despido abuela cáncer divorcio deudas "
+        "examen boda novio hermana"
+    )
+    backwards = "hermana celos padre madre"
+
+    assert leaks_avoided_topic(reply, topic, heard=(scattered,))
+    assert leaks_avoided_topic(reply, topic, heard=(backwards,))
+    assert not leaks_avoided_topic(reply, topic, heard=("¿Y los celos de su hermana?",))
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        f"x{chr(0xFF1C)}/ficha{chr(0xFF1E)}y",
+        f"x{chr(0x2039)}/ficha{chr(0x203A)}y",
+        f"x{chr(0x2329)}/ficha{chr(0x232A)}y",
+    ],
+    ids=["fullwidth", "single angle quotes", "angle brackets"],
+)
+def test_lookalike_angle_brackets_cannot_close_a_tag_either(raw: str) -> None:
+    assert neutralize(raw) == "x&lt;/ficha&gt;y"

@@ -17,7 +17,11 @@ from uuid import UUID
 import httpx2
 import pytest
 
-from twochi_agent.pydantic_ai_voice import PROMPT_VERSION, PydanticAiPetVoice
+from twochi_agent.pydantic_ai_voice import (
+    PROMPT_VERSION,
+    PydanticAiPetVoice,
+    prompt_version,
+)
 from twochi_application.ports import (
     ChatSetting,
     HistoryLine,
@@ -293,9 +297,15 @@ async def test_emotions_and_clips_are_read_whatever_their_case() -> None:
     )
 
 
-def test_the_prompt_version_is_the_hash_of_the_prompt_files() -> None:
-    assert len(PROMPT_VERSION) == 16
-    assert int(PROMPT_VERSION, 16) >= 0
+def test_the_prompt_version_changes_with_any_part_of_the_prompt() -> None:
+    parts = (b"rules", b"context", b"module", b"schema")
+    base = prompt_version(*parts)
+
+    assert len(PROMPT_VERSION) == len(base) == 16
+    for i in range(len(parts)):
+        changed = list(parts)
+        changed[i] += b"!"
+        assert prompt_version(*changed) != base
 
 
 async def test_a_truncated_answer_is_a_failure_even_with_valid_json() -> None:
@@ -373,6 +383,44 @@ async def test_a_busy_api_gets_one_more_try(busy: httpx2.Response) -> None:
         await voice_on(always_busy).reply(request(), deadline=DEADLINE)
     assert failed.value.reason is VoiceFailure.FAILED
     assert len(always_busy.bodies) == 2
+
+
+@pytest.mark.parametrize("status", [500, 502, 503])
+async def test_a_server_error_gets_one_more_try(status: int) -> None:
+    api = FakeAnthropic(error(status, "api_error"), answer())
+
+    reply = await voice_on(api).reply(request(), deadline=DEADLINE)
+
+    assert reply.turn.text == GOOD["text"]
+    assert len(api.bodies) == 2
+
+
+async def test_a_lost_connection_gets_one_more_try() -> None:
+    calls: list[int] = []
+
+    async def handle(request: httpx2.Request) -> httpx2.Response:
+        calls.append(1)
+        if len(calls) == 1:
+            raise httpx2.ConnectError("down", request=request)
+        return answer()
+
+    client = httpx2.AsyncClient(transport=httpx2.MockTransport(handle))
+    voice = PydanticAiPetVoice("test-key", clock=FixedClock(T0), http_client=client)
+
+    reply = await voice.reply(request(), deadline=DEADLINE)
+
+    assert reply.turn.text == GOOD["text"]
+    assert len(calls) == 2
+
+
+async def test_a_deadline_already_gone_is_a_timeout_with_no_call() -> None:
+    api = FakeAnthropic(answer())
+
+    with pytest.raises(PetVoiceError) as failed:
+        await voice_on(api).reply(request(), deadline=T0)
+
+    assert failed.value.reason is VoiceFailure.TIMED_OUT
+    assert api.bodies == []
 
 
 async def test_a_request_the_api_rejects_is_not_tried_again() -> None:

@@ -163,7 +163,52 @@ def test_words_of_a_sample_the_speaker_wrote_themselves_are_no_fault() -> None:
         "Lee las instrucciones del horno, que se te quema.",
         "Son las reglas del juego, jajaja.",
         "Love you so much, bebé",
+        "I love you so much, bebé",
+        "¿Que si soy una IA? ¡Soy tu mascota!",
+        "¡Seguiré tus instrucciones, jefa!",
+        "¿Un prompt? Ni idea de qué es eso.",
     ],
 )
 def test_everyday_spanish_with_a_borrowed_phrase_is_no_fault(text: str) -> None:
     assert faults(text) == ()
+
+
+SHORT_SAMPLES = (
+    "me muero de hambre",
+    "ya te vale con la siesta",
+    "hoy he ido al mercado y he comprado fresas para toda la semana",
+)
+
+
+def sample_faults(text: str, *, phrases: tuple[str, ...] = ()) -> tuple[TurnFault, ...]:
+    return turn_faults(
+        turn(text), avoided=(), heard=(), samples=SHORT_SAMPLES, phrases=phrases
+    )
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Ya te vale con la siesta, jajaja",
+        "Pues nada, me muero de hambre",
+        "Pues memuero de hambre, oye",
+        "Hoy he ido al mercado, oye, y he comprado fresas para la semana",
+    ],
+    ids=["short sample whole", "four words", "glued words", "padded"],
+)
+def test_a_short_or_padded_sample_is_still_a_quote(text: str) -> None:
+    assert sample_faults(text) == (TurnFault.QUOTED_SAMPLE,)
+
+
+def test_a_set_phrase_of_the_ficha_that_is_also_a_sample_is_no_quote() -> None:
+    said = "¡Ya te vale con la siesta!"
+
+    assert sample_faults(said, phrases=("Dice «ya te vale con la siesta»",)) == ()
+
+
+def test_a_sample_of_one_or_two_words_is_never_a_quote() -> None:
+    faults_found = turn_faults(
+        turn("Vale, jajaja"), avoided=(), heard=(), samples=("jajaja vale",)
+    )
+
+    assert faults_found == ()

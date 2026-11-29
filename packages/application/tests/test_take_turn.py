@@ -725,3 +725,33 @@ async def test_a_turn_over_its_latency_budget_is_kept_and_logged(
     ]
     # The log tells the numbers, never what was said.
     assert HELLO.text not in caplog.text
+
+
+def test_a_refusal_sounds_like_any_failure_of_the_voice() -> None:
+    # Its own phrase would tell that the Ficha holds something delicate.
+    assert fallback_turn(FallbackReason.REFUSED) == fallback_turn(
+        FallbackReason.VOICE_FAILED
+    )
+
+
+async def test_what_the_pet_said_before_is_not_what_the_caretaker_said(
+    couples: Couples, db: PostgresDatabase
+) -> None:
+    couple = await couples.create()
+    bruno = couple.actor(couple.bruno)
+    pet = couple.pet_of_alice.id
+    mentions = Turn(Emotion.CALM, Animation.IDLE, "Bien, aunque lo de su despido…")
+    await turn(db, bruno, pet, FakePetVoice(mentions), text="¿Qué tal?")
+    await add_trait(couples, couple, "Su despido", category="sensitive")
+
+    repeats = Turn(Emotion.SAD, Animation.SAD, "Pues su despido, ya sabes")
+    result = await turn(
+        db,
+        bruno,
+        pet,
+        FakePetVoice(repeats),
+        text="¿Y eso?",
+        at=T0 + timedelta(minutes=1),
+    )
+
+    assert result.fallback is FallbackReason.AVOIDED_TOPIC
