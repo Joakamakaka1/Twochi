@@ -28,6 +28,8 @@ Un hueco es un `git worktree` en `.claude/worktrees/slot-N`, en la rama del tick
 
 La carpeta principal es el hueco 0 y es del orquestador. Los huecos se montan hoy a mano; `just slot` los automatiza en TWO-43.
 
+Nota del 29 de noviembre de 2026, decidida por la persona tras el piloto del [ADR 0020](0020-the-agent-team-decides-and-a-gate-it-cannot-change-merges.md). Los agentes de este ADR son, por defecto, subagentes del orquestador (la herramienta `Agent`), cada uno en su hueco; son sesiones solo si la persona quiere verlas. Donde las Consecuencias hablan de la sesión de un hueco, se lee «el developer de ese hueco». La decisión no cambia: un hueco, un agente. Cambia quién lo lanza, porque la app no deja a una sesión lanzar otras sin el clic de la persona.
+
 ### Qué puede ir a la vez
 
 Dos tickets van en paralelo si cumplen las tres condiciones:
