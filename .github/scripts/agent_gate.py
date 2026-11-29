@@ -2,7 +2,7 @@
 
 Generic: every project-specific value (sizes, marks, paths, patterns, owners, section
 names) comes from the `[gate]` table of a TOML file, documented where it lives. The
-workflow runs this script and that file from the base branch, copied out of the tree,
+workflow runs this script and that file from the default branch, out of any tree,
 with the PR's head present only as git objects: nothing from the PR runs, and the PR
 cannot change the rules that judge it.
 
@@ -13,7 +13,7 @@ Checks, each against the merge base of base and head:
 - Marks: paths and changed lines raise marks (for example «sensitive» and «control»);
   each raised mark must be declared next to the size.
 - Approval: with the approval mark, a review APPROVED on the head commit by an owner,
-  whose list comes from the base's config.
+  whose list comes from that trusted config.
 - Existing tests: modifying or deleting an existing test or snapshot, or adding a skip
   or a focus, fails unless the body lists that file.
 - Dependencies: a package new to a lockfile fails unless the body names it, and one
@@ -852,7 +852,7 @@ def escaped(message: str) -> str:
 
 def main(argv: Sequence[str]) -> int:
     parser = argparse.ArgumentParser(prog="agent_gate.py")
-    parser.add_argument("config", type=Path, help="the base branch's TOML with [gate]")
+    parser.add_argument("config", type=Path, help="the trusted TOML with [gate]")
     args = parser.parse_args(argv[1:])
     event = cast(
         "Mapping[str, Any]",

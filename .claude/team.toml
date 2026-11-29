@@ -1,5 +1,5 @@
 # The agent team's configuration for this project (ADR 0020). It is a control: changing
-# it needs the owner's approval (CODEOWNERS), and the gate reads the base branch's copy,
+# it needs the owner's approval (CODEOWNERS), and the gate reads the default branch's copy,
 # so a PR cannot loosen the rules that judge it.
 #
 # Paths are globs on repository paths: `**` crosses folders, `*` and `?` stay inside
@@ -91,7 +91,7 @@ pattern = '\baws_iam_|"iam:'
 
 [gate.approval]
 # With this mark the PR needs a review APPROVED on its head commit by one of these
-# logins. The gate reads them from the base branch.
+# logins. The gate reads them from the default branch.
 mark = "control"
 owners = ["Joakamakaka1"]
 

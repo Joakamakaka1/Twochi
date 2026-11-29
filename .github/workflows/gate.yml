@@ -1,18 +1,19 @@
 # The merge gate (ADR 0020): the PR's body against its diff (agent_gate.py) and its
 # title, sections and red commit (flujo.py), judged by rules a PR cannot change.
 #
-# pull_request_target runs this file as it is on the base branch, never the PR's copy.
-# The rules come from the base too: the scripts and .claude/team.toml are read out of
-# the base commit, and the PR's head enters only as git objects to diff. Nothing from
+# pull_request_target runs this file as it is on the default branch, whatever the PR's
+# base, never the PR's copy. The rules come from there too: the scripts and
+# .claude/team.toml are read out of that commit, and the PR's head enters only as git
+# objects to diff. Nothing from
 # the PR runs, there is no working tree, and the job has no secrets and uses no action.
 #
-# A pull_request_target run's own check belongs to the base commit, so the PR never sees
-# it (the anchoring test in ADR 0020). The verdict is published as the check run `gate`
+# A pull_request_target run's own check belongs to the default branch's commit, not
+# to the PR's (ADR 0020). The verdict is published as the check run `gate`
 # on the PR's head commit with the Checks API; the ruleset requires that check.
 name: gate
 
 on:
-  # Trusted: this runs the base branch's workflow and scripts, and only reads the PR's
+  # Trusted: this runs the default branch's workflow and scripts, and only reads the PR's
   # objects with a read-only token.
   pull_request_target: # zizmor: ignore[dangerous-triggers]
     # `edited` re-judges a new title or body; `labeled` re-judges after an approval,
@@ -26,7 +27,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # Not called `gate`: this job's own check sits on the base commit.
+  # Not called `gate`: this job's own check sits on the default branch's commit.
   judge:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -36,7 +37,7 @@ jobs:
       # Only to create the check run on the PR's head commit.
       checks: write
     env:
-      # The workflow's own commit, the base branch's tip: the rules come from here.
+      # The workflow's own commit, the default branch's tip: the rules come from here.
       RULES_SHA: ${{ github.sha }}
       BASE_SHA: ${{ github.event.pull_request.base.sha }}
       HEAD_SHA: ${{ github.event.pull_request.head.sha }}
