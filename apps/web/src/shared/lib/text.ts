@@ -3,7 +3,8 @@
 // what each use keeps: a message its line breaks, a sample the joiner inside emoji); the
 // variation selectors (but one emoji or text selector right after a base); the combining
 // grapheme joiner; more than MAX_MARKS combining marks on a base, or one with no base;
-// and tag characters, but a whole subdivision flag. The front drops what is hidden, so a
+// tag characters, but a whole subdivision flag; and the unassigned code points no
+// Unicode will ever draw. The front drops what is hidden, so a
 // pasted text never ends in a 422. Something to read is a letter, digit, punctuation mark
 // or symbol other than the fillers that look blank, or a code point this side's Unicode
 // does not know yet, as the API counts it: the two sides may run different Unicodes.
@@ -26,6 +27,18 @@ const codeOf = (character: string) => character.codePointAt(0) ?? 0;
 const isTagSpec = (character: string | undefined) =>
   character !== undefined && codeOf(character) >= 0xe0020 && codeOf(character) <= 0xe007e;
 const isTag = (character: string) => codeOf(character) >= 0xe0000 && codeOf(character) <= 0xe007f;
+// Unassigned code points no Unicode will ever draw: the unassigned default ignorables
+// (U+2065, U+FFF0 to U+FFF8, the rest of U+E0000 to U+E0FFF) and the noncharacters.
+const neverShows = (character: string) => {
+  const code = codeOf(character);
+  return (
+    code === 0x2065 ||
+    (code >= 0xfff0 && code <= 0xfff8) ||
+    (code >= 0xe0000 && code <= 0xe0fff) ||
+    (code >= 0xfdd0 && code <= 0xfdef) ||
+    (code & 0xfffe) === 0xfffe
+  );
+};
 const isVariationSelector = (character: string) => {
   const code = codeOf(character);
   return (code >= 0xfe00 && code <= 0xfe0f) || (code >= 0xe0100 && code <= 0xe01ef);
@@ -60,7 +73,12 @@ export function dropInvisible(text: string, keep = ""): string {
       if (after !== "base") continue;
       kept.push(character);
       after = "selector";
-    } else if (isVariationSelector(character) || character === GRAPHEME_JOINER || HIDDEN.test(character)) {
+    } else if (
+      isVariationSelector(character) ||
+      character === GRAPHEME_JOINER ||
+      neverShows(character) ||
+      HIDDEN.test(character)
+    ) {
       continue;
     } else if (MARK.test(character)) {
       if (after === "start" || after === "other" || marks === MAX_MARKS) continue;

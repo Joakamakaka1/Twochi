@@ -8,13 +8,15 @@ Each is trimmed, holds nothing hidden and has something to read. Hidden are:
 - the variation selectors, but one emoji or text selector (U+FE0F, U+FE0E) right after
   a base, as emoji need it; the combining grapheme joiner (U+034F);
 - more than MAX_MARKS combining marks on one base, or a mark with no base;
-- tag characters, but a whole subdivision flag: U+1F3F4, its tags and the cancel tag.
+- tag characters, but a whole subdivision flag: U+1F3F4, its tags and the cancel tag;
+- unassigned code points that no Unicode will ever draw: the unassigned default
+  ignorables and the noncharacters.
 
 Something to read is a letter, a digit, a punctuation mark or a symbol other than the
-fillers that look blank, or a code point this side's Unicode does not know yet (Cn): the
-browser may run a newer Unicode than Python, and the front counts it the same, so an
-emoji newer than ours is text on both sides. The front applies the same rule before
-sending, dropping what it would refuse (shared/lib/text.ts).
+fillers that look blank, or any other code point this side's Unicode does not know yet
+(Cn): the browser may run a newer Unicode than Python, and the front counts it the same,
+so an emoji newer than ours is text on both sides. The front applies the same rule
+before sending, dropping what it would refuse (shared/lib/text.ts).
 """
 
 import unicodedata
@@ -44,6 +46,20 @@ def _is_tag_spec(character: str) -> bool:
 
 def _is_tag(character: str) -> bool:
     return 0xE0000 <= ord(character) <= 0xE007F
+
+
+def _never_shows(character: str) -> bool:
+    """Unassigned code points no Unicode will ever draw: the unassigned default
+    ignorables (U+2065, U+FFF0 to U+FFF8, the rest of U+E0000 to U+E0FFF) and the
+    noncharacters (U+FDD0 to U+FDEF and the last two of every plane)."""
+    code = ord(character)
+    return (
+        code == 0x2065
+        or 0xFFF0 <= code <= 0xFFF8
+        or 0xE0000 <= code <= 0xE0FFF
+        or 0xFDD0 <= code <= 0xFDEF
+        or code & 0xFFFE == 0xFFFE
+    )
 
 
 def _is_variation_selector(character: str) -> bool:
@@ -79,6 +95,8 @@ def hidden_in(text: str, keep: str = "") -> str | None:
             after = "selector"
         elif _is_variation_selector(character) or character == _GRAPHEME_JOINER:
             return "a variation selector"
+        elif _never_shows(character):
+            return "code points that never show"
         elif category in _HIDDEN:
             return "invisible characters"
         elif category in _MARKS:

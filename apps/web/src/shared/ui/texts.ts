@@ -66,8 +66,7 @@ export const texts = {
     // Style samples (GLOSSARY.md, «Muestra de estilo»): only their author sees them.
     samples: {
       title: "Cómo escribes",
-      // Only true with the voice's guard against quoting them (TWO-65, right after this).
-      hint: "Pega mensajes reales y cortos tuyos, tal como los escribes. Solo los ves tú; tu mascota los usa para imitar cómo escribes, nunca los repite.",
+      hint: "Pega mensajes reales y cortos tuyos, tal como los escribes. Solo los ves tú; tu mascota los usa para imitar cómo escribes, no para citarlos.",
       empty: "Aún no has pegado ninguna muestra.",
       label: "Mensaje",
       count: (count: number, max: number) => `${String(count)} de ${String(max)} muestras`,
