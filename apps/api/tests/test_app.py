@@ -1705,6 +1705,13 @@ INVISIBLE = pytest.mark.parametrize(
         "\u2800",
         "\U0001f3f4\U000e0067\U000e0062",
         "a\U000e0067\U000e007f",
+        "\u2065",
+        "\ufff0\ufff8",
+        "a" + "\U000e0080" * 10,
+        "a\U000e01f0b",
+        "\uffff",
+        "a\ufdd0b",
+        "a\U0001fffeb",
     ],
     ids=[
         "word-joiner",
@@ -1726,6 +1733,13 @@ INVISIBLE = pytest.mark.parametrize(
         "braille-blank",
         "a-flag-cut-short",
         "tags-without-a-flag",
+        "unassigned-ignorable",
+        "unassigned-specials",
+        "unassigned-tags",
+        "unassigned-past-the-selectors",
+        "noncharacter",
+        "noncharacter-in-arabic-forms",
+        "noncharacter-of-a-plane",
     ],
 )
 

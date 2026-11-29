@@ -52,3 +52,14 @@ describe("hasSomethingToRead", () => {
     expect(hasSomethingToRead("\u{3fffd}")).toBe(true);
   });
 });
+
+describe("unassigned code points that never show", () => {
+  it("drops the unassigned ignorables and the noncharacters, which nothing will ever draw", () => {
+    expect(dropInvisible("a\u2065\ufff0\u{e0080}\u{e01f0}\uffff\ufdd0\u{1fffe}b")).toBe("ab");
+    expect(hasSomethingToRead(dropInvisible("\u2065\ufff8\u{e0080}"))).toBe(false);
+  });
+
+  it("still counts the other unassigned code points as text", () => {
+    expect(dropInvisible("\u{3fffd}")).toBe("\u{3fffd}");
+  });
+});

@@ -490,7 +490,7 @@ describe("styleSamplesSection", () => {
     expect(styleSamplesSection(ALICES)).toEqual({
       add: { petId: ALI },
       samples: ALICES.style_samples,
-      hint: "Pega mensajes reales y cortos tuyos, tal como los escribes. Solo los ves tú; tu mascota los usa para imitar cómo escribes, nunca los repite.",
+      hint: "Pega mensajes reales y cortos tuyos, tal como los escribes. Solo los ves tú; tu mascota los usa para imitar cómo escribes, no para citarlos.",
       count: "2 de 20 muestras",
       full: null,
       maxLength: 300,
