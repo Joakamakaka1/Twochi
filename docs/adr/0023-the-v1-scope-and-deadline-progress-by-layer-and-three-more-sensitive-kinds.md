@@ -24,6 +24,7 @@ Queda fuera:
 
 - El vínculo de pareja: recados, regalos, visitas, quiz, diario y álbum.
 - La tienda y la economía.
+- La progresión: niveles, experiencia y logros.
 - Los minijuegos.
 - La ropa y los accesorios.
 - Las animaciones reales con los `.glb`: sigue la figura procedural.
