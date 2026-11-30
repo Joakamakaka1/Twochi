@@ -3,12 +3,16 @@
 pytest, coverage and import-linter read other files before pyproject.toml, ruff a
 ruff.toml in any folder, and so on: a file a PR adds by one of those names changes
 what the check runs. The `control` mark of .claude/team.toml, which another test keeps
-equal to .github/CODEOWNERS, has to name every one of them. The Python names come from
-the installed libraries, so an upgrade that adds one fails here; the rest are binaries
-or JavaScript bundles, read from the versions in uv.lock and pnpm-lock.yaml.
+equal to .github/CODEOWNERS, has to name every one of them, and the files that change
+what a check sees without configuring it (a virtual environment's marker, a stub,
+bytecode). pytest's, coverage's and import-linter's names come from the installed
+libraries, so an upgrade that adds one fails here. The rest are written out, read from
+the binaries and bundles at the versions in the comments: a tool upgrade means reading
+them again.
 """
 
 import re
+import tomllib
 from collections.abc import Callable, Iterable
 from pathlib import Path
 
@@ -29,6 +33,9 @@ FOLDERS = ("", "apps/web/", "packages/domain/src/")
 
 # Controls by path at the root only; in any other folder the gate compares these keys.
 BY_CONTENT = {"pyproject.toml": {"tool"}, "package.json": {"pnpm", "postcss"}}
+
+# Names that a tool reads at the root only, as the list does.
+AT_ROOT = {"typings/twochi_domain/errors.py"}
 
 _JS = (".js", ".mjs", ".cjs", ".ts", ".mts", ".cts")
 
@@ -60,10 +67,35 @@ TOOLS: dict[str, Callable[[], Iterable[str]]] = {
     "import-linter": _import_linter,
     # ruff 0.17.5, in every folder.
     "ruff": lambda: ("ruff.toml", ".ruff.toml", "pyproject.toml"),
-    # pyright 1.1.414.
-    "pyright": lambda: ("pyrightconfig.json", "pyproject.toml"),
-    # The site module imports them from any folder on sys.path.
-    "python": lambda: ("sitecustomize.py", "usercustomize.py"),
+    # pyright 1.1.414, and the stubs it checks against: next to a module, or in
+    # typings/, its default stubPath.
+    "pyright": lambda: (
+        "pyrightconfig.json",
+        "pyproject.toml",
+        "care.pyi",
+        "typings/twochi_domain/errors.pyi",
+        "typings/twochi_domain/errors.py",
+    ),
+    # A folder that looks like a virtual environment: pytest 9.2.0 (_in_venv) and
+    # pyright's SourceEnumerator skip it whole.
+    "virtualenv": lambda: (
+        "pyvenv.cfg",
+        "conda-meta/history",
+        "bin/activate",
+        "Scripts/activate",
+    ),
+    # The site module imports them from any folder on sys.path, as a module, a
+    # package or bytecode alone; and bytecode whose hash goes unchecked runs instead
+    # of its source.
+    "python": lambda: (
+        "sitecustomize.py",
+        "sitecustomize.pyc",
+        "sitecustomize/__init__.py",
+        "usercustomize.py",
+        "usercustomize.pyc",
+        "usercustomize/__init__.py",
+        "__pycache__/care.cpython-314.pyc",
+    ),
     # ESLint 10.15.0: config-loader.js, and suppressions-service.js, which the CLI
     # applies whenever the file exists.
     "eslint": lambda: (
@@ -106,9 +138,10 @@ def _uncontrolled(name: str, config: Config) -> list[str]:
     """The paths by `name` that would not raise the approval mark."""
     control = next(mark for mark in config.marks if mark.name == config.approval_mark)
     if name not in BY_CONTENT:
+        folders = ("",) if name in AT_ROOT else FOLDERS
         return [
             path
-            for path in (f"{f}{name}" for f in FOLDERS)
+            for path in (f"{f}{name}" for f in folders)
             if not matches(path, control.paths)
         ]
     nested = f"{FOLDERS[-1]}{name}"
@@ -154,3 +187,9 @@ def test_the_recipes_name_the_configuration_of_every_python_check() -> None:
         assert f" {PINS[tool]} " in f" {args} ", (tool, args)
         if "--cov" in args.split():
             assert "--cov-config=pyproject.toml" in args.split(), args
+
+
+def test_ruff_sees_the_files_a_gitignore_would_hide() -> None:
+    """ruff skips what a .gitignore or .ignore in any folder lists, versioned or not."""
+    pyproject = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    assert pyproject["tool"]["ruff"]["respect-gitignore"] is False
