@@ -14,6 +14,7 @@ them again.
 import re
 import tomllib
 from collections.abc import Callable, Iterable
+from importlib.metadata import entry_points
 from pathlib import Path
 
 import pytest
@@ -76,8 +77,9 @@ TOOLS: dict[str, Callable[[], Iterable[str]]] = {
         "typings/twochi_domain/errors.pyi",
         "typings/twochi_domain/errors.py",
     ),
-    # A folder that looks like a virtual environment: pytest 9.2.0 (_in_venv) and
-    # pyright's SourceEnumerator skip it whole.
+    # A folder that looks like a virtual environment: pytest 9.2.0 (_in_venv) skips
+    # one with pyvenv.cfg or conda-meta/history, pyright's SourceEnumerator one with
+    # any of the four.
     "virtualenv": lambda: (
         "pyvenv.cfg",
         "conda-meta/history",
@@ -95,6 +97,36 @@ TOOLS: dict[str, Callable[[], Iterable[str]]] = {
         "usercustomize.pyc",
         "usercustomize/__init__.py",
         "__pycache__/care.cpython-314.pyc",
+    ),
+    # A distribution's metadata in a src/ folder, which is on sys.path: its
+    # entry_points.txt registers a pytest plugin, or a hypothesis one.
+    "entry-points": lambda: (
+        "zz_care-1.0.dist-info/entry_points.txt",
+        "zz_care-1.0.dist-info/METADATA",
+        "zz_care.egg-info/entry_points.txt",
+    ),
+    # mise 2026.9.18, which reads the folder each script runs in: pnpm runs the
+    # front's scripts in their package.
+    "mise": lambda: (
+        "mise.toml",
+        "mise.local.toml",
+        "mise.test.toml",
+        ".mise.toml",
+        ".mise.local.toml",
+        ".mise.test.toml",
+        "mise/config.toml",
+        "mise/conf.d/extra.toml",
+        ".mise/config.toml",
+        ".mise/conf.d/extra.toml",
+        ".config/mise.toml",
+        ".config/mise.local.toml",
+        ".config/mise/config.toml",
+        ".config/mise/conf.d/extra.toml",
+        ".tool-versions",
+        "miserc.toml",
+        ".miserc.toml",
+        ".miserc.local.toml",
+        ".config/miserc.toml",
     ),
     # ESLint 10.15.0: config-loader.js, and suppressions-service.js, which the CLI
     # applies whenever the file exists.
@@ -173,14 +205,14 @@ PINS = {
     "ruff": "--config pyproject.toml",
     "pyright": "--project pyproject.toml",
     "lint-imports": "--config pyproject.toml",
-    "pytest": "-c pyproject.toml",
+    "pytest": "-c pyproject.toml --disable-plugin-autoload",
 }
 
 
 def test_the_recipes_name_the_configuration_of_every_python_check() -> None:
     justfile = (ROOT / "justfile").read_text(encoding="utf-8")
     runs = re.findall(
-        r"(?m)^\s+uv run --locked (ruff|pyright|lint-imports|pytest)\b(.*)$", justfile
+        r"(?m)uv run --locked (ruff|pyright|lint-imports|pytest)\b(.*)$", justfile
     )
     assert {tool for tool, _ in runs} == set(PINS)
     for tool, args in runs:
@@ -189,7 +221,30 @@ def test_the_recipes_name_the_configuration_of_every_python_check() -> None:
             assert "--cov-config=pyproject.toml" in args.split(), args
 
 
-def test_ruff_sees_the_files_a_gitignore_would_hide() -> None:
-    """ruff skips what a .gitignore or .ignore in any folder lists, versioned or not."""
+def test_pytest_loads_by_name_only_the_plugins_the_lockfile_installs() -> None:
+    """Without autoload, a dist-info a PR adds cannot bring a plugin in (TWO-97)."""
+    justfile = (ROOT / "justfile").read_text(encoding="utf-8")
+    installed = {point.name for point in entry_points(group="pytest11")}
+    runs = re.findall(r"(?m)uv run --locked pytest\b(.*)$", justfile)
+    assert runs
+    for args in runs:
+        words = args.split()
+        named = {words[at + 1] for at, word in enumerate(words[:-1]) if word == "-p"}
+        assert named == installed, args
+
+
+def test_ruff_gets_by_name_what_git_tracks_or_would_add() -> None:
+    """A path ruff gets by name passes no exclude, .gitignore or folder that ruff's
+    defaults skip, and git's list leaves out other branches' worktrees in
+    .claude/worktrees, which git ignores (TWO-97)."""
+    justfile = (ROOT / "justfile").read_text(encoding="utf-8")
+    assert re.search(
+        r"(?m)^python_files := .*git ls-files -z -co --exclude-standard -- "
+        r"'\*\.py' '\*\.pyi'",
+        justfile,
+    )
+    prefixes = re.findall(r"(?m)^\s+(.*)uv run --locked ruff\b", justfile)
+    assert prefixes
+    assert set(prefixes) == {"{{python_files}} | xargs -0 -r "}, prefixes
     pyproject = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
-    assert pyproject["tool"]["ruff"]["respect-gitignore"] is False
+    assert "respect-gitignore" not in pyproject["tool"]["ruff"]
