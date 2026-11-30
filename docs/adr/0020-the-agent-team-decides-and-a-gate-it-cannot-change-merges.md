@@ -104,6 +104,12 @@ La puerta se llevó a una plantilla genérica del plugin del equipo, y su revisi
 
 Ahora `gate.yml` tiene tres jobs, como la plantilla: `judge` pone `gate` en `pending` y ejecuta `agent_gate.py`; `flujo` ejecuta `flujo.py` con un token de solo lectura; y `verdict` publica el veredicto sin ejecutar ningún fichero del repositorio. Solo `judge` y `verdict` pueden escribir estados. El resto de esta decisión no cambia: el contexto sigue siendo `gate`, lo firma GitHub Actions y ningún job se llama `gate`. Donde arriba dice «el job», se lee «el run».
 
+### Nota del 30 de noviembre de 2026: cada check fija su configuración (TWO-97)
+
+Una auditoría encontró que la lista de controles era un subconjunto de los ficheros que leen los checks. pytest 9.2.0, coverage 7.17.3 e import-linter 2.16 leen `.pytest.toml`, `.coveragerc.toml` y `.importlinter` antes que `pyproject.toml`, y ninguno estaba en la lista: un PR trivial podía añadir un `.pytest.toml` que saltara el test de RLS y quitara la cobertura, y la puerta no levantaba ninguna marca.
+
+Se cierra por dos lados. Las recetas nombran el fichero de cada check de Python (`pytest -c`, `--cov-config`, `lint-imports --config`, `ruff --config`, `pyright --project`), así que un fichero nuevo no gana precedencia aunque falte en la lista. Y la lista nombra todos los ficheros que lee cada herramienta de los checks, sacados de su versión instalada, más `sitecustomize.py` y `usercustomize.py`, que Python importa desde cualquier carpeta de `sys.path`. `.github/scripts/test_control_paths.py` falla si falta uno. La decisión no cambia: la frontera sigue siendo la lista de controles por ruta.
+
 ## Consecuencias
 
 - Orden de seguridad: primero la identidad del agente, la puerta desde la rama base, `CODEOWNERS` y el ruleset, probados con un PR que toca un control y no se puede fusionar sin la persona. Solo después se retiran sus aprobaciones fuera de la lista de controles.

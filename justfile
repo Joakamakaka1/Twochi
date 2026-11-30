@@ -26,12 +26,15 @@ check-db:
 
 # Python: format, lint, types, import contracts and tests with the domain coverage gate.
 # Use-case, data and API tests run against local Supabase: start it with `just up`.
+# Each tool gets its configuration file by name (TWO-97): pytest, coverage and
+# import-linter read other files before pyproject.toml, ruff a ruff.toml in any folder
+# and pyright a pyrightconfig.json, so a file a PR adds cannot take its place.
 check-py:
-    uv run --locked ruff format --check .
-    uv run --locked ruff check .
-    uv run --locked pyright
-    uv run --locked lint-imports
-    uv run --locked pytest --cov
+    uv run --locked ruff format --check --config pyproject.toml .
+    uv run --locked ruff check --config pyproject.toml .
+    uv run --locked pyright --project pyproject.toml
+    uv run --locked lint-imports --config pyproject.toml
+    uv run --locked pytest -c pyproject.toml --cov --cov-config=pyproject.toml
 
 # Dump the local database as the daily job does (pinned image, as twochi_backup), check
 # what data.sql leaves out, rebuild without the seed, restore as postgres and compare the
@@ -106,15 +109,15 @@ bootstrap-plan:
 bootstrap-verify:
     uv run --locked python scripts/bootstrap_verify.py
 
-# Format and autofix.
+# Format and autofix, with check-py's configuration.
 fmt:
-    uv run --locked ruff format .
-    uv run --locked ruff check --fix .
+    uv run --locked ruff format --config pyproject.toml .
+    uv run --locked ruff check --fix --config pyproject.toml .
     pnpm -r --if-present run lint --fix
 
-# Run the Python and front tests.
+# Run the Python and front tests, with check-py's configuration.
 test:
-    uv run --locked pytest
+    uv run --locked pytest -c pyproject.toml
     pnpm -r --if-present run test
 
 # Start local Supabase (needs Docker). Twochi uses ports 553xx, apart from other projects.

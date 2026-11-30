@@ -23,32 +23,47 @@
 /.config/mise/ @Joakamakaka1
 /.tool-versions @Joakamakaka1
 /.python-version @Joakamakaka1
+/.python-versions @Joakamakaka1
 /.pre-commit-config.yaml @Joakamakaka1
 
 # Python: packaging, the supply-chain cooldown, lint, types, tests and coverage.
+# Every file name each tool reads (TWO-97).
 /pyproject.toml @Joakamakaka1
 /uv.toml @Joakamakaka1
 **/conftest.py @Joakamakaka1
+**/pytest.toml @Joakamakaka1
+**/.pytest.toml @Joakamakaka1
 **/pytest.ini @Joakamakaka1
 **/.pytest.ini @Joakamakaka1
-**/pytest.toml @Joakamakaka1
 **/tox.ini @Joakamakaka1
 **/setup.cfg @Joakamakaka1
+**/.coveragerc @Joakamakaka1
+**/.coveragerc.toml @Joakamakaka1
+**/.importlinter @Joakamakaka1
 **/ruff.toml @Joakamakaka1
 **/.ruff.toml @Joakamakaka1
 **/pyrightconfig.json @Joakamakaka1
-**/.coveragerc @Joakamakaka1
+# Imported at startup from any folder on sys.path.
+**/sitecustomize.py @Joakamakaka1
+**/usercustomize.py @Joakamakaka1
 
-# Front: the package manager, lint, types and tests.
+# Front: the package manager, lint, types and tests; every file name each tool reads.
 /package.json @Joakamakaka1
-/pnpm-workspace.yaml @Joakamakaka1
-/.npmrc @Joakamakaka1
-/.pnpmfile.* @Joakamakaka1
+**/pnpm-workspace.yaml @Joakamakaka1
+**/.npmrc @Joakamakaka1
+**/.pnpmfile.* @Joakamakaka1
 **/eslint.config.* @Joakamakaka1
+**/eslint-suppressions.json @Joakamakaka1
 **/vite.config.* @Joakamakaka1
 **/vitest.config.* @Joakamakaka1
 **/vitest.workspace.* @Joakamakaka1
+**/postcss.config.* @Joakamakaka1
+**/.postcssrc @Joakamakaka1
+**/.postcssrc.* @Joakamakaka1
+**/.env @Joakamakaka1
+**/.env.* @Joakamakaka1
 **/tsconfig*.json @Joakamakaka1
+**/jsconfig.json @Joakamakaka1
 
 # The local checks and the modules they and the tests' fixtures import.
 /scripts/push_guard.py @Joakamakaka1
