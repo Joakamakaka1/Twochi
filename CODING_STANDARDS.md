@@ -48,6 +48,7 @@ Destilado de [Arquitectura y convenciones](docs/arquitectura/arquitectura-y-conv
 - Los tests pasan por la costura pública: caso de uso o función del motor, nunca un detalle interno. [→](docs/arquitectura/arquitectura-y-convenciones.md#tests)
 - Los logs nunca llevan el texto de un mensaje, de una memoria o de la ficha. [→](docs/arquitectura/arquitectura-y-convenciones.md#convenciones-de-python)
 - Comentarios y docstrings solo donde explican un porqué. [→](docs/arquitectura/arquitectura-y-convenciones.md#convenciones-de-python)
+- Ningún dato real de la pareja en tests, fixtures, ejemplos, casos de evals, logs de CI, issues ni PR: se usa la pareja inventada. El repositorio es público y su historial no se limpia. [→](docs/adr/0023-the-v1-scope-and-deadline-progress-by-layer-and-three-more-sensitive-kinds.md)
 
 ## Roles de la base
 
