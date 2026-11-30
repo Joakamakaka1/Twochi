@@ -1,16 +1,43 @@
-# The agent team's configuration for this project (ADR 0020). It is a control: changing
-# it needs the owner's approval (CODEOWNERS), and the gate reads the default branch's copy,
-# so a PR cannot loosen the rules that judge it.
+# The agent's configuration for this project (ADRs 0020 and 0021). It is a control: the
+# gate reads the default branch's copy, so a PR cannot loosen the rules that judge it.
+# Since ADR 0021 nobody approves a PR on GitHub: the orchestrator reviews it, and for
+# what is sensitive it tells the owner in the chat first.
 #
 # Paths are globs on repository paths: `**` crosses folders, `*` and `?` stay inside
 # one, and the whole path must match. Patterns are Python regular expressions.
+
+[project]
+# The one command that must pass before a PR (tests, linters, scans).
+verify = "just check"
+# Where the tracker is described.
+tracker = "docs/agents/issue-tracker.md"
+# The branch PRs go into.
+default_branch = "main"
+# The web app has a UI to check by hand, and how to start it.
+ui = true
+ui_start = "pnpm --filter @twochi/web dev"
+
+[team]
+# Default and maximum developers working at the same time (docs/agents/issue-tracker.md:
+# up to three, one slot each).
+parallel_default = 2
+parallel_max = 3
+# Escalations to the top model per epic without asking the owner.
+top_model_escalations_per_epic = 2
+# Model ladder (ADR 0020): what the orchestrator uses for subagents. A deviation is
+# recorded with its reason.
+search_model = "haiku"
+developer_model = "sonnet"
+orchestrator_model = "opus"
+top_model = "fable"
+effort = "high"
 
 # --- [gate]: .github/scripts/agent_gate.py, run by .github/workflows/gate.yml ----------
 #
 # What a PR into the default branch declares in its body against what its diff does.
 # Every check compares the head with the merge base of the base branch. Bots skip the
-# size and dependency declarations only; marks, the owner's approval and the existing
-# tests apply to them as to anyone.
+# size and dependency declarations only; marks and the existing tests apply to them as
+# to anyone.
 
 [gate]
 # PR authors that write no size or dependency declarations, while every commit of the
@@ -60,9 +87,11 @@ paths = [
 
 [[gate.marks]]
 name = "control"
-# The list of controls (ADR 0020). Keep it in step with .github/CODEOWNERS, which makes
-# GitHub ask for the owner's review on the same paths. It names the files that configure
-# a check and every file that can override them: the tools read more than one.
+# The list of controls (ADR 0020). Since ADR 0021 it asks for no approval: the mark is
+# the signal for the orchestrator to look at whether the change is sensitive (money,
+# credentials, permissions, irreversible real data) and warn the owner in the chat. It
+# names the files that configure a check and every file that can override them: the
+# tools read more than one.
 paths = [
   # CI, the agent's configuration and instructions.
   ".github/**",
@@ -201,10 +230,19 @@ paths = [
 ]
 pattern = '@ts-nocheck|eslint-disable(?!-next-line|-line)|/\*\s*eslint(-env)?\s'
 
+# The mark the gate asks an approval for (ADR 0021). The gate cannot work without one,
+# so this one has no paths and no content rules: no diff ever raises it, and no PR waits
+# for a review on GitHub. «control» and «delicado» stay and are declared as before.
+[[gate.marks]]
+name = "aprobacion"
+paths = []
+
 [gate.approval]
-# With this mark the PR needs a review APPROVED on its head commit by one of these
-# logins. The gate reads them from the default branch.
-mark = "control"
+# With this mark the PR would need a review APPROVED on its head commit by one of these
+# logins. Nothing raises it (see above), so nobody is asked; to ask for approvals again,
+# point `mark` at «control» (ADR 0021, «Cómo se deshace»). The gate reads them from the
+# default branch.
+mark = "aprobacion"
 owners = ["Joakamakaka1"]
 
 [gate.tests]

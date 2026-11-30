@@ -27,7 +27,7 @@ Ningún valor secreto se muestra, se escribe en disco ni pasa por un argumento: 
 | Proyectos `twochi-dev`, `twochi-prod` y `twochi-ci-pr` | Bitwarden Secrets Manager | sus machine accounts |
 | Machine account `agente-dev` (lee solo `twochi-dev`) | su token, en tu bóveda personal | Claude Code con `bws run` en tu equipo |
 | Machine account `ci-pr` (lee solo `twochi-ci-pr`) | secreto de repositorio `BWS_CI_PR_TOKEN` | los jobs sin entorno, como los de los PR |
-| Machine account `ci-prod` (lee solo `twochi-prod`) | secreto `BWS_CI_PROD_TOKEN` del entorno `prod` | los jobs de `prod`, tras tu aprobación |
+| Machine account `ci-prod` (lee solo `twochi-prod`) | secreto `BWS_CI_PROD_TOKEN` del entorno `prod` | los jobs de `prod`, que ya no esperan tu aprobación ([ADR 0021](../adr/0021-the-orchestrator-merges-everything-and-what-is-sensitive-waits-in-the-chat.md)) |
 | `AWS_BACKUP_ROLE_ARN` y `BACKUPS_BUCKET` | entorno `backup` | el volcado ([ADR 0011](../adr/0011-backup-role-create-only.md)) |
 | `BACKUP_DB_PASSWORD` | `twochi-prod` y entorno `backup` | el volcado ([ADR 0012](../adr/0012-dump-with-read-only-role.md)) |
 | `SUPABASE_POOLER_HOST` | variable de repositorio | el volcado |
@@ -48,7 +48,7 @@ Los dos tokens de CI tienen nombres distintos a propósito. Con el mismo nombre,
 
 ## Comprobar sin leer valores
 
-`check-secrets` es un workflow manual con un job por ámbito: repositorio, `prod` y `backup`. Comprueba que cada secreto llega al job, no está vacío y, si tiene forma fija (un ARN, un bucket o un host), que la cumple. El log solo dice el nombre y si está bien. El job de `prod` espera tu aprobación y no crea un despliegue (`deployment: false`), así que no cambia el historial que lee `deploy.yml`. Se lanza al final del asistente, o a mano tras una rotación:
+`check-secrets` es un workflow manual con un job por ámbito: repositorio, `prod` y `backup`. Comprueba que cada secreto llega al job, no está vacío y, si tiene forma fija (un ARN, un bucket o un host), que la cumple. El log solo dice el nombre y si está bien. El job de `prod` ya no espera tu aprobación (ADR 0021) y no crea un despliegue (`deployment: false`), así que no cambia el historial que lee `deploy.yml`. Se lanza al final del asistente, o a mano tras una rotación:
 
 ```powershell
 gh workflow run check-secrets.yml --repo Joakamakaka1/Twochi --ref main

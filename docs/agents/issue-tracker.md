@@ -30,18 +30,18 @@ El detalle y su prueba están en el [ADR 0013](../adr/0013-parallel-tickets-one-
 
 ## Quién fusiona
 
-Decidido en el [ADR 0014](../adr/0014-game-first-care-is-v1-and-the-ai-merges.md) y cambiado por el [ADR 0020](../adr/0020-the-agent-team-decides-and-a-gate-it-cannot-change-merges.md).
+Decidido en el [ADR 0014](../adr/0014-game-first-care-is-v1-and-the-ai-merges.md) y cambiado por el [ADR 0020](../adr/0020-the-agent-team-decides-and-a-gate-it-cannot-change-merges.md) y el [ADR 0021](../adr/0021-the-orchestrator-merges-everything-and-what-is-sensitive-waits-in-the-chat.md).
 
 - El developer empuja su rama, abre su PR y activa su Auto-fix. Lo anota en «Decisiones» del PR y no pide el visto bueno de la persona.
-- Fusiona el orquestador con `agent_merge.py` del plugin del equipo: squash, como la GitHub App del agente. Solo en un repositorio con `.claude/team.toml`, y cuando `ci-ok` y `gate` están en verde, `just check` en local sobre la rama con `main` dentro, la revisión de su tamaño sin hallazgos altos ni medios abiertos y, si el cambio se ve, la comprobación en el navegador.
-- Espera a la persona todo PR que toca la lista de controles de `.github/CODEOWNERS`, y solo esos: el ruleset exige su revisión. Fuera de esa lista no se le pide aprobar.
+- Fusiona el orquestador, y solo él, con `agent_merge.py` del plugin del equipo: squash, como la GitHub App del agente. Solo en un repositorio con `.claude/team.toml`, y cuando `ci-ok` y `gate` están en verde, `just check` en local sobre la rama con `main` dentro, la revisión de su tamaño sin hallazgos altos ni medios abiertos y, si el cambio se ve, la comprobación en el navegador.
+- Ningún PR espera una aprobación en GitHub. Lo sensible espera el OK de la persona en el chat, antes de fusionar o de ejecutar nada: la regla, con los cuatro tipos de lo sensible, está en el [ADR 0021](../adr/0021-the-orchestrator-merges-everything-and-what-is-sensitive-waits-in-the-chat.md) («La regla»). Las marcas «control» y «delicado» son la señal para que el orquestador mire si el cambio lo es.
 - Siempre squash, de uno en uno, sin auto-merge, sin `--admin` y sin la API.
-- La App no tiene el permiso Workflows: los PR que tocan `.github/workflows/` los empuja la persona.
-- La sesión de `gh` del dueño se cierra en la máquina de los agentes. La persona administra el repositorio, el ruleset y sus aprobaciones desde la web.
+- La App tiene el permiso Workflows: el developer empuja también los PR que tocan `.github/workflows/`.
+- La sesión de `gh` del dueño se cierra en la máquina de los agentes. La persona administra el repositorio y el ruleset desde la web.
 
 ### La puerta de fusión
 
-Es la puerta del [ADR 0020](../adr/0020-the-agent-team-decides-and-a-gate-it-cannot-change-merges.md), que no puede cambiar el PR que juzga:
+Es la puerta del [ADR 0020](../adr/0020-the-agent-team-decides-and-a-gate-it-cannot-change-merges.md), que no puede cambiar el PR que juzga. Desde el [ADR 0021](../adr/0021-the-orchestrator-merges-everything-and-what-is-sensitive-waits-in-the-chat.md) ya no exige la revisión de la persona; el resto no cambia:
 
 - `gate.yml` corre con `pull_request_target`, así que GitHub ejecuta el workflow de `main`, la rama por defecto, y nunca el del PR. Solo juzga los PR que van a `main`: su veredicto es el estado de commit `gate` sobre el último commit del PR, que va por commit, y un PR del mismo head hacia otra rama no puede pintarlo de verde. Un PR apilado queda sin `gate` hasta que se reapunta a `main`. Toma de `main` `agent_gate.py`, `flujo.py` y `.claude/team.toml`, y trae del PR solo los objetos de git: no ejecuta nada suyo ni lo saca en un árbol de trabajo. Corre sin secretos, sin acciones y con el Python del runner aislado (`-I`).
 - Son tres jobs, cada uno en su runner, para que lo que corre uno no toque al siguiente:
@@ -52,12 +52,12 @@ Es la puerta del [ADR 0020](../adr/0020-the-agent-team-decides-and-a-gate-it-can
 - Juzga el cuerpo del PR frente a su diff con la base común:
   - **Tamaño:** lo recalcula sin lockfiles ni generados y falla si supera el declarado en «Tamaño».
   - **Marcas:** «delicado» y «control» salen de las rutas y del contenido; cada marca que salga tiene que estar declarada junto al tamaño. Las migraciones y `infra/` son «control» por ruta: SQL y HCL esquivan cualquier patrón. «Control» por contenido: los `scripts` de un `package.json` y, en un `pyproject.toml`, las tablas `[tool]`, los entry points y el `build-system`, comparados ya analizados; las supresiones de fichero entero; un symlink o un submódulo; y contenido binario donde hay una regla de contenido. Una ruta con caracteres de control falla.
-  - **Aprobación:** con «control», exige una revisión `APPROVED` de un owner de `team.toml` sobre el último commit del PR. Un push posterior la invalida. Tras aprobar, poner una etiqueta cualquiera vuelve a pasar la puerta. Las revisiones no la relanzan: para retirar una aprobación, el owner pide cambios **y** pone una etiqueta.
+  - **Aprobación:** la puerta exige una tabla `[gate.approval]` con una marca y un owner, así que `team.toml` la apunta a la marca `aprobacion`, sin rutas ni reglas de contenido, que ningún diff levanta. Ningún PR espera una revisión. Para volver a pedirla, `mark` vuelve a «control» (ADR 0021, «Cómo se deshace»).
   - **Tests existentes:** falla si se modifican o borran tests o snapshots existentes, o si se añade un skip, un `only` o un truco de recolección de pytest (`collect_ignore`, `pytestmark`, un hook de recolección), salvo que «Tests existentes cambiados» liste esos ficheros por su ruta exacta. Es más débil que declararlo en el ticket, porque el CI no tiene clave de Linear: el revisor cruza la lista con el ticket.
   - **Dependencias:** falla con paquetes nuevos de `uv.lock` o `pnpm-lock.yaml` que no nombre «Dependencias nuevas». Cuentan como «control» los que ejecutan código al instalarse, los que cambian de fuente o de hash sin cambiar de versión y un cambio en las `[options]` de `uv.lock`. Un lockfile que no se puede leer hace fallar la puerta.
   - **`flujo`:** el título, el identificador, las secciones y el orden del test en rojo, como antes, ahora desde la puerta.
-- Dependabot no puede escribir el tamaño ni las dependencias, así que la puerta no se los pide mientras todos los commits del PR sean suyos; con un commit de otro, se juzga como cualquier PR. Las marcas sí se le piden, y las declara quien edite el cuerpo. La aprobación y los tests le aplican igual.
-- `.github/CODEOWNERS` lista los controles, los mismos que la marca «control» de `team.toml`, y un test lo comprueba. Son estos:
+- Dependabot no puede escribir el tamaño ni las dependencias, así que la puerta no se los pide mientras todos los commits del PR sean suyos; con un commit de otro, se juzga como cualquier PR. Las marcas sí se le piden, y las declara quien edite el cuerpo. Los tests existentes le aplican igual.
+- La marca «control» de `team.toml` lista los controles. Ya no hay `CODEOWNERS` que los repita ni revisión que pedir: la lista es lo que el orquestador mira antes de decidir si un cambio es sensible. Son estos:
   - Los workflows y scripts de CI.
   - La configuración de cada check y los ficheros de configuración conocidos que la sustituyen (`pytest.ini`, `.pytest.toml`, `.coveragerc.toml`, `.importlinter`, `ruff.toml`, `uv.toml`, los de mise en cualquier carpeta, `vite.config.*`, `eslint-suppressions.json`…).
   - Lo que cambia lo que ve un check sin configurarlo: `sitecustomize`, `*.dist-info`, `pyvenv.cfg`, `*.pyi`, `typings/` y `*.pyc`.
@@ -71,7 +71,7 @@ Es la puerta del [ADR 0020](../adr/0020-the-agent-team-decides-and-a-gate-it-can
   - ruff recibe por nombre los ficheros que git sigue o no ignora.
 
   Así, un fichero de configuración que añada un PR no les gana precedencia. La lista no impide que el código que añade el propio PR (un módulo que suplanta a una biblioteca, un test que parchea el ejecutor) altere lo que ejecutan los tests, porque `ci-ok` ejecuta código del PR: ese límite queda para otro ticket.
-- El PR que añade o cambia la puerta no la pasa: GitHub corre la copia de `main`. Lo juzgan `just check-pr-body`, los tests de `agent_gate.py` y la revisión de la persona.
+- El PR que añade o cambia la puerta no la pasa: GitHub corre la copia de `main`. Lo juzgan `just check-pr-body`, los tests de `agent_gate.py` y la revisión del orquestador.
 
 ## Cuándo se cierra un ticket
 

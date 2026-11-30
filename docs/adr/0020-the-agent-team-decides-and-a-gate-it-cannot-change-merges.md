@@ -3,6 +3,7 @@
 - Estado: aceptada
 - Fecha: 2026-11-29
 - Cambia el [ADR 0014](0014-game-first-care-is-v1-and-the-ai-merges.md) («Quién fusiona» y «Con qué se trabaja») y la sección «Quién fusiona» de `docs/agents/issue-tracker.md`. Lo que afloja una aprobación entra en vigor solo cuando la puerta de este ADR funciona y se ha probado; hasta entonces sigue valiendo el ADR 0014 tal cual
+- Nota del 30 de noviembre de 2026 (TWO-99): el [ADR 0021](0021-the-orchestrator-merges-everything-and-what-is-sensitive-waits-in-the-chat.md) retira la aprobación de la persona en GitHub, `CODEOWNERS` y la falta del permiso Workflows de la App, y lo sensible pasa a esperar su OK en el chat. La decisión de abajo se conserva como se tomó; donde habla de lo que espera a la persona, de `CODEOWNERS` o de que ella empuja los workflows, se lee según el 0021
 
 ## Contexto
 
