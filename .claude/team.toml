@@ -69,23 +69,28 @@ paths = [
   ".claude/**",
   "CLAUDE.md",
   "AGENTS.md",
-  # The task runner, tool versions and local hooks; mise reads several file names.
+  # The task runner, tool versions and local hooks. mise 2026.9.18 reads several file
+  # names, also in the folder each script runs in (TWO-97).
   "justfile",
-  "mise.toml",
-  "mise.*.toml",
-  ".mise.toml",
-  ".mise.*.toml",
-  ".mise/**",
-  "mise/**",
-  ".config/mise*",
-  ".config/mise/**",
-  ".tool-versions",
+  "**/mise.toml",
+  "**/mise.*.toml",
+  "**/.mise.toml",
+  "**/.mise.*.toml",
+  "**/.mise/**",
+  "**/mise/**",
+  "**/.config/mise*",
+  "**/.config/mise/**",
+  "**/.tool-versions",
+  "**/miserc.toml",
+  "**/miserc.*.toml",
+  "**/.miserc.toml",
+  "**/.miserc.*.toml",
   ".python-version",
   ".python-versions",
   ".pre-commit-config.yaml",
   # Python: packaging, the supply-chain cooldown, lint, types, tests and coverage.
-  # Every file name each tool reads, as its installed version lists them (TWO-97);
-  # .github/scripts/test_control_paths.py fails when one is missing.
+  # The configuration file names each tool is known to read, from its installed
+  # version (TWO-97); .github/scripts/test_control_paths.py fails when one is missing.
   "pyproject.toml",
   "uv.toml",
   "**/conftest.py",
@@ -109,7 +114,8 @@ paths = [
   "**/usercustomize/**",
   # Bytecode runs instead of a reviewed source when its hash goes unchecked.
   "**/*.pyc",
-  # pytest and pyright skip every folder that looks like a virtual environment.
+  # A folder that looks like a virtual environment: pytest skips one with pyvenv.cfg
+  # or conda-meta/history, pyright one with any of these.
   "**/pyvenv.cfg",
   "**/conda-meta/**",
   "**/bin/activate",
@@ -118,8 +124,12 @@ paths = [
   # its default stubPath.
   "**/*.pyi",
   "typings/**",
-  # Front: the package manager, lint, types and tests, also every file name each tool
-  # reads: Vite loads the PostCSS configuration and the .env files under Vitest too,
+  # A distribution's metadata on sys.path registers pytest and hypothesis plugins by
+  # entry point.
+  "**/*.dist-info/**",
+  "**/*.egg-info/**",
+  # Front: the package manager, lint, types and tests, also the known file names each
+  # tool reads: Vite loads the PostCSS configuration and the .env files under Vitest too,
   # and ESLint applies an eslint-suppressions.json by itself.
   "package.json",
   "**/pnpm-workspace.yaml",

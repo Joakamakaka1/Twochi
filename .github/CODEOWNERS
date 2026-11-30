@@ -11,23 +11,28 @@
 /CLAUDE.md @Joakamakaka1
 /AGENTS.md @Joakamakaka1
 
-# The task runner, tool versions and local hooks; mise reads several file names.
+# The task runner, tool versions and local hooks; mise reads several file names, also
+# in the folder each script runs in.
 /justfile @Joakamakaka1
-/mise.toml @Joakamakaka1
-/mise.*.toml @Joakamakaka1
-/.mise.toml @Joakamakaka1
-/.mise.*.toml @Joakamakaka1
-/.mise/ @Joakamakaka1
-/mise/ @Joakamakaka1
-/.config/mise* @Joakamakaka1
-/.config/mise/ @Joakamakaka1
-/.tool-versions @Joakamakaka1
+**/mise.toml @Joakamakaka1
+**/mise.*.toml @Joakamakaka1
+**/.mise.toml @Joakamakaka1
+**/.mise.*.toml @Joakamakaka1
+**/.mise/ @Joakamakaka1
+**/mise/ @Joakamakaka1
+**/.config/mise* @Joakamakaka1
+**/.config/mise/ @Joakamakaka1
+**/.tool-versions @Joakamakaka1
+**/miserc.toml @Joakamakaka1
+**/miserc.*.toml @Joakamakaka1
+**/.miserc.toml @Joakamakaka1
+**/.miserc.*.toml @Joakamakaka1
 /.python-version @Joakamakaka1
 /.python-versions @Joakamakaka1
 /.pre-commit-config.yaml @Joakamakaka1
 
 # Python: packaging, the supply-chain cooldown, lint, types, tests and coverage.
-# Every file name each tool reads (TWO-97).
+# The configuration file names each tool is known to read (TWO-97).
 /pyproject.toml @Joakamakaka1
 /uv.toml @Joakamakaka1
 **/conftest.py @Joakamakaka1
@@ -56,8 +61,11 @@
 **/Scripts/activate @Joakamakaka1
 **/*.pyi @Joakamakaka1
 /typings/ @Joakamakaka1
+# Distribution metadata on sys.path: pytest and hypothesis plugins by entry point.
+**/*.dist-info/ @Joakamakaka1
+**/*.egg-info/ @Joakamakaka1
 
-# Front: the package manager, lint, types and tests; every file name each tool reads.
+# Front: the package manager, lint, types and tests; the known file names each tool reads.
 /package.json @Joakamakaka1
 **/pnpm-workspace.yaml @Joakamakaka1
 **/.npmrc @Joakamakaka1
