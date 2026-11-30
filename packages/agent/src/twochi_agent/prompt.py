@@ -3,7 +3,7 @@ rules, the Ficha, the open conversation, and the turn's context with the message
 
 The rules are the system prompt. The Ficha goes as data in the first user turn: it
 holds text the caretaker's partner wrote, so it stays under the rules and never
-speaks with their voice (ADR 0020). Both end in a one-hour cache point; what changes
+speaks with their voice (ADR 0022). Both end in a one-hour cache point; what changes
 every turn comes after them.
 """
 

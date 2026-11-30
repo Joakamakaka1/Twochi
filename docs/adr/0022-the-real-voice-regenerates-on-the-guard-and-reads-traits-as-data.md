@@ -1,4 +1,4 @@
-# 0020. La voz real regenera cuando salta la guarda, compara esqueletos y lee los rasgos como datos bajo una regla de sistema
+# 0022. La voz real regenera cuando salta la guarda, compara esqueletos y lee los rasgos como datos bajo una regla de sistema
 
 - Estado: aceptada
 - Fecha: 2026-11-29

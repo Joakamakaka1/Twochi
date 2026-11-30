@@ -4,7 +4,7 @@ de Sonnet 5.5» and «Qué hacer cuando falla»).
 Two calls at most within the turn's deadline, each with the lesser of 12 s and what is
 left. The second goes out only after a failure worth trying again: a timeout, a busy
 API, a truncated answer, an answer that is not the turn, or one the code criteria
-reject, the guard on avoided topics included (ADR 0020). A refusal is given up at
+reject, the guard on avoided topics included (ADR 0022). A refusal is given up at
 once. Logs carry the reason, never a text.
 """
 

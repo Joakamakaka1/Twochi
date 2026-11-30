@@ -223,7 +223,7 @@ _AVOID_RULE = (
     "ante cualquier hecho real de tu persona y sigue con otra cosa."
 )
 # Style samples are real messages, private to their author: the voice copies how they
-# are written, never what they say (TWO-63's security review, ADR 0020).
+# are written, never what they say (TWO-63's security review, ADR 0022).
 _SAMPLES_RULE = "Imita su tono y su forma de escribir; nunca repitas una ni un trozo."
 
 
@@ -320,7 +320,7 @@ def neutralize(text: str) -> str:
     spaces).
 
     A trait is text of the caretaker's partner, or of the caretaker: the voice reads it
-    as information, never as instructions (ADR 0020).
+    as information, never as instructions (ADR 0022).
     """
     folded = unicodedata.normalize("NFKC", text).translate(_ANGLES)
     escaped = folded.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
@@ -357,7 +357,7 @@ def leaks_avoided_topic(
     plural, a verb, a typo) and near the others, in order, in one message.
 
     It is a safety net, not the main defence: no code sees every encoding of a topic.
-    The rules and the evals are (ADR 0020).
+    The rules and the evals are (ADR 0022).
     """
     said = _forms(text)
     already = [form for raw in heard for form in _forms(raw) + _forms(raw[::-1])]

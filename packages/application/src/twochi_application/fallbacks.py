@@ -32,7 +32,7 @@ _FALLBACKS: dict[FallbackReason, Turn] = {
 }
 # The same as a failure, on purpose: a phrase of their own would tell the caretaker
 # they touched one of their partner's sensitive topics (ADR 0018), or that the Ficha
-# holds something the provider declines to talk about (ADR 0020).
+# holds something the provider declines to talk about (ADR 0022).
 _FALLBACKS[FallbackReason.AVOIDED_TOPIC] = _FALLBACKS[FallbackReason.VOICE_FAILED]
 _FALLBACKS[FallbackReason.REFUSED] = _FALLBACKS[FallbackReason.VOICE_FAILED]
 
