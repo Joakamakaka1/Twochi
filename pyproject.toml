@@ -57,6 +57,9 @@ twochi-mcp = { workspace = true }
 [tool.ruff]
 target-version = "py314"
 src = ["packages/*/src", "apps/*/src"]
+# A .gitignore or .ignore in any folder would take its files out of format and lint
+# (TWO-97); ruff's default excludes already leave out .venv and node_modules.
+respect-gitignore = false
 
 [tool.ruff.lint]
 select = [

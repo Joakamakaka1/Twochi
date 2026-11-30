@@ -43,9 +43,19 @@
 **/ruff.toml @Joakamakaka1
 **/.ruff.toml @Joakamakaka1
 **/pyrightconfig.json @Joakamakaka1
-# Imported at startup from any folder on sys.path.
-**/sitecustomize.py @Joakamakaka1
-**/usercustomize.py @Joakamakaka1
+# Imported at startup from any folder on sys.path, as a module, a package or bytecode.
+**/sitecustomize.* @Joakamakaka1
+**/sitecustomize/ @Joakamakaka1
+**/usercustomize.* @Joakamakaka1
+**/usercustomize/ @Joakamakaka1
+# Bytecode, the folders pytest and pyright skip as virtual environments, and stubs.
+**/*.pyc @Joakamakaka1
+**/pyvenv.cfg @Joakamakaka1
+**/conda-meta/ @Joakamakaka1
+**/bin/activate @Joakamakaka1
+**/Scripts/activate @Joakamakaka1
+**/*.pyi @Joakamakaka1
+/typings/ @Joakamakaka1
 
 # Front: the package manager, lint, types and tests; every file name each tool reads.
 /package.json @Joakamakaka1

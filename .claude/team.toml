@@ -102,9 +102,22 @@ paths = [
   "**/.ruff.toml",
   "**/pyrightconfig.json",
   # Python imports these at startup from any folder on sys.path, which holds the
-  # src/ of every workspace member.
-  "**/sitecustomize.py",
-  "**/usercustomize.py",
+  # src/ of every workspace member, as a module, a package or bytecode alone.
+  "**/sitecustomize.*",
+  "**/sitecustomize/**",
+  "**/usercustomize.*",
+  "**/usercustomize/**",
+  # Bytecode runs instead of a reviewed source when its hash goes unchecked.
+  "**/*.pyc",
+  # pytest and pyright skip every folder that looks like a virtual environment.
+  "**/pyvenv.cfg",
+  "**/conda-meta/**",
+  "**/bin/activate",
+  "**/Scripts/activate",
+  # Stubs replace the types pyright checks against: next to a module or in typings/,
+  # its default stubPath.
+  "**/*.pyi",
+  "typings/**",
   # Front: the package manager, lint, types and tests, also every file name each tool
   # reads: Vite loads the PostCSS configuration and the .env files under Vitest too,
   # and ESLint applies an eslint-suppressions.json by itself.
