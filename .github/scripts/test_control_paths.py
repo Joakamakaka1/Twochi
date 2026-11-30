@@ -2,9 +2,9 @@
 
 pytest, coverage and import-linter read other files before pyproject.toml, ruff a
 ruff.toml in any folder, and so on: a file a PR adds by one of those names changes
-what the check runs. The `control` mark of .claude/team.toml, which another test keeps
-equal to .github/CODEOWNERS, has to name every one of them, and the files that change
-what a check sees without configuring it (a virtual environment's marker, a stub,
+what the check runs. The `control` mark of .claude/team.toml has to name every one of
+them (the orchestrator looks at a PR that raises it, ADR 0021), and the files that
+change what a check sees without configuring it (a virtual environment's marker, a stub,
 bytecode). pytest's, coverage's and import-linter's names come from the installed
 libraries, so an upgrade that adds one fails here. The rest are written out, read from
 the binaries and bundles at the versions in the comments: a tool upgrade means reading
@@ -27,6 +27,10 @@ from importlinter.adapters.user_options import (
 )
 
 ROOT = Path(__file__).resolve().parents[2]
+
+# The mark that lists the controls. It is no longer the one the gate asks an approval
+# for (ADR 0021), so the tests name it.
+CONTROL = "control"
 
 # The repository folders a name can sit in: the root, a front package and a src/
 # folder, which the workspace's editable installs put on sys.path.
@@ -167,8 +171,8 @@ def _config() -> Config:
 
 
 def _uncontrolled(name: str, config: Config) -> list[str]:
-    """The paths by `name` that would not raise the approval mark."""
-    control = next(mark for mark in config.marks if mark.name == config.approval_mark)
+    """The paths by `name` that would not raise the control mark."""
+    control = next(mark for mark in config.marks if mark.name == CONTROL)
     if name not in BY_CONTENT:
         folders = ("",) if name in AT_ROOT else FOLDERS
         return [

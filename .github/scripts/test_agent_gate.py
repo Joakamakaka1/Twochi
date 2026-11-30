@@ -145,7 +145,8 @@ def errors(
 
 def test_the_projects_own_config_loads() -> None:
     config = load_config((ROOT / ".claude" / "team.toml").read_text(encoding="utf-8"))
-    assert config.approval_mark == "control"
+    # ADR 0021: the approval points at a mark that no diff raises.
+    assert config.approval_mark == "aprobacion"
     assert config.owners
 
 
@@ -209,20 +210,28 @@ def test_flujo_runs_apart_from_the_jobs_that_can_write_statuses() -> None:
     assert re.search(r'-f state="\$state"', verdict)
 
 
-def test_codeowners_and_the_control_mark_list_the_same_paths() -> None:
-    """GitHub asks for the owner's review on one list and the gate on the other."""
-    config = load_config((ROOT / ".claude" / "team.toml").read_text(encoding="utf-8"))
-    control = next(mark for mark in config.marks if mark.name == config.approval_mark)
-    owned: set[str] = set()
-    codeowners = (ROOT / ".github" / "CODEOWNERS").read_text(encoding="utf-8")
-    for line in codeowners.splitlines():
-        if not line.strip() or line.startswith("#"):
-            continue
-        path = line.split()[0]
-        if path.endswith("/"):
-            path += "**"
-        owned.add(path.removeprefix("/"))
-    assert owned == set(control.paths)
+def test_the_control_mark_still_lists_the_gate_and_the_agents_configuration() -> None:
+    """The list is no longer a CODEOWNERS file's twin (ADR 0021), but it is still what
+    makes the PR «control», so the orchestrator looks at it: the gate's own files and
+    the agent's configuration have to be on it."""
+    config = project_config()
+    control = next(mark for mark in config.marks if mark.name == "control")
+    for path in (
+        ".github/workflows/gate.yml",
+        ".github/scripts/agent_gate.py",
+        ".claude/team.toml",
+        "CLAUDE.md",
+        "supabase/migrations/1.sql",
+        "infra/stack/main.tf",
+    ):
+        assert matches(path, control.paths), path
+
+
+def test_no_code_owners_file_asks_the_owner_for_reviews() -> None:
+    """Without the ruleset's rule it would only make GitHub ask for reviews by mail:
+    ADR 0021 retired it, and a PR that brings it back is a PR to read twice."""
+    for folder in (".github", "docs", "."):
+        assert not (ROOT / folder / "CODEOWNERS").exists(), folder
 
 
 def test_the_pr_template_has_every_section_the_checks_and_the_docs_ask_for() -> None:
