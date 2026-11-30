@@ -32,6 +32,13 @@ orchestrator_model = "opus"
 top_model = "fable"
 effort = "high"
 
+[progress]
+# Progress by layer (ADR 0023): the Linear labels a ticket carries for each layer it
+# touches, and the weight of each size label. A layer's percentage is the weight of its
+# closed leaf tickets over the weight of all its leaf tickets.
+areas = ["IA", "Front", "BFF", "Juego", "Datos", "Infra"]
+weights = { trivial = 1, normal = 2, complejo = 4 }
+
 # --- [gate]: .github/scripts/agent_gate.py, run by .github/workflows/gate.yml ----------
 #
 # What a PR into the default branch declares in its body against what its diff does.

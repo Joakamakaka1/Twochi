@@ -8,12 +8,15 @@ Las specs y los tickets viven en Linear, en el equipo Twochi y en un solo proyec
 - Los tickets son sus sub-issues, con la etiqueta `ready-for-agent`.
 - Los bloqueos son relaciones nativas de Linear («blocked by»), no texto en la descripción.
 - `ready-for-human` marca una tarea que solo puede hacer una persona. Bloquea los tickets que dependen de ella y ningún agente la toma.
-- Cada issue declara su tamaño (trivial, normal, complejo o delicado) con su motivo.
+- Cada issue declara su tamaño (trivial, normal o complejo; «delicado» cuenta como complejo) con su motivo.
+- Cada ticket lleva dos tipos de etiqueta: la de cada capa que toca (`IA`, `Front`, `BFF`, `Juego`, `Datos` o `Infra`) y la de su tamaño (`trivial`, `normal` o `complejo`). Son la base del avance por capas del [ADR 0023](../adr/0023-the-v1-scope-and-deadline-progress-by-layer-and-three-more-sensitive-kinds.md), y sus nombres y pesos están en `[progress]` de `.claude/team.toml`.
+- Al final de cada sesión de trabajo, el orquestador publica la actualización del proyecto en Linear, con el avance por capas: el peso de los tickets hoja cerrados entre el de todos los de la capa, sin contar specs, el Buzón ni los cancelados. Un ticket que queda fuera del alcance de la v1 se cancela o sale del proyecto, para que no cuente.
 
 ## Frontera
 
 - La frontera son los sub-issues abiertos, sin bloqueos abiertos y sin empezar.
 - Un agente reclama un ticket pasándolo a «In Progress». Asignarlo no distingue nada: en Linear el agente actúa con el usuario de una persona.
+- Al abrir el PR, el developer comenta en su ticket el enlace del PR.
 - Al terminar, lo cierra con un comentario de lo hecho y de lo que no pudo comprobar.
 - Tras tres intentos fallidos sobre el mismo error, el agente para: escribe en el issue lo que probó y lo que descarta, lo marca bloqueado y toma otro ticket. No rebaja un check para salir.
 
@@ -30,11 +33,11 @@ El detalle y su prueba están en el [ADR 0013](../adr/0013-parallel-tickets-one-
 
 ## Quién fusiona
 
-Decidido en el [ADR 0014](../adr/0014-game-first-care-is-v1-and-the-ai-merges.md) y cambiado por el [ADR 0020](../adr/0020-the-agent-team-decides-and-a-gate-it-cannot-change-merges.md) y el [ADR 0021](../adr/0021-the-orchestrator-merges-everything-and-what-is-sensitive-waits-in-the-chat.md).
+Decidido en el [ADR 0014](../adr/0014-game-first-care-is-v1-and-the-ai-merges.md) y cambiado por el [ADR 0020](../adr/0020-the-agent-team-decides-and-a-gate-it-cannot-change-merges.md), el [ADR 0021](../adr/0021-the-orchestrator-merges-everything-and-what-is-sensitive-waits-in-the-chat.md) y el [ADR 0023](../adr/0023-the-v1-scope-and-deadline-progress-by-layer-and-three-more-sensitive-kinds.md).
 
 - El developer empuja su rama, abre su PR y activa su Auto-fix. Lo anota en «Decisiones» del PR y no pide el visto bueno de la persona.
 - Fusiona el orquestador, y solo él, con `agent_merge.py` del plugin del equipo: squash, como la GitHub App del agente. Solo en un repositorio con `.claude/team.toml`, y cuando `ci-ok` y `gate` están en verde, `just check` en local sobre la rama con `main` dentro, la revisión de su tamaño sin hallazgos altos ni medios abiertos y, si el cambio se ve, la comprobación en el navegador.
-- Ningún PR espera una aprobación en GitHub. Lo sensible espera el OK de la persona en el chat, antes de fusionar o de ejecutar nada: la regla, con los cuatro tipos de lo sensible, está en el [ADR 0021](../adr/0021-the-orchestrator-merges-everything-and-what-is-sensitive-waits-in-the-chat.md) («La regla»). Las marcas «control» y «delicado» son la señal para que el orquestador mire si el cambio lo es.
+- Ningún PR espera una aprobación en GitHub. Lo sensible espera el OK de la persona en el chat, antes de fusionar o de ejecutar nada: la regla está en el [ADR 0021](../adr/0021-the-orchestrator-merges-everything-and-what-is-sensitive-waits-in-the-chat.md) («La regla») y los tipos de lo sensible son siete: los cuatro del ADR 0021 (1 dinero, 2 credenciales y secretos, 3 permisos, 4 datos reales irreversibles) y los tres del [ADR 0023](../adr/0023-the-v1-scope-and-deadline-progress-by-layer-and-three-more-sensitive-kinds.md) (5 tocar producción a mano fuera del pipeline, 6 aflojar un control y 7 cambiar el alcance que fijó la persona). Cambiar o borrar un test con su motivo, declarado en «Tests existentes cambiados», no es aflojar un control. Las marcas «control» y «delicado» son la señal para que el orquestador mire si el cambio lo es.
 - Siempre squash, de uno en uno, sin auto-merge, sin `--admin` y sin la API.
 - La App tiene el permiso Workflows: el developer empuja también los PR que tocan `.github/workflows/`.
 - La sesión de `gh` del dueño se cierra en la máquina de los agentes. La persona administra el repositorio y el ruleset desde la web.
