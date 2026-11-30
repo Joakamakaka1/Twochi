@@ -8,6 +8,7 @@ import sys
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
+import flujo
 import pytest
 from agent_gate import (
     ApiError,
@@ -172,6 +173,42 @@ def test_the_gate_publishes_a_commit_status_and_no_check_named_gate() -> None:
     assert posts == ["pending", '"$state"']
 
 
+def _gate_jobs() -> dict[str, str]:
+    """Each job of gate.yml by name, with its block of text: no YAML parser in CI."""
+    text = (ROOT / ".github" / "workflows" / "gate.yml").read_text(encoding="utf-8")
+    jobs = text.split("\njobs:\n", 1)[1]
+    blocks = re.split(r"(?m)^  ([\w-]+):\n", jobs)
+    return dict(zip(blocks[1::2], blocks[2::2], strict=True))
+
+
+def _steps(job: str) -> list[str]:
+    return re.split(r"(?m)^      - ", job)[1:]
+
+
+def test_flujo_runs_apart_from_the_jobs_that_can_write_statuses() -> None:
+    """flujo.py runs where no token can set `gate`, so the status holds even if it
+    stopped being a control path; the job that sets the verdict runs no file of the
+    repository."""
+    jobs = _gate_jobs()
+    assert set(jobs) == {"judge", "flujo", "verdict"}
+    writers = {name for name, job in jobs.items() if "statuses: write" in job}
+    assert writers == {"judge", "verdict"}
+    assert [name for name, job in jobs.items() if "flujo.py" in job] == ["flujo"]
+
+    flujo_steps = _steps(jobs["flujo"])
+    runs_flujo = [step for step in flujo_steps if "python3" in step]
+    assert len(runs_flujo) == 1
+    assert "token" not in runs_flujo[0].lower()
+
+    verdict = jobs["verdict"]
+    assert "needs: [judge, flujo]" in verdict
+    assert re.search(r"\b(python3?|git|cat-file|bash \S|sh \S)\b", verdict) is None
+    assert '[ "$FLUJO" = success ]' in verdict
+    assert '[ "$AGENT_GATE" = success ]' in verdict
+    assert re.search(r"-f state=pending", jobs["judge"])
+    assert re.search(r'-f state="\$state"', verdict)
+
+
 def test_codeowners_and_the_control_mark_list_the_same_paths() -> None:
     """GitHub asks for the owner's review on one list and the gate on the other."""
     config = load_config((ROOT / ".claude" / "team.toml").read_text(encoding="utf-8"))
@@ -186,6 +223,26 @@ def test_codeowners_and_the_control_mark_list_the_same_paths() -> None:
             path += "**"
         owned.add(path.removeprefix("/"))
     assert owned == set(control.paths)
+
+
+def test_the_pr_template_has_every_section_the_checks_and_the_docs_ask_for() -> None:
+    """A section the template lacks is one the author forgets: the gate's and flujo's
+    sections, and «Decisiones», where the agent records what it decided (ADR 0020)."""
+    config = load_config((ROOT / ".claude" / "team.toml").read_text(encoding="utf-8"))
+    template = (ROOT / ".github" / "pull_request_template.md").read_text(
+        encoding="utf-8"
+    )
+    headings = set(re.findall(r"(?m)^## (.+?)\s*$", template))
+    wanted = {
+        config.size_section,
+        config.tests_section,
+        config.deps_section,
+        flujo.SIZE_SECTION,
+        flujo.REVIEW_SECTION,
+        *flujo.REQUIRED_SECTIONS,
+        "Decisiones",
+    }
+    assert wanted <= headings, wanted - headings
 
 
 def test_config_rejects_an_approval_mark_that_is_not_a_mark() -> None:

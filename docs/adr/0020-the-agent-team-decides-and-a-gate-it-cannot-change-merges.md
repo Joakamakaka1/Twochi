@@ -98,6 +98,12 @@ El piloto midió dos cosas:
 
 Donde esta decisión habla de sesiones de developers («archivar la sesión», los relevos entre sesiones), se lee «developers». El resto no cambia: lo que decide el developer, las preguntas al orquestador y la escalera de modelos. La entrada única de la persona por épica sigue siendo una sesión.
 
+### Nota del 30 de noviembre de 2026: la puerta en tres jobs (TWO-96)
+
+La puerta se llevó a una plantilla genérica del plugin del equipo, y su revisión de seguridad la partió en tres jobs. Aquí `flujo.py` corría en el mismo job que publica `gate`, con un token que podía escribir estados. Hoy no se puede aprovechar, porque `.github/**` es ruta de control y cambiar `flujo.py` pide la aprobación de la persona, pero el hueco se abriría si la lista de controles se estrechara.
+
+Ahora `gate.yml` tiene tres jobs, como la plantilla: `judge` pone `gate` en `pending` y ejecuta `agent_gate.py`; `flujo` ejecuta `flujo.py` con un token de solo lectura; y `verdict` publica el veredicto sin ejecutar ningún fichero del repositorio. Solo `judge` y `verdict` pueden escribir estados. El resto de esta decisión no cambia: el contexto sigue siendo `gate`, lo firma GitHub Actions y ningún job se llama `gate`. Donde arriba dice «el job», se lee «el run».
+
 ## Consecuencias
 
 - Orden de seguridad: primero la identidad del agente, la puerta desde la rama base, `CODEOWNERS` y el ruleset, probados con un PR que toca un control y no se puede fusionar sin la persona. Solo después se retiran sus aprobaciones fuera de la lista de controles.
