@@ -432,6 +432,42 @@ def test_bots_still_need_the_approval() -> None:
     assert any("needs a review APPROVED" in e for e in errors(pull))
 
 
+@pytest.mark.parametrize(
+    "path",
+    [
+        ".github/workflows/ci.yml",
+        ".claude/team.toml",
+        "justfile",
+        "infra/stack/api.tf",
+        "supabase/migrations/20261201000100_add_x.sql",
+    ],
+)
+def test_the_projects_control_pr_waits_for_no_review(path: str) -> None:
+    """ADR 0021: «control» is still raised and declared, but no approval follows it.
+    The orchestrator reads the PR and warns the person in the chat when the change is
+    sensitive; GitHub holds nothing."""
+
+    def explode() -> list[Review]:
+        raise AssertionError("the gate read the reviews of a PR with no approval rule")
+
+    declared_marks = "## Tamaño\n\ncomplejo, delicado, control\n"
+    pull = pr(change(path), text=declared_marks)
+    config = project_config()
+    verdict = check(pull, config, explode)
+    assert "control" in verdict.marks
+    assert verdict.errors == ()
+
+
+def test_the_projects_approval_mark_can_never_be_raised() -> None:
+    """The gate needs an approval mark and an owner, so ADR 0021 points it at a mark
+    with no paths and no content rules, which no diff raises."""
+    config = project_config()
+    mark = next(mark for mark in config.marks if mark.name == config.approval_mark)
+    assert mark.paths == ()
+    assert mark.content == ()
+    assert config.approval_mark not in {config.special_mark, config.install_script_mark}
+
+
 # --- Existing tests -------------------------------------------------------------------
 
 
