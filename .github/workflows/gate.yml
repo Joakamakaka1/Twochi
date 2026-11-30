@@ -4,14 +4,23 @@
 # pull_request_target runs this file as it is on the default branch, whatever the PR's
 # base, never the PR's copy. The rules come from there too: the scripts and
 # .claude/team.toml are read out of that commit, and the PR's head enters only as git
-# objects to diff. Nothing from the PR runs, there is no working tree, and the job has
-# no secrets and uses no action.
+# objects to diff. Nothing from the PR runs, there is no working tree, and the jobs have
+# no secrets and use no action.
 #
 # The verdict is the commit status `gate` on the PR's head commit, which the ruleset
-# requires. A status, not a check run: branch rules take the latest status of a context
-# on the commit, while a check run made through the API lands in a check suite of its
-# own and the rules never saw it (ADR 0020). The job's own check is `judge`, never
-# `gate`, so nothing else answers to that name.
+# requires from GitHub Actions. A status, not a check run: branch rules take the latest
+# status of a context on the commit, while a check run made through the API lands in a
+# check suite of its own and the rules never saw it (ADR 0020). No job is called `gate`,
+# so nothing else answers to that name.
+#
+# Three jobs, each on its own runner, so that what one runs cannot touch the next:
+# - judge:   sets `gate` pending and runs agent_gate.py; holds `statuses: write`;
+# - flujo:   runs flujo.py. The job's token can only read, and only the fetch step gets
+#            it in its environment; nothing flujo leaves (files, $GITHUB_ENV,
+#            $GITHUB_PATH) reaches the other two jobs. Kept out of the jobs that can
+#            write statuses, so `gate` holds even if flujo.py stopped being a control
+#            path;
+# - verdict: sets `gate` to the outcome of both. It runs no file of the repository.
 name: gate
 
 on:
@@ -48,6 +57,9 @@ jobs:
       BASE_SHA: ${{ github.event.pull_request.base.sha }}
       HEAD_SHA: ${{ github.event.pull_request.head.sha }}
       RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    outputs:
+      fetch: ${{ steps.fetch.outcome }}
+      agent_gate: ${{ steps.agent-gate.outcome }}
     steps:
       # Pending before anything can fail: a run that dies halfway leaves it pending, so
       # it blocks, and an older green verdict never stays the latest one.
@@ -59,7 +71,8 @@ jobs:
             -f state=pending -f context=gate -f target_url="$RUN_URL" \
             -f description="Judging the PR." > /dev/null
 
-      - name: Fetch the base and the PR's head as objects
+      - id: fetch
+        name: Fetch the base and the PR's head as objects
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -73,16 +86,9 @@ jobs:
             GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth" \
             git fetch -q --no-tags --no-recurse-submodules origin "$RULES_SHA" "$BASE_SHA" "$HEAD_SHA"
           mkdir "$RUNNER_TEMP/rules"
-          for file in .github/scripts/agent_gate.py .github/scripts/flujo.py .claude/team.toml; do
+          for file in .github/scripts/agent_gate.py .claude/team.toml; do
             git cat-file blob "$RULES_SHA:$file" > "$RUNNER_TEMP/rules/${file##*/}"
           done
-
-      - id: flujo
-        continue-on-error: true
-        working-directory: ${{ runner.temp }}/repo
-        run: |
-          git -c core.quotePath=false diff --name-only --no-renames -z "$BASE_SHA...$HEAD_SHA" > "$RUNNER_TEMP/changed.bin"
-          python3 -I "$RUNNER_TEMP/rules/flujo.py" "$RUNNER_TEMP/changed.bin"
 
       - id: agent-gate
         continue-on-error: true
@@ -91,27 +97,76 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: python3 -I "$RUNNER_TEMP/rules/agent_gate.py" "$RUNNER_TEMP/rules/team.toml"
 
-      # Fails closed: success only when both checks ran and passed. A failed fetch, a
-      # missing rules file or a crash leaves a step failed or skipped, so `gate` fails.
-      # Not when cancelled: a newer run for the same PR replaced this one, and the
-      # status this run set stays pending until the newer one sets its own.
-      - name: Set the gate status to the verdict
-        if: ${{ !cancelled() }}
+  flujo:
+    needs: judge
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    # Read-only: whatever runs here must not be able to set `gate`.
+    permissions:
+      contents: read
+      pull-requests: read
+    env:
+      RULES_SHA: ${{ github.sha }}
+      BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+    steps:
+      - name: Fetch the objects and flujo.py from the default branch
         env:
           GH_TOKEN: ${{ github.token }}
-          FLUJO: ${{ steps.flujo.outcome }}
-          AGENT_GATE: ${{ steps.agent-gate.outcome }}
+        run: |
+          git init -q "$RUNNER_TEMP/repo"
+          cd "$RUNNER_TEMP/repo"
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
+          echo "::add-mask::$auth"
+          GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraheader \
+            GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth" \
+            git fetch -q --no-tags --no-recurse-submodules origin "$RULES_SHA" "$BASE_SHA" "$HEAD_SHA"
+          mkdir "$RUNNER_TEMP/rules"
+          git cat-file blob "$RULES_SHA:.github/scripts/flujo.py" > "$RUNNER_TEMP/rules/flujo.py"
+
+      # No token in this step's environment: it is the only one that runs flujo.py.
+      - id: flujo
+        working-directory: ${{ runner.temp }}/repo
+        run: |
+          git -c core.quotePath=false diff --name-only --no-renames -z "$BASE_SHA...$HEAD_SHA" > "$RUNNER_TEMP/changed.bin"
+          python3 -I "$RUNNER_TEMP/rules/flujo.py" "$RUNNER_TEMP/changed.bin"
+
+  verdict:
+    needs: [judge, flujo]
+    # Not when cancelled: a newer run for the same PR replaced this one, and the status
+    # the older run set stays pending until the newer one sets its own.
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      statuses: write
+    env:
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      # Fails closed: success only when the judge's job, its fetch, agent_gate.py and
+      # flujo all ran and passed. A failed fetch, a missing rules file or a crash leaves
+      # a job failed or skipped, so `gate` fails.
+      - name: Set the gate status to the verdict
+        env:
+          GH_TOKEN: ${{ github.token }}
+          JUDGE: ${{ needs.judge.result }}
+          FETCH: ${{ needs.judge.outputs.fetch }}
+          AGENT_GATE: ${{ needs.judge.outputs.agent_gate }}
+          FLUJO: ${{ needs.flujo.result }}
           BASE_REF: ${{ github.event.pull_request.base.ref }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           # Never success for a PR into another branch, whatever the trigger lets through.
-          if [ "$FLUJO" = success ] && [ "$AGENT_GATE" = success ] \
+          if [ "$JUDGE" = success ] && [ "$FETCH" = success ] && [ "$AGENT_GATE" = success ] \
+            && [ "$FLUJO" = success ] \
             && [ -n "$DEFAULT_BRANCH" ] && [ "$BASE_REF" = "$DEFAULT_BRANCH" ]; then
             state=success
           else
             state=failure
           fi
-          description="flujo: ${FLUJO:-not run}, agent_gate: ${AGENT_GATE:-not run}. Reasons in the run."
+          description="judge: ${JUDGE:-not run}, fetch: ${FETCH:-not run}, agent_gate: ${AGENT_GATE:-not run}, flujo: ${FLUJO:-not run}. Reasons in the run."
           gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$HEAD_SHA" \
             -f state="$state" -f context=gate -f target_url="$RUN_URL" \
             -f description="$description" > /dev/null
