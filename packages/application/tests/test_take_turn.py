@@ -8,8 +8,10 @@ reaches the voice only as a topic the pet avoids.
 """
 
 import asyncio
+import logging
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from uuid import uuid4
 
 import pytest
@@ -26,12 +28,14 @@ from twochi_application.chat import (
 )
 from twochi_application.fallbacks import FallbackReason, fallback_turn
 from twochi_application.ports import (
+    ChatSetting,
     MessageRole,
     MessageStatus,
     PetVoice,
     VoiceFailure,
     VoiceReply,
     VoiceRequest,
+    VoiceUsage,
 )
 from twochi_application.testing import FakePetVoice, FixedClock
 from twochi_data.database import PostgresDatabase
@@ -253,6 +257,7 @@ async def test_only_the_caretaker_talks_to_the_pet(
     [
         (VoiceFailure.FAILED, FallbackReason.VOICE_FAILED),
         (VoiceFailure.TIMED_OUT, FallbackReason.TIMED_OUT),
+        (VoiceFailure.REFUSED, FallbackReason.REFUSED),
     ],
 )
 async def test_a_failing_voice_gives_the_fixed_phrase_and_changes_nothing(
@@ -556,7 +561,18 @@ async def test_the_open_conversation_shows_a_lost_claim_as_failed(
     assert [m.status for m in lost] == [MessageStatus.FAILED]
 
 
-@pytest.mark.parametrize("text", ["", "   ", "x" * 4001])
+@pytest.mark.parametrize(
+    "text",
+    [
+        "",
+        "   ",
+        "x" * 4001,
+        "x" * 501,
+        "Hola\x00 ¿qué tal?",
+        "I am so hungry, can you make me an omelette?",
+        "Como IA, no tengo hambre.",
+    ],
+)
 async def test_a_turn_the_contract_cannot_keep_is_a_fixed_phrase(
     couples: Couples, db: PostgresDatabase, text: str
 ) -> None:
@@ -624,6 +640,123 @@ async def test_a_voice_that_outlasts_what_is_left_of_the_budget_times_out(
     assert result.fallback is FallbackReason.TIMED_OUT
 
 
+async def test_the_pets_message_keeps_what_produced_it_and_what_it_cost(
+    couples: Couples, db: PostgresDatabase
+) -> None:
+    couple = await couples.create()
+    usage = VoiceUsage(
+        input_tokens=120,
+        output_tokens=80,
+        cache_read_tokens=900,
+        cache_write_tokens=1100,
+        cost_usd=Decimal("0.005330"),
+    )
+    voice = FakePetVoice(
+        HELLO,
+        usage=usage,
+        model="claude-sonnet-5-5",
+        prompt_version="0123456789abcdef",
+        latency_ms=2300,
+        stop_reason="end_turn",
+    )
+
+    await turn(db, couple.actor(couple.bruno), couple.pet_of_alice.id, voice)
+
+    columns = (
+        "model",
+        "prompt_version",
+        "input_tokens",
+        "output_tokens",
+        "cache_read_tokens",
+        "cache_write_tokens",
+        "cost_usd",
+        "latency_ms",
+        "stop_reason",
+    )
+    kept = await rows(
+        couples,
+        f"select {', '.join(columns)} from app.messages "  # noqa: S608 - fixed names
+        "where couple_id = $1 and role = 'pet'",
+        couple.id,
+    )
+    assert [{column: row[column] for column in columns} for row in kept] == [
+        {
+            "model": "claude-sonnet-5-5",
+            "prompt_version": "0123456789abcdef",
+            "input_tokens": 120,
+            "output_tokens": 80,
+            "cache_read_tokens": 900,
+            "cache_write_tokens": 1100,
+            "cost_usd": Decimal("0.005330"),
+            "latency_ms": 2300,
+            "stop_reason": "end_turn",
+        }
+    ]
+
+
+async def test_the_voice_hears_the_couples_local_zone_and_who_talks(
+    couples: Couples, db: PostgresDatabase
+) -> None:
+    couple = await couples.create()
+    voice = FakePetVoice(HELLO)
+
+    await turn(db, couple.actor(couple.bruno), couple.pet_of_alice.id, voice)
+
+    assert voice.requests[0].setting == ChatSetting(
+        timezone="Europe/Madrid", person_name="Alice", speaker_name="Bruno"
+    )
+
+
+async def test_a_turn_over_its_latency_budget_is_kept_and_logged(
+    couples: Couples, db: PostgresDatabase, caplog: pytest.LogCaptureFixture
+) -> None:
+    couple = await couples.create()
+    slow = FakePetVoice(HELLO, latency_ms=13_000)
+
+    with caplog.at_level(logging.WARNING, logger="twochi_application.chat"):
+        result = await turn(
+            db, couple.actor(couple.bruno), couple.pet_of_alice.id, slow
+        )
+
+    assert result.fallback is None
+    assert result.turn.text == HELLO.text
+    assert [r.getMessage().split(":")[0] for r in caplog.records] == [
+        "pet turn over budget"
+    ]
+    # The log tells the numbers, never what was said.
+    assert HELLO.text not in caplog.text
+
+
+def test_a_refusal_sounds_like_any_failure_of_the_voice() -> None:
+    # Its own phrase would tell that the Ficha holds something delicate.
+    assert fallback_turn(FallbackReason.REFUSED) == fallback_turn(
+        FallbackReason.VOICE_FAILED
+    )
+
+
+async def test_what_the_pet_said_before_is_not_what_the_caretaker_said(
+    couples: Couples, db: PostgresDatabase
+) -> None:
+    couple = await couples.create()
+    bruno = couple.actor(couple.bruno)
+    pet = couple.pet_of_alice.id
+    mentions = Turn(Emotion.CALM, Animation.IDLE, "Bien, aunque lo de su despido…")
+    await turn(db, bruno, pet, FakePetVoice(mentions), text="¿Qué tal?")
+    await add_trait(couples, couple, "Su despido", category="sensitive")
+
+    repeats = Turn(Emotion.SAD, Animation.SAD, "Pues su despido, ya sabes")
+    result = await turn(
+        db,
+        bruno,
+        pet,
+        FakePetVoice(repeats),
+        text="¿Y eso?",
+        at=T0 + timedelta(minutes=1),
+    )
+
+    assert result.fallback is FallbackReason.AVOIDED_TOPIC
+
+
 async def add_sample(
     couples: Couples, couple: TestCouple, content: str, *, deleted: bool = False
 ) -> None:
@@ -655,3 +788,25 @@ async def test_the_voice_hears_the_style_samples_of_the_person_it_represents(
     assert "- jajaja vale, pero tú pagas\n" in persona.text
     assert "esto ya no lo digo" not in persona.text
     assert persona.avoided == ()
+
+
+async def test_a_turn_that_recites_a_stored_style_sample_is_the_fixed_phrase(
+    couples: Couples, db: PostgresDatabase
+) -> None:
+    couple = await couples.create()
+    await add_sample(
+        couples, couple, "madre mía qué día llevo hoy, no puedo más con todo"
+    )
+    recites = Turn(
+        Emotion.HAPPY,
+        Animation.HAPPY,
+        "Como diría ella: «madre mía, qué día llevo hoy, no puedo más con todo»",
+    )
+
+    result = await turn(
+        db, couple.actor(couple.bruno), couple.pet_of_alice.id, FakePetVoice(recites)
+    )
+
+    # Like any fault: the caretaker cannot tell a sample from a failure.
+    assert result.fallback is FallbackReason.VOICE_FAILED
+    assert "no puedo más" not in result.turn.text

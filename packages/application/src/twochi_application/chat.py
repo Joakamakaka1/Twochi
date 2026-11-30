@@ -15,6 +15,7 @@ from twochi_application.ports import (
     Claim,
     Clock,
     Database,
+    MessageRole,
     MessageStatus,
     PetVoice,
     PetVoiceError,
@@ -34,9 +35,9 @@ from twochi_domain.chat import (
 )
 from twochi_domain.errors import TwochiError
 from twochi_domain.ids import PetId
-from twochi_domain.persona import PetPeople, leaks_avoided_topic, render_persona
+from twochi_domain.persona import PetPeople, render_persona
 from twochi_domain.pet import Pet, read_pet
-from twochi_domain.turn import Turn, turn_fits
+from twochi_domain.turn import Turn, TurnFault, turn_faults, turn_over_budget
 
 _log = logging.getLogger(__name__)
 
@@ -96,6 +97,9 @@ async def take_turn(
         )
         version = await tx.persona_versions.resolve(pet.id, persona, at=now)
         history = await tx.chat.recent(conversation, limit=HISTORY_LIMIT)
+        setting = await tx.chat.setting(pet.id)
+        if setting is None:
+            raise PetNotFoundError
         claim = await tx.chat.claim(
             conversation, user, cmd.client_message_id, cmd.text, at=now
         )
@@ -108,22 +112,42 @@ async def take_turn(
         history=history,
         message=cmd.text,
         now=now,
+        setting=setting,
     )
     answer = await _ask(voice, request, deadline=now + TURN_BUDGET, clock=clock)
     async with db.transaction(cmd.actor) as tx:
+        faults = (
+            ()
+            if isinstance(answer, FallbackReason)
+            else turn_faults(
+                answer.turn,
+                avoided=persona.avoided,
+                phrases=persona.phrases,
+                samples=persona.samples,
+                # Only what the speaker said: the pet's own lines are not theirs.
+                heard=(
+                    cmd.text,
+                    *(line.text for line in history if line.role is MessageRole.USER),
+                ),
+            )
+        )
         if isinstance(answer, FallbackReason):
             reason = answer
-        elif not turn_fits(answer.turn):
-            reason = FallbackReason.VOICE_FAILED
-        elif leaks_avoided_topic(
-            answer.turn.text,
-            persona.avoided,
-            heard=(cmd.text, *(line.text for line in history)),
-        ):
-            # Whatever the model said, the code never lets an avoided topic through
-            # that the caretaker did not bring up themselves (ADR 0018).
+        elif TurnFault.AVOIDED_TOPIC in faults:
+            # Whatever the voice said, the code never lets an avoided topic through
+            # that the caretaker did not bring up themselves (ADR 0018 and 0020).
             reason = FallbackReason.AVOIDED_TOPIC
+        elif faults:
+            # The code criteria (1 to 4) are checked here too, whatever the voice is.
+            reason = FallbackReason.VOICE_FAILED
         else:
+            if turn_over_budget(answer.latency_ms, answer.usage.cost_usd):
+                # Criterion 6: the turn is kept, as it is already paid for.
+                _log.warning(
+                    "pet turn over budget: latency_ms=%d cost_usd=%s",
+                    answer.latency_ms,
+                    answer.usage.cost_usd,
+                )
             # Proposals become buttons with TWO-67, filtered by the engine; none yet.
             turn = replace(answer.turn, proposed_actions=())
             kept = replace(answer, turn=turn)
@@ -201,6 +225,8 @@ async def _ask(
     except PetVoiceError as error:
         if error.reason is VoiceFailure.TIMED_OUT:
             return FallbackReason.TIMED_OUT
+        if error.reason is VoiceFailure.REFUSED:
+            return FallbackReason.REFUSED
         return FallbackReason.VOICE_FAILED
     except TimeoutError:
         return FallbackReason.TIMED_OUT

@@ -5,13 +5,14 @@ from typing import Literal
 
 from fastapi import FastAPI
 from jwt import PyJWKClient
-from pydantic import SecretStr
+from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from twochi_agent.dev_voice import DevPetVoice
+from twochi_agent.pydantic_ai_voice import PydanticAiPetVoice
 from twochi_api.app import create_app
 from twochi_api.auth import TokenVerifier
-from twochi_application.ports import PetVoice
+from twochi_application.ports import Clock, PetVoice
 from twochi_data.database import PostgresDatabase
 
 
@@ -31,6 +32,12 @@ class ApiSettings(BaseSettings):
     # Where the API runs. Production is the default, so a deployment that forgets it
     # never gets what only a local machine may have, such as the development voice.
     environment: Literal["local", "production"] = "production"
+    # The key of Anthropic's workspace: `dev` on a local machine, from the gitignored
+    # .env through uvicorn's --env-file; production gets it with TWO-78. Without it,
+    # there is no real voice.
+    anthropic_api_key: SecretStr | None = Field(
+        default=None, validation_alias="ANTHROPIC_API_KEY"
+    )
 
 
 class SystemClock:
@@ -40,9 +47,13 @@ class SystemClock:
         return datetime.now(UTC)
 
 
-def build_voice(settings: ApiSettings) -> PetVoice | None:
-    """The pet's voice: the development one on a local machine, none in production
-    until the real one arrives (TWO-65), which leaves the chat answering 503."""
+def build_voice(settings: ApiSettings, clock: Clock) -> PetVoice | None:
+    """The pet's voice: the real one with Anthropic's key; without it, the development
+    one on a local machine, and none in production, which leaves the chat answering
+    503."""
+    key = settings.anthropic_api_key
+    if key is not None and key.get_secret_value().strip():
+        return PydanticAiPetVoice(key.get_secret_value().strip(), clock=clock)
     # Two signals, not one: a deployment that sets `local` by mistake still talks to
     # Supabase over verified TLS, and the development voice stays off.
     if settings.environment == "local" and not settings.database_require_tls:
@@ -67,4 +78,5 @@ def build_app() -> FastAPI:
     url = settings.database_url
     dsn = (url.get_secret_value() or None) if url is not None else None
     db = PostgresDatabase(dsn, require_tls=settings.database_require_tls)
-    return create_app(verifier, db=db, clock=SystemClock(), voice=build_voice(settings))
+    clock = SystemClock()
+    return create_app(verifier, db=db, clock=clock, voice=build_voice(settings, clock))

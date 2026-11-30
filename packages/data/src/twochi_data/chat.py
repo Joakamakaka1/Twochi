@@ -10,6 +10,7 @@ from datetime import datetime
 
 from twochi_application.ports import (
     ChatMessage,
+    ChatSetting,
     Claim,
     HistoryLine,
     MessageRole,
@@ -57,6 +58,18 @@ select p.couple_id, p.id, $2, $3, $4, $4, $4
 from app.pets p
 where p.id = $1
 returning id
+"""
+
+# The couple's zone and the display names of the pet's two people, all readable by
+# anyone of the couple under its RLS.
+_SETTING = """
+select c.timezone, represented.display_name as person_name,
+       caretaker.display_name as speaker_name
+from app.pets p
+join app.couples c on c.id = p.couple_id
+join app.profiles represented on represented.user_id = p.represents_user_id
+join app.profiles caretaker on caretaker.user_id = p.caretaker_user_id
+where p.id = $1
 """
 
 # The last answered exchange each way: the person's messages that the voice answered
@@ -170,6 +183,18 @@ class PostgresChatRepository:
         message came at or after `since`."""
         rows = await self._connection.fetch(_OPEN, user, pet_id, mode.value, since)
         return ConversationId(uuid_at(rows[0], "id")) if rows else None
+
+    async def setting(self, pet_id: PetId) -> ChatSetting | None:
+        """The couple's time zone and the names of the pet's two people; None if
+        hidden."""
+        rows = await self._connection.fetch(_SETTING, pet_id)
+        if not rows:
+            return None
+        return ChatSetting(
+            timezone=text_at(rows[0], "timezone"),
+            person_name=text_at(rows[0], "person_name"),
+            speaker_name=text_at(rows[0], "speaker_name"),
+        )
 
     async def start_conversation(
         self, pet_id: PetId, user: UserId, mode: ChatMode, *, at: datetime

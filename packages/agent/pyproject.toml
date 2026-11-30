@@ -3,7 +3,12 @@ name = "twochi-agent"
 version = "0.1.0"
 description = "Model and embeddings adapters."
 requires-python = ">=3.14"
-dependencies = ["twochi-application", "twochi-domain"]
+dependencies = [
+    "pydantic-ai-slim[anthropic]>=2.68.0",
+    "twochi-application",
+    "twochi-domain",
+    "tzdata>=2025.2",
+]
 
 [build-system]
 requires = ["uv_build>=0.13.8,<0.14"]

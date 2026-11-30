@@ -36,6 +36,11 @@ class FakePetVoice:
 
     turn: Turn
     error: VoiceFailure | None = None
+    usage: VoiceUsage = field(default_factory=VoiceUsage)
+    model: str = "fake"
+    prompt_version: str = "fake"
+    latency_ms: int = 0
+    stop_reason: str | None = None
     gate: asyncio.Event | None = None
     requests: list[VoiceRequest] = field(default_factory=list[VoiceRequest])
     deadlines: list[datetime] = field(default_factory=list[datetime])
@@ -52,10 +57,11 @@ class FakePetVoice:
             raise PetVoiceError(self.error)
         return VoiceReply(
             turn=self.turn,
-            model="fake",
-            prompt_version="fake",
-            usage=VoiceUsage(),
-            latency_ms=0,
+            model=self.model,
+            prompt_version=self.prompt_version,
+            usage=self.usage,
+            latency_ms=self.latency_ms,
+            stop_reason=self.stop_reason,
         )
 
     def release(self) -> None:

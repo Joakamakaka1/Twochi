@@ -7,7 +7,7 @@ Architecture and conventions: [docs/arquitectura](docs/arquitectura/).
 ## Running it locally
 
 1. `just up` starts local Supabase with the seed's fictional couple (`alice@twochi.test` and `bruno@twochi.test`, password `twochi-local`).
-2. Start the API against it. `TWOCHI_ENVIRONMENT=local` turns on the development voice for the chat; without it the API runs as production, and the chat stays off.
+2. Start the API against it. `TWOCHI_ENVIRONMENT=local` gives the chat the development voice when there is no Anthropic key; without it the API runs as production, and with no key the chat stays off.
 
    ```sh
    TWOCHI_ENVIRONMENT=local \
@@ -18,4 +18,6 @@ Architecture and conventions: [docs/arquitectura](docs/arquitectura/).
    ```
 
    In a slot (`just slot`), take the ports from that slot's `supabase/config.toml` (`[api]` and `[db]`).
+
+   For the pet's real voice (Sonnet 5.5), add `--env-file .env` to the `uvicorn` command. The gitignored `.env` holds `ANTHROPIC_API_KEY` from the `dev` workspace; in a slot, point at the main folder's `.env`. With the key, the chat talks to Sonnet in any environment, and every turn costs money: the `dev` workspace caps it at 10 $ a month. Without the key, local keeps the development voice.
 3. Start the front with `VITE_SUPABASE_URL`, `VITE_SUPABASE_PUBLISHABLE_KEY` (from `supabase status`) and `TWOCHI_DEV_API_URL` pointing at the API, then `pnpm --filter @twochi/web exec vite`.
