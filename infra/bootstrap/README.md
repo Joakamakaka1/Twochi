@@ -12,7 +12,7 @@ Lo que debe existir antes de que corra el pipeline y lo que no debe estar al alc
 | Proveedor OIDC | GitHub Actions entra sin claves de AWS |
 | `twochi-ci-read` | Lecturas de los servicios del stack, y nada más. Sustituye a `ReadOnlyAccess`, que también lee contacto, impuestos, pagos, facturas y CloudTrail de la cuenta |
 | `twochi-plan` | `twochi-ci-read` para `terraform plan -lock=false` en el push a `main`. Confía solo en `ref:refs/heads/main` del `sub` inmutable del repositorio: ningún PR lo asume ([ADR 0020](../../docs/adr/0020-the-agent-team-decides-and-a-gate-it-cannot-change-merges.md)) |
-| `twochi-apply` | Escribe el stack, solo desde el entorno `prod` (tu aprobación, solo desde `main`) |
+| `twochi-apply` | Escribe el stack, solo desde el entorno `prod` (solo desde `main`, sin revisión obligatoria desde el [ADR 0021](../../docs/adr/0021-the-orchestrator-merges-everything-and-what-is-sensitive-waits-in-the-chat.md)) |
 | `twochi-backup` | Sube los volcados de la base, solo desde el entorno `backup` (solo desde `main`, sin aprobación). Solo crea objetos: ni lee, ni lista, ni borra, ni sobrescribe ([ADR 0011](../../docs/adr/0011-backup-role-create-only.md)) |
 | `twochi-workload-boundary` | Techo de permisos de cada rol que crea el stack |
 | Bloqueo de acceso público de la cuenta | Ningún bucket puede hacerse público, diga lo que diga una política |
@@ -36,7 +36,7 @@ Los logs de Actions son públicos y un `plan` ejecuta el código del PR, así qu
   - no cambia los registros CAA, NS ni DS de la zona;
   - no toca `twochi-backup`, que entra en la lista de IAM protegida de `bootstrap`.
 - Los roles que crea el stack llevan el límite de permisos: solo el código que corre en una Lambda lee parámetros u objetos. Un rol cuya confianza se abriera a otra cuenta no obtendría eso, y Access Analyzer lo detecta.
-- El control de verdad es tu aprobación en `prod`: quien aplica cambia lo que corre en producción.
+- Quien aplica cambia lo que corre en producción, y desde el [ADR 0021](../../docs/adr/0021-the-orchestrator-merges-everything-and-what-is-sensitive-waits-in-the-chat.md) `prod` ya no pide tu clic: los controles son la puerta, las guardas del plan y el aviso del orquestador en el chat antes de fusionar un cambio de `infra/` que cree o amplíe recursos, o de permisos.
 
 ## El rol de backups
 

@@ -3,6 +3,7 @@
 - Estado: aceptada
 - Fecha: 2026-11-22
 - Cambia Forma de trabajo («Quién fusiona», «Siempre pregunta», «Cerrado es desplegado» y el recorte de alcance) y la pestaña principal («Pantallas de la v1»). Decide lo que el ADR 0013 dejó propuesto sobre el tope de cinco PR
+- Nota del 30 de noviembre de 2026 (TWO-99): el [ADR 0021](0021-the-orchestrator-merges-everything-and-what-is-sensitive-waits-in-the-chat.md) cambia «Quién fusiona» y el clic de una persona para producción: ningún PR espera una aprobación en GitHub, y lo sensible espera el OK de la persona en el chat
 
 ## Contexto
 
