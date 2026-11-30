@@ -10,7 +10,7 @@ import {
   personaQuery,
   writeFailure,
 } from "./persona";
-import type { SampleDeletion } from "./persona";
+import type { SampleDeletion, TraitDeletion } from "./persona";
 
 export function usePersona() {
   return useQuery(personaQuery(useApi()));
@@ -31,7 +31,14 @@ export function usePersonaWrites() {
     change: change.mutate,
     // For an edit, whose editor closes only once the API has stored it.
     changeAsync: change.mutateAsync,
-    remove: remove.mutate,
+    // Deleting a trait makes room: a refused «añadir» for lack of it stops showing.
+    remove: (deletion: TraitDeletion) => {
+      remove.mutate(deletion, {
+        onSuccess: () => {
+          add.reset();
+        },
+      });
+    },
     addSample: addSample.mutateAsync,
     // Deleting a sample makes room: a refused «añadir» for lack of it stops showing.
     removeSample: (deletion: SampleDeletion) => {

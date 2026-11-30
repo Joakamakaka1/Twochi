@@ -976,13 +976,19 @@ export interface operations {
                     "application/json": components["schemas"]["TraitOut"];
                 };
             };
-            /** @description Validation Error */
+            /** @description The trait is not accepted: `traits_full` when its author already has as many on this pet as fit. */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/problem+json": {
+                        type: string;
+                        title: string;
+                        status: number;
+                        /** @enum {string} */
+                        code: "invalid_request" | "category_not_allowed" | "idempotency_key_reused" | "traits_full";
+                    };
                 };
             };
         };

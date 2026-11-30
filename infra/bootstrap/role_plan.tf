@@ -1,9 +1,9 @@
-# twochi-plan: reads the stack's services only (ci_read.tf), for `terraform plan -lock=false` on pull requests opened from
-# branches of this repository. Fork PRs never get an OIDC token for it.
+# twochi-plan: reads the stack's services only (ci_read.tf), for `terraform plan -lock=false` on the push to main.
+# No pull request gets an OIDC token for it (ADR 0020).
 
 resource "aws_iam_role" "plan" {
   name                 = "twochi-plan"
-  description          = "Read-only terraform plan for Twochi pull requests."
+  description          = "Read-only terraform plan of the Twochi stack on main."
   assume_role_policy   = data.aws_iam_policy_document.github_trust["plan"].json
   max_session_duration = 3600
 }

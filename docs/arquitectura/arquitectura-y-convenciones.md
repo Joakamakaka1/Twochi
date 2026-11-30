@@ -197,7 +197,7 @@ Tres sitios donde un cambio pequeño tiene un efecto grande; cada uno con su reg
 - Prompts: ficheros en `packages/agent/prompts/`, en español y con el hash como versión. Lo que puede decidir el código no se le pide al prompt. Ficha y memorias entran delimitadas como datos.
 - Un cambio de prompt, de esquema o de modelo pasa por las evals. No se fusiona porque «suena mejor».
 - Terraform: nombres `twochi-<pieza>`, un rol de IAM por Lambda con lo mínimo y ningún recurso creado a mano fuera de `infra/bootstrap`. Un módulo aparece a la segunda copia, no antes.
-- Workflows: valen las reglas de CI/CD e IaC, sin añadidos: acciones fijadas a un commit, sin `pull_request_target` y sin texto del PR dentro de un `run`.
+- Workflows: valen las reglas de CI/CD e IaC, sin añadidos: acciones fijadas a un commit, sin `pull_request_target` y sin texto del PR dentro de un `run`. La única excepción es `gate.yml`, la puerta de fusión del [ADR 0020](../adr/0020-the-agent-team-decides-and-a-gate-it-cannot-change-merges.md): corre con `pull_request_target`, sin secretos ni acciones, y no ejecuta nada del PR.
 
 ## Tests
 

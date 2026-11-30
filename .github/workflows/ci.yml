@@ -3,10 +3,9 @@
 name: ci
 
 on:
+  # The PR's title and body are judged by gate.yml, from the base branch (ADR 0020):
+  # this workflow reads no PR text, so editing it re-runs nothing here.
   pull_request:
-    # `edited` re-runs everything when the title or body change, so `flujo` and the
-    # required `ci-ok` always describe the latest text and the latest code together.
-    types: [opened, synchronize, reopened, edited]
   push:
     branches: [main]
 
@@ -159,19 +158,19 @@ jobs:
           # Enables zizmor's online audits (impostor commits, known-vulnerable actions).
           GH_TOKEN: ${{ github.token }}
 
-  # terraform plan of the stack with the read-only role (CI/CD e IaC, «Plan y apply»).
-  # Dependabot and fork PRs get no secrets: the job then passes with a warning, as it
-  # does until bootstrap is applied and its outputs are in GitHub (TWO-9).
+  # terraform plan of the stack with the read-only role (CI/CD e IaC, «Plan y apply»),
+  # only on the push to main. twochi-plan trusts nothing else, so no branch can borrow
+  # its credentials by changing what this job runs (ADR 0020). The plan is for reading
+  # and never applied: the deploy computes its own. Until bootstrap is applied and its
+  # outputs are in GitHub, the job passes with a warning (TWO-9).
   plan:
     needs: changes
-    if: github.event_name == 'pull_request' && needs.changes.outputs.plan == 'true'
+    if: github.event_name == 'push' && needs.changes.outputs.plan == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
       contents: read
       id-token: write
-    outputs:
-      summary: ${{ steps.check.outputs.summary }}
     steps:
       - id: ready
         env:
@@ -182,32 +181,18 @@ jobs:
           if [ -n "$ROLE_ARN" ] && [ -n "$STATE_BUCKET" ] && [ -n "$SUPABASE_URL" ]; then
             echo "ok=true" >> "$GITHUB_OUTPUT"
           else
-            echo "::warning title=plan skipped::AWS_PLAN_ROLE_ARN, TF_STATE_BUCKET or the SUPABASE_URL variable is missing (bootstrap not applied yet, or a PR without secrets)."
+            echo "::warning title=plan skipped::AWS_PLAN_ROLE_ARN, TF_STATE_BUCKET or the SUPABASE_URL variable is missing (bootstrap not applied yet)."
             echo "ok=false" >> "$GITHUB_OUTPUT"
           fi
       - if: steps.ready.outputs.ok == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0
           persist-credentials: false
       - if: steps.ready.outputs.ok == 'true'
         uses: jdx/mise-action@90f833d396d0cc3674b631d2d225e306476c303a # v5.2.10
         with:
           version: ${{ env.MISE_VERSION }}
           install_args: python uv terraform
-      # The guard comes from the base branch, so editing it does not change this run's
-      # verdict by accident. It is no barrier against the PR's author, who controls this
-      # workflow too: the deploy on main runs the guard already in prod, and review is
-      # the control. Only when the base has no guard yet does the PR's copy run.
-      - if: steps.ready.outputs.ok == 'true'
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        run: |
-          if git cat-file -e "$BASE_SHA:.github/scripts/plan_check.py" 2>/dev/null; then
-            git show "$BASE_SHA:.github/scripts/plan_check.py" > "$RUNNER_TEMP/plan_check.py"
-          else
-            cp .github/scripts/plan_check.py "$RUNNER_TEMP/plan_check.py"
-          fi
       - if: steps.ready.outputs.ok == 'true'
         id: key
         run: echo "api=$(python .github/scripts/lambda_package.py key api)" >> "$GITHUB_OUTPUT"
@@ -218,7 +203,6 @@ jobs:
           role-session-name: twochi-plan-${{ github.run_id }}
           aws-region: eu-west-1
           mask-aws-account-id: true
-      # The PR's plan is for reading and never applied: main computes a fresh one.
       - if: steps.ready.outputs.ok == 'true'
         working-directory: infra/stack
         env:
@@ -229,13 +213,12 @@ jobs:
           terraform init -input=false -lockfile=readonly -backend-config="bucket=$STATE_BUCKET"
           terraform plan -input=false -lock=false -out="$RUNNER_TEMP/stack.tfplan"
           terraform show -json "$RUNNER_TEMP/stack.tfplan" > "$RUNNER_TEMP/plan.json"
-      # Also after a failed plan, so the PR comment never keeps an older green summary.
+      # The IAM guards on the plan; its summary goes to the run's page.
       - if: always() && steps.ready.outputs.ok == 'true'
-        id: check
         run: |
           status=0
           if [ -s "$RUNNER_TEMP/plan.json" ]; then
-            python "$RUNNER_TEMP/plan_check.py" "$RUNNER_TEMP/plan.json" "$RUNNER_TEMP/summary.md" || status=$?
+            python .github/scripts/plan_check.py "$RUNNER_TEMP/plan.json" "$RUNNER_TEMP/summary.md" || status=$?
           else
             cat > "$RUNNER_TEMP/summary.md" <<'SUMMARY'
           ### `terraform plan` · infra/stack
@@ -245,74 +228,11 @@ jobs:
             status=1
           fi
           cat "$RUNNER_TEMP/summary.md" >> "$GITHUB_STEP_SUMMARY"
-          {
-            echo "summary<<TWOCHI_PLAN_SUMMARY"
-            cat "$RUNNER_TEMP/summary.md"
-            echo "TWOCHI_PLAN_SUMMARY"
-          } >> "$GITHUB_OUTPUT"
           exit "$status"
-
-  # Posts the plan summary on the PR. Apart from `plan`, so the job with the AWS role
-  # cannot write to the repository and this one runs no code from the PR.
-  plan-comment:
-    needs: plan
-    if: always() && needs.plan.outputs.summary != ''
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    permissions:
-      pull-requests: write
-    steps:
-      - env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          PR: ${{ github.event.pull_request.number }}
-          SUMMARY: ${{ needs.plan.outputs.summary }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        # One comment per PR, found by its marker and edited on every run.
-        run: |
-          marker='<!-- twochi-plan -->'
-          printf '%s\n%s\n\n[Full plan in the run log](%s)\n' "$marker" "$SUMMARY" "$RUN_URL" > "$RUNNER_TEMP/comment.md"
-          id=$(gh api --paginate "repos/$GH_REPO/issues/$PR/comments" \
-            --jq ".[] | select(.user.login == \"github-actions[bot]\" and (.body | startswith(\"$marker\"))) | .id" | tail -n 1)
-          if [ -n "$id" ]; then
-            gh api --method PATCH "repos/$GH_REPO/issues/comments/$id" -F "body=@$RUNNER_TEMP/comment.md" > /dev/null
-          else
-            gh api --method POST "repos/$GH_REPO/issues/$PR/comments" -F "body=@$RUNNER_TEMP/comment.md" > /dev/null
-          fi
-
-  flujo:
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: jdx/mise-action@90f833d396d0cc3674b631d2d225e306476c303a # v5.2.10
-        with:
-          version: ${{ env.MISE_VERSION }}
-          install_args: python
-      # The title and body are read from the event file inside the script. The script
-      # comes from the base branch, so a PR cannot relax the check that judges it; only
-      # when the base has none yet (the PR that adds it) does the PR's copy run.
-      - env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        run: |
-          git -c core.quotePath=false diff --name-only --no-renames -z "$BASE_SHA" HEAD > "$RUNNER_TEMP/changed.bin"
-          if git cat-file -e "$BASE_SHA:.github/scripts/flujo.py" 2>/dev/null; then
-            git show "$BASE_SHA:.github/scripts/flujo.py" > "$RUNNER_TEMP/flujo.py"
-          else
-            cp .github/scripts/flujo.py "$RUNNER_TEMP/flujo.py"
-          fi
-          python "$RUNNER_TEMP/flujo.py" "$RUNNER_TEMP/changed.bin"
 
   ci-ok:
     if: always()
-    # plan-comment stays out: a comment that fails to post blocks nothing.
-    needs: [changes, python, web, infra, workflows, plan, flujo]
+    needs: [changes, python, web, infra, workflows, plan]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions: {}

@@ -166,6 +166,19 @@ export interface NewTrait {
   body: NewTraitBody;
 }
 
+/**
+ * Whether the API stored a trait the person sent from a draft box: the box empties only
+ * then. Refused (the trait cap, say), it is left as it is, so nothing they wrote is lost.
+ */
+export async function wasStored(write: Promise<unknown>): Promise<boolean> {
+  try {
+    await write;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export interface TraitEdit {
   traitId: string;
   body: TraitChange;
@@ -334,11 +347,12 @@ export async function sendStyleSampleDeletion(api: ApiClient, { sampleId }: Samp
 }
 
 /**
- * What the Ficha says when a write did not save: that the samples are full, when that
- * is why, or the usual failure; nothing after an auth failure, when the gate takes over.
+ * What the Ficha says when a write did not save: that the traits or the samples are
+ * full, when that is why, or the usual failure; nothing after an auth failure, when the gate takes over.
  */
 export function writeFailure(error: unknown): string | null {
   if (error === undefined || error === null || isAuthFailure(error)) return null;
+  if (error instanceof ApiError && error.code === "traits_full") return texts.persona.traitsFullFailure;
   if (error instanceof ApiError && error.code === "style_samples_full") return texts.persona.samples.fullFailure;
   return texts.failure;
 }

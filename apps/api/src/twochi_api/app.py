@@ -33,6 +33,7 @@ from twochi_api.persona import (
     sample_out,
     trait_out,
 )
+from twochi_api.problems import documented_problem
 from twochi_api.tastes import (
     TasteIn,
     TasteOut,
@@ -156,7 +157,20 @@ def create_app(
 
     # The perspective is the one the caller has on the pet: `self` on the pet that
     # represents them, `partner` on the one they care for.
-    @app.post("/api/pets/{pet_id}/persona-traits", status_code=201)
+    @app.post(
+        "/api/pets/{pet_id}/persona-traits",
+        status_code=201,
+        responses={
+            422: documented_problem(
+                "The trait is not accepted: `traits_full` when its author already has "
+                "as many on this pet as fit.",
+                "invalid_request",
+                "category_not_allowed",
+                "idempotency_key_reused",
+                "traits_full",
+            )
+        },
+    )
     async def add_trait(  # pyright: ignore[reportUnusedFunction]
         pet_id: UUID,
         body: TraitIn,

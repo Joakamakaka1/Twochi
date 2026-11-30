@@ -28,6 +28,12 @@ Un hueco es un `git worktree` en `.claude/worktrees/slot-N`, en la rama del tick
 
 La carpeta principal es el hueco 0 y es del orquestador. Los huecos se montan hoy a mano; `just slot` los automatiza en TWO-43.
 
+Nota del 29 de noviembre de 2026, decidida por la persona tras el piloto del [ADR 0020](0020-the-agent-team-decides-and-a-gate-it-cannot-change-merges.md). Los agentes de este ADR son, por defecto, subagentes del orquestador (la herramienta `Agent`), cada uno en su hueco; son sesiones solo si la persona quiere verlas. Donde las Consecuencias hablan de la sesión de un hueco, se lee «el developer de ese hueco». La decisión no cambia: un hueco, un agente. Cambia quién lo lanza, porque la app no deja a una sesión lanzar otras sin el clic de la persona.
+
+Nota del 29 de noviembre de 2026 (TWO-95), por el [ADR 0020](0020-the-agent-team-decides-and-a-gate-it-cannot-change-merges.md). El developer empuja su rama y abre su PR; el orquestador lo revisa y lo fusiona con `agent_merge.py`. Donde este ADR dice «antes de abrir el segundo PR», se lee «antes de fusionarlo». Donde dice que la fusión de un PR de zona delicada «es de una persona», se lee que solo espera a la persona el PR que toca la lista de controles. El orden de fusión no cambia.
+
+Nota del 30 de noviembre de 2026 (TWO-99), por el [ADR 0021](0021-the-orchestrator-merges-everything-and-what-is-sensitive-waits-in-the-chat.md). Ningún PR espera ya la fusión ni la aprobación de una persona en GitHub: el orquestador fusiona todos, y lo sensible espera el OK de la persona en el chat. Donde este ADR dice que la fusión de un PR de zona delicada «es de una persona», se lee que el orquestador la hace tras ese aviso.
+
 ### Qué puede ir a la vez
 
 Dos tickets van en paralelo si cumplen las tres condiciones:

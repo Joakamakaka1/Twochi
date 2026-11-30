@@ -19,6 +19,7 @@ import {
   readPersona,
   sampleDraftProblem,
   styleSamplesSection,
+  wasStored,
   writeFailure,
 } from "./persona";
 
@@ -366,6 +367,24 @@ describe("adding a trait", () => {
     expect(await pending).toBeInstanceOf(Error);
     expect(sent.length).toBeLessThanOrEqual(1);
   });
+
+  it("fails with the problem's code, once, when the person has written as many as fit", async () => {
+    const { api, sent } = apiAnswering(problem(422, "traits_full"));
+    const { observer } = adding(api);
+
+    const failure = await observer.mutate({ petId: ALI, body }).catch((error: unknown) => error);
+
+    expect(failure).toMatchObject({ status: 422, code: "traits_full" });
+    expect(sent).toHaveLength(1);
+  });
+
+  it("empties the box only when the API stored it: a refusal leaves what was written", async () => {
+    const refusing = adding(apiAnswering(problem(422, "traits_full")).api);
+    const storing = adding(apiAnswering(() => Response.json(added, { status: 201 })).api);
+
+    expect(await wasStored(refusing.observer.mutate({ petId: ALI, body }))).toBe(false);
+    expect(await wasStored(storing.observer.mutate({ petId: ALI, body }))).toBe(true);
+  });
 });
 
 describe("changing a trait", () => {
@@ -620,6 +639,14 @@ describe("writeFailure", () => {
     expect(writeFailure(new ApiError(422, "style_samples_full"))).toBe(
       "Ya tienes el máximo de muestras. Borra una para añadir otra.",
     );
+  });
+
+  it("says the person has written as many traits as fit, and that their text is still there", () => {
+    const said = writeFailure(new ApiError(422, "traits_full"));
+
+    expect(said).toBe(texts.persona.traitsFullFailure);
+    expect(said).toContain("máximo de rasgos");
+    expect(said).toContain("sigue en el campo");
   });
 
   it("says the usual failure otherwise, and nothing after an auth failure", () => {
