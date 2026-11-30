@@ -104,6 +104,28 @@ La puerta se llevó a una plantilla genérica del plugin del equipo, y su revisi
 
 Ahora `gate.yml` tiene tres jobs, como la plantilla: `judge` pone `gate` en `pending` y ejecuta `agent_gate.py`; `flujo` ejecuta `flujo.py` con un token de solo lectura; y `verdict` publica el veredicto sin ejecutar ningún fichero del repositorio. Solo `judge` y `verdict` pueden escribir estados. El resto de esta decisión no cambia: el contexto sigue siendo `gate`, lo firma GitHub Actions y ningún job se llama `gate`. Donde arriba dice «el job», se lee «el run».
 
+### Nota del 30 de noviembre de 2026: cada check fija su configuración (TWO-97)
+
+Una auditoría encontró que la lista de controles era un subconjunto de los ficheros que leen los checks. pytest 9.2.0, coverage 7.17.3 e import-linter 2.16 leen `.pytest.toml`, `.coveragerc.toml` y `.importlinter` antes que `pyproject.toml`, y ninguno estaba en la lista. Un PR trivial podía añadir un `.pytest.toml` que saltara el test de RLS y quitara la cobertura, y la puerta no levantaba ninguna marca.
+
+Se cierra por dos lados:
+
+- **Las recetas fijan la configuración de cada check de Python.**
+  - Nombran su fichero: `pytest -c`, `--cov-config`, `lint-imports --config`, `ruff --config` y `pyright --project`. Un fichero de configuración nuevo no gana precedencia, aunque falte en la lista.
+  - pytest carga solo los plugins que la receta nombra (`--disable-plugin-autoload` y un `-p` por cada uno), no uno que registre un `*.dist-info` en `sys.path`.
+  - ruff recibe por nombre la lista de ficheros que da git: los seguidos y los no seguidos que git no ignora. Así ningún `exclude`, `.gitignore` anidado ni carpeta de sus exclusiones por defecto (`venv/`, `dist/`…) le quita un fichero seguido. Tampoco entra desde la carpeta principal en los worktrees de otras ramas.
+- **La lista cubre los ficheros de configuración conocidos de cada herramienta de los checks**, leídos en el código de su versión instalada. Cubre también lo que cambia lo que ve un check sin configurarlo:
+  - `sitecustomize` y `usercustomize`, que Python importa desde cualquier carpeta de `sys.path`.
+  - Los metadatos de distribución (`*.dist-info`, `*.egg-info`).
+  - El marcador de un entorno virtual (`pyvenv.cfg`), con el que pytest y pyright se saltan la carpeta.
+  - Los stubs (`*.pyi`, `typings/`).
+  - El bytecode (`*.pyc`).
+  - La configuración de mise en cualquier carpeta.
+
+  `.github/scripts/test_control_paths.py` falla si falta uno. Saca de la biblioteca instalada los nombres de pytest, coverage e import-linter; los demás hay que releerlos al subir de versión.
+
+Límite conocido: nada de esto impide que el código que añade el propio PR altere lo que ejecutan los tests, porque `ci-ok` ejecuta código del PR. Puede ser un módulo que suplante a una biblioteca por `pythonpath`, o un test nuevo que parchee el ejecutor de pytest al importarse. Cerrarlo pide ejecutar los tests de oráculo desde la rama base, y queda para otro ticket. La decisión no cambia: la frontera sigue siendo la lista de controles por ruta, y esta nota dice hasta dónde llega.
+
 ## Consecuencias
 
 - Orden de seguridad: primero la identidad del agente, la puerta desde la rama base, `CODEOWNERS` y el ruleset, probados con un PR que toca un control y no se puede fusionar sin la persona. Solo después se retiran sus aprobaciones fuera de la lista de controles.

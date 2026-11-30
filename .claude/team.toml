@@ -69,42 +69,84 @@ paths = [
   ".claude/**",
   "CLAUDE.md",
   "AGENTS.md",
-  # The task runner, tool versions and local hooks; mise reads several file names.
+  # The task runner, tool versions and local hooks. mise 2026.9.18 reads several file
+  # names, also in the folder each script runs in (TWO-97).
   "justfile",
-  "mise.toml",
-  "mise.*.toml",
-  ".mise.toml",
-  ".mise.*.toml",
-  ".mise/**",
-  "mise/**",
-  ".config/mise*",
-  ".config/mise/**",
-  ".tool-versions",
+  "**/mise.toml",
+  "**/mise.*.toml",
+  "**/.mise.toml",
+  "**/.mise.*.toml",
+  "**/.mise/**",
+  "**/mise/**",
+  "**/.config/mise*",
+  "**/.config/mise/**",
+  "**/.tool-versions",
+  "**/miserc.toml",
+  "**/miserc.*.toml",
+  "**/.miserc.toml",
+  "**/.miserc.*.toml",
   ".python-version",
+  ".python-versions",
   ".pre-commit-config.yaml",
   # Python: packaging, the supply-chain cooldown, lint, types, tests and coverage.
+  # The configuration file names each tool is known to read, from its installed
+  # version (TWO-97); .github/scripts/test_control_paths.py fails when one is missing.
   "pyproject.toml",
   "uv.toml",
   "**/conftest.py",
+  "**/pytest.toml",
+  "**/.pytest.toml",
   "**/pytest.ini",
   "**/.pytest.ini",
-  "**/pytest.toml",
   "**/tox.ini",
   "**/setup.cfg",
+  "**/.coveragerc",
+  "**/.coveragerc.toml",
+  "**/.importlinter",
   "**/ruff.toml",
   "**/.ruff.toml",
   "**/pyrightconfig.json",
-  "**/.coveragerc",
-  # Front: the package manager, lint, types and tests.
+  # Python imports these at startup from any folder on sys.path, which holds the
+  # src/ of every workspace member, as a module, a package or bytecode alone.
+  "**/sitecustomize.*",
+  "**/sitecustomize/**",
+  "**/usercustomize.*",
+  "**/usercustomize/**",
+  # Bytecode runs instead of a reviewed source when its hash goes unchecked.
+  "**/*.pyc",
+  # A folder that looks like a virtual environment: pytest skips one with pyvenv.cfg
+  # or conda-meta/history, pyright one with any of these.
+  "**/pyvenv.cfg",
+  "**/conda-meta/**",
+  "**/bin/activate",
+  "**/Scripts/activate",
+  # Stubs replace the types pyright checks against: next to a module or in typings/,
+  # its default stubPath.
+  "**/*.pyi",
+  "typings/**",
+  # A distribution's metadata on sys.path registers pytest and hypothesis plugins by
+  # entry point.
+  "**/*.dist-info/**",
+  "**/*.egg-info/**",
+  # Front: the package manager, lint, types and tests, also the known file names each
+  # tool reads: Vite loads the PostCSS configuration and the .env files under Vitest too,
+  # and ESLint applies an eslint-suppressions.json by itself.
   "package.json",
-  "pnpm-workspace.yaml",
-  ".npmrc",
-  ".pnpmfile.*",
+  "**/pnpm-workspace.yaml",
+  "**/.npmrc",
+  "**/.pnpmfile.*",
   "**/eslint.config.*",
+  "**/eslint-suppressions.json",
   "**/vite.config.*",
   "**/vitest.config.*",
   "**/vitest.workspace.*",
+  "**/postcss.config.*",
+  "**/.postcssrc",
+  "**/.postcssrc.*",
+  "**/.env",
+  "**/.env.*",
   "**/tsconfig*.json",
+  "**/jsconfig.json",
   # The local checks and the modules they and the tests' fixtures import.
   "scripts/push_guard.py",
   "scripts/check_pr_body.py",
@@ -126,13 +168,14 @@ paths = [
 # nested comments and heredocs, and two reviews in a row hid a GRANT or an IAM role from
 # every pattern tried (ADR 0020). Each new table brings its policies anyway.
 
-# The scripts that run the checks and the package manager's settings, in any package,
-# compared as parsed JSON: escapes, duplicate keys or one-line objects hide nothing.
+# The scripts that run the checks, the package manager's settings and the PostCSS
+# configuration Vite reads from a package.json, in any package, compared as parsed
+# JSON: escapes, duplicate keys or one-line objects hide nothing.
 [[gate.marks.content]]
 paths = ["**/package.json"]
 scope = "keys"
 format = "json"
-keys = ["scripts", "pnpm"]
+keys = ["scripts", "pnpm", "postcss"]
 
 # Tool settings in any pyproject.toml, which override the root's for that folder, and
 # what runs code on install or under the tests (entry points such as pytest plugins,

@@ -57,7 +57,20 @@ Es la puerta del [ADR 0020](../adr/0020-the-agent-team-decides-and-a-gate-it-can
   - **Dependencias:** falla con paquetes nuevos de `uv.lock` o `pnpm-lock.yaml` que no nombre «Dependencias nuevas». Cuentan como «control» los que ejecutan código al instalarse, los que cambian de fuente o de hash sin cambiar de versión y un cambio en las `[options]` de `uv.lock`. Un lockfile que no se puede leer hace fallar la puerta.
   - **`flujo`:** el título, el identificador, las secciones y el orden del test en rojo, como antes, ahora desde la puerta.
 - Dependabot no puede escribir el tamaño ni las dependencias, así que la puerta no se los pide mientras todos los commits del PR sean suyos; con un commit de otro, se juzga como cualquier PR. Las marcas sí se le piden, y las declara quien edite el cuerpo. La aprobación y los tests le aplican igual.
-- `.github/CODEOWNERS` lista los controles, los mismos que la marca «control» de `team.toml`, y un test lo comprueba. Son los workflows y scripts de CI, la configuración de cada check y los ficheros que la sustituyen (`pytest.ini`, `ruff.toml`, `uv.toml`, los `mise*.toml`, `vite.config.*`…), los scripts de los checks locales y los módulos que importan, la configuración del agente, las migraciones, `infra/`, la gestión de secretos y los tests de oráculo.
+- `.github/CODEOWNERS` lista los controles, los mismos que la marca «control» de `team.toml`, y un test lo comprueba. Son estos:
+  - Los workflows y scripts de CI.
+  - La configuración de cada check y los ficheros de configuración conocidos que la sustituyen (`pytest.ini`, `.pytest.toml`, `.coveragerc.toml`, `.importlinter`, `ruff.toml`, `uv.toml`, los de mise en cualquier carpeta, `vite.config.*`, `eslint-suppressions.json`…).
+  - Lo que cambia lo que ve un check sin configurarlo: `sitecustomize`, `*.dist-info`, `pyvenv.cfg`, `*.pyi`, `typings/` y `*.pyc`.
+  - Los scripts de los checks locales y los módulos que importan.
+  - La configuración del agente, las migraciones, `infra/`, la gestión de secretos y los tests de oráculo.
+
+  `test_control_paths.py` falla si falta uno. Saca de la biblioteca instalada los nombres de pytest, coverage e import-linter; los demás hay que releerlos al subir de versión.
+- Las recetas fijan la configuración de cada check de Python (TWO-97):
+  - Nombran su fichero: `pytest -c pyproject.toml`, `--cov-config`, `lint-imports --config`, `ruff --config` y `pyright --project`.
+  - pytest carga solo los plugins que nombran.
+  - ruff recibe por nombre los ficheros que git sigue o no ignora.
+
+  Así, un fichero de configuración que añada un PR no les gana precedencia. La lista no impide que el código que añade el propio PR (un módulo que suplanta a una biblioteca, un test que parchea el ejecutor) altere lo que ejecutan los tests, porque `ci-ok` ejecuta código del PR: ese límite queda para otro ticket.
 - El PR que añade o cambia la puerta no la pasa: GitHub corre la copia de `main`. Lo juzgan `just check-pr-body`, los tests de `agent_gate.py` y la revisión de la persona.
 
 ## Cuándo se cierra un ticket
