@@ -13,3 +13,14 @@ class UserActor:
     user_id: UserId
     # Out of the repr: the claims carry the email, and a repr can end up in a log.
     claims: Mapping[str, object] = field(repr=False)
+
+
+@dataclass(frozen=True, slots=True)
+class SystemActor:
+    """A job of the worker, which acts for no person: it keeps the worker's own database
+    role and the policies that role has (Arquitectura y convenciones, «Puertos»)."""
+
+    job: str
+
+
+type Actor = UserActor | SystemActor

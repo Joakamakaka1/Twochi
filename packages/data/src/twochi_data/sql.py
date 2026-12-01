@@ -138,6 +138,11 @@ def int_at(row: Row, key: str) -> int:
     return _typed(row, key, int)
 
 
+def optional_int_at(row: Row, key: str) -> int | None:
+    """A nullable integer column."""
+    return None if row[key] is None else int_at(row, key)
+
+
 def float_at(row: Row, key: str) -> float:
     """A `double precision` column."""
     return _typed(row, key, float)

@@ -11,11 +11,11 @@ from uuid import uuid4
 
 import pytest
 from conftest import API_URL, WORKER_URL, Couples, TestCouple
-from twochi_application.jobs import TurnRecorded
-from twochi_application.sessions import record_turn
 
 from twochi_application.chat import TakeTurn, take_turn
+from twochi_application.jobs import TurnRecorded
 from twochi_application.ports import MessageRole, SessionSummarizerError
+from twochi_application.sessions import record_turn
 from twochi_application.testing import (
     FakeJobQueue,
     FakePetVoice,
@@ -112,8 +112,9 @@ async def add_pairs(
         answered = await inserted(
             couples,
             "insert into app.messages (couple_id, conversation_id, user_id, role, "
-            "content, reply_to, emotion, animation, created_at) "
-            "values ($1, $2, $3, 'pet', $4, $5, 'happy', 'happy', $6) returning id",
+            "content, reply_to, emotion, animation, created_at, model) "
+            "values ($1, $2, $3, 'pet', $4, $5, 'happy', 'happy', $6, 'test-model') "
+            "returning id",
             couple.id,
             conversation,
             couple.bruno,

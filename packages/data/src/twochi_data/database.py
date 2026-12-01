@@ -12,13 +12,14 @@ import logging
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 
-from twochi_application.actors import UserActor
+from twochi_application.actors import Actor, SystemActor
 from twochi_application.ports import DatabaseUnavailableError
 from twochi_data.affinities import PostgresAffinityRepository
 from twochi_data.chat import PostgresChatRepository, PostgresPersonaVersionRepository
 from twochi_data.events import PostgresPetEventRepository
 from twochi_data.persona import PostgresPersonaTraitRepository
 from twochi_data.pets import PostgresPetRepository
+from twochi_data.sessions import PostgresSessionRepository
 from twochi_data.sql import (
     CONNECT_ERRORS,
     Connection,
@@ -42,6 +43,7 @@ class PostgresTransaction:
         self._style_samples = PostgresStyleSampleRepository(connection)
         self._persona_versions = PostgresPersonaVersionRepository(connection)
         self._chat = PostgresChatRepository(connection)
+        self._sessions = PostgresSessionRepository(connection)
 
     @property
     def pets(self) -> PostgresPetRepository:
@@ -70,6 +72,10 @@ class PostgresTransaction:
     @property
     def chat(self) -> PostgresChatRepository:
         return self._chat
+
+    @property
+    def sessions(self) -> PostgresSessionRepository:
+        return self._sessions
 
 
 class PostgresDatabase:
@@ -103,10 +109,12 @@ class PostgresDatabase:
         return self._connection
 
     @asynccontextmanager
-    async def transaction(
-        self, actor: UserActor
-    ) -> AsyncGenerator[PostgresTransaction]:
-        """Open a transaction that applies RLS with the actor's role and claims.
+    async def transaction(self, actor: Actor) -> AsyncGenerator[PostgresTransaction]:
+        """Open a transaction that applies RLS for the actor.
+
+        A person's runs as `authenticated` with the claims of their token. A job's
+        keeps the role the connection logged in with, the worker's, which has its own
+        policies.
 
         A connection lost while beginning is replaced once, since nothing ran yet. One
         lost later is unavailable and never retried: what ran is unknown.
@@ -129,18 +137,20 @@ class PostgresDatabase:
                 await self._raise_if_lost(connection, error)
                 raise
 
-    async def _begin(self, actor: UserActor) -> tuple[Connection, Transaction]:
+    async def _begin(self, actor: Actor) -> tuple[Connection, Transaction]:
         for attempt in range(2):
             connection = await self._connected()
             transaction = connection.begin()
             try:
                 await transaction.start()
-                # Both are `local`: they end with the transaction, as the pooler needs.
-                await connection.execute("set local role authenticated")
-                await connection.execute(
-                    "select set_config('request.jwt.claims', $1, true)",
-                    json.dumps(dict(actor.claims)),
-                )
+                if not isinstance(actor, SystemActor):
+                    # Both are `local`: they end with the transaction, as the pooler
+                    # needs.
+                    await connection.execute("set local role authenticated")
+                    await connection.execute(
+                        "select set_config('request.jwt.claims', $1, true)",
+                        json.dumps(dict(actor.claims)),
+                    )
             except Exception as error:
                 if not connection_lost(connection, error):
                     await _rollback_quietly(transaction)

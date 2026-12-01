@@ -8,7 +8,8 @@ from decimal import Decimal
 from enum import StrEnum
 from typing import Protocol
 
-from twochi_application.actors import UserActor
+from twochi_application.actors import Actor
+from twochi_application.jobs import Job
 from twochi_domain.care import Applied, CareAction, Reaction, SicknessChange
 from twochi_domain.catalog import Affinity, ItemKey
 from twochi_domain.chat import ChatMode
@@ -218,6 +219,14 @@ class HistoryLine:
 
 
 @dataclass(frozen=True, slots=True)
+class ConversationHistory:
+    """The summary of a conversation's oldest messages and the ones after it."""
+
+    summary: str | None
+    lines: tuple[HistoryLine, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class ChatMessage:
     """A message as its speaker reads it back. `status` is a person's message's;
     `emotion` and `animation` come with the pet's answers."""
@@ -293,6 +302,8 @@ class VoiceRequest:
     message: str
     now: datetime
     setting: ChatSetting
+    # What the conversation said before the history's first message, if it was folded.
+    summary: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -355,10 +366,11 @@ class ChatRepository(Protocol):
         hidden."""
         ...
 
-    async def recent(
+    async def history(
         self, conversation_id: ConversationId, *, limit: int
-    ) -> tuple[HistoryLine, ...]:
-        """The conversation's last answered messages each way, oldest first."""
+    ) -> ConversationHistory:
+        """What the voice hears of the conversation: its summary, if any, and the last
+        `limit` answered messages after it that were not forgotten, oldest first."""
         ...
 
     async def messages(
@@ -462,6 +474,93 @@ class CareRecord:
     applied: Applied
 
 
+@dataclass(frozen=True, slots=True)
+class SessionMessage:
+    """A message of a conversation that its summary does not cover yet."""
+
+    id: int
+    line: HistoryLine
+
+
+@dataclass(frozen=True, slots=True)
+class SessionState:
+    """A conversation's summary, the last message it covers and the answered messages
+    after that one, oldest first."""
+
+    summary: str | None
+    through_message_id: int | None
+    messages: tuple[SessionMessage, ...]
+
+
+class SessionRepository(Protocol):
+    """The conversations' summaries, for the worker's jobs only."""
+
+    async def unsummarized(
+        self, conversation_id: ConversationId, *, limit: int
+    ) -> SessionState | None:
+        """The conversation's summary and its first `limit` answered messages after it
+        that were not forgotten; None if it does not exist."""
+        ...
+
+    async def fold(
+        self,
+        conversation_id: ConversationId,
+        *,
+        summary: str,
+        through_message_id: int,
+        after_message_id: int | None,
+    ) -> bool:
+        """Store the summary, now covering up to `through_message_id`, if it still
+        covered up to `after_message_id` (another worker may have folded meanwhile);
+        False, and nothing stored, if not."""
+        ...
+
+
+class JobQueueError(TwochiError):
+    """A job could not be enqueued. Its adapter translates the provider's errors."""
+
+
+class JobQueue(Protocol):
+    """Hands slow work to the worker: across the network, and it can fail."""
+
+    async def enqueue(self, job: Job) -> None:
+        """Enqueue the job for the worker; JobQueueError if it could not be."""
+        ...
+
+
+@dataclass(frozen=True, slots=True)
+class SummaryRequest:
+    """What the summarizer folds: the summary so far, if any, and the messages that
+    come after what it covers, oldest first."""
+
+    summary: str | None
+    lines: tuple[HistoryLine, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class SummaryReply:
+    """The new summary and what producing it cost."""
+
+    summary: str
+    model: str
+    usage: VoiceUsage
+
+
+class SessionSummarizerError(TwochiError):
+    """The summarizer gave no usable summary. Its adapter translates the provider's
+    errors to it."""
+
+
+class SessionSummarizer(Protocol):
+    """Folds messages into a conversation's summary: across the network, it costs money
+    and it varies. Haiku is on the other side (spec TWO-60, «Agente»)."""
+
+    async def summarize(self, request: SummaryRequest) -> SummaryReply:
+        """The summary of the old one and the new messages; SessionSummarizerError if
+        none came."""
+        ...
+
+
 class Transaction(Protocol):
     """The repositories bound to one open transaction."""
 
@@ -486,12 +585,16 @@ class Transaction(Protocol):
     @property
     def chat(self) -> ChatRepository: ...
 
+    @property
+    def sessions(self) -> SessionRepository: ...
+
 
 class Database(Protocol):
     """A minimal unit of work: one transaction per call, with RLS for the actor."""
 
-    def transaction(self, actor: UserActor) -> AbstractAsyncContextManager[Transaction]:
-        """Open a transaction that applies RLS with the actor's role and claims."""
+    def transaction(self, actor: Actor) -> AbstractAsyncContextManager[Transaction]:
+        """Open a transaction that applies RLS for the actor: a person's role and
+        claims, or the worker's own role for a job."""
         ...
 
 
