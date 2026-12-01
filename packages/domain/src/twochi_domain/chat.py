@@ -33,6 +33,8 @@ FOLD_SIZE = 6
 HISTORY_LIMIT = UNSUMMARIZED_LIMIT
 # What a summary may take in the prompt: a few short paragraphs.
 SUMMARY_MAX_LENGTH = 2000
+# How many messages of the whole history one page brings.
+HISTORY_PAGE_SIZE = 30
 
 
 def chat_mode(people: PetPeople, user: UserId) -> ChatMode | None:

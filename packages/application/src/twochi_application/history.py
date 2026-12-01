@@ -1,0 +1,140 @@
+"""The whole history of the caretaker with a pet (GLOSSARY.md, «Conversación») and the
+marks they give its answers, «eso no lo diría» and «me encanta»: all their
+conversations, paged backwards; a message found by its key, to recover the pet's answer
+when the connection was lost; and one verdict per answer and person, with a note if
+they want.
+"""
+
+from dataclasses import dataclass, replace
+from datetime import datetime
+
+from twochi_application.actors import UserActor
+from twochi_application.care import PetNotFoundError
+from twochi_application.ports import (
+    Clock,
+    Database,
+    HistoryMessage,
+    MessageStatus,
+    Transaction,
+)
+from twochi_domain.chat import HISTORY_PAGE_SIZE, ChatMode, chat_mode, claim_stale
+from twochi_domain.errors import TwochiError
+from twochi_domain.feedback import (
+    Feedback,
+    FeedbackVerdict,
+    feedback_source,
+)
+from twochi_domain.ids import PetId, UserId
+
+
+class MessageNotFoundError(TwochiError):
+    """The message is unknown, or not the caller's to read: they cannot tell which."""
+
+
+@dataclass(frozen=True, slots=True)
+class MessagesPage:
+    """A page of the history, oldest first. `next_before` is the message to ask `before`
+    for the page that comes earlier, or None when this is the first of the history."""
+
+    messages: tuple[HistoryMessage, ...]
+    next_before: int | None
+
+
+@dataclass(frozen=True, slots=True)
+class MessageExchange:
+    """A message the caller sent and the pet's answer, once it has one."""
+
+    message: HistoryMessage
+    reply: HistoryMessage | None
+
+
+@dataclass(frozen=True, slots=True)
+class GiveFeedback:
+    """A verdict on one of the pet's answers, with an optional note."""
+
+    actor: UserActor
+    message_id: int
+    verdict: FeedbackVerdict
+    note: str | None
+
+
+async def list_messages(
+    actor: UserActor,
+    pet_id: PetId,
+    *,
+    before: int | None,
+    db: Database,
+    clock: Clock,
+) -> MessagesPage:
+    """A page of the caretaker's messages with the pet across all their conversations,
+    ending before the message `before` or at the newest. A message pending past its
+    timeout shows as failed. Forgotten messages stay: they are the speaker's."""
+    user = actor.user_id
+    async with db.transaction(actor) as tx:
+        await _caretaker_chat(tx, pet_id, user)
+        # One more than a page, to know whether there is an earlier one.
+        found = await tx.history.page(
+            pet_id, user, ChatMode.NORMAL, before=before, limit=HISTORY_PAGE_SIZE + 1
+        )
+    now = clock.now()
+    page = tuple(
+        _as_seen(message, now) for message in reversed(found[:HISTORY_PAGE_SIZE])
+    )
+    return MessagesPage(
+        messages=page,
+        next_before=page[0].id if len(found) > HISTORY_PAGE_SIZE else None,
+    )
+
+
+async def get_message(
+    actor: UserActor,
+    pet_id: PetId,
+    client_message_id: str,
+    *,
+    db: Database,
+    clock: Clock,
+) -> MessageExchange:
+    """The message the caretaker sent to the pet with this key, and the pet's answer if
+    it has one; MessageNotFoundError for any other key, anyone else's included."""
+    user = actor.user_id
+    async with db.transaction(actor) as tx:
+        await _caretaker_chat(tx, pet_id, user)
+        found = await tx.history.exchange(pet_id, user, client_message_id)
+    if not found:
+        raise MessageNotFoundError
+    reply = found[1] if len(found) > 1 else None
+    return MessageExchange(message=_as_seen(found[0], clock.now()), reply=reply)
+
+
+async def give_feedback(cmd: GiveFeedback, *, db: Database, clock: Clock) -> Feedback:
+    """Store the verdict on the answer, replacing the actor's earlier one.
+
+    Only a pet's answer of the actor's own conversation can be marked: any other message
+    is MessageNotFoundError, as if it did not exist. The source follows the mode of the
+    conversation it was said in.
+    """
+    feedback = Feedback(verdict=cmd.verdict, note=cmd.note)
+    async with db.transaction(cmd.actor) as tx:
+        mode = await tx.feedback.mode_of(cmd.message_id, cmd.actor.user_id)
+        if mode is None or not await tx.feedback.give(
+            cmd.message_id,
+            cmd.actor.user_id,
+            feedback,
+            feedback_source(mode),
+            at=clock.now(),
+        ):
+            raise MessageNotFoundError
+    return feedback
+
+
+async def _caretaker_chat(tx: Transaction, pet_id: PetId, user: UserId) -> None:
+    people = await tx.pets.people(pet_id)
+    # The mirror (TWO-70) is not open yet: only the caretaker talks.
+    if people is None or chat_mode(people, user) is not ChatMode.NORMAL:
+        raise PetNotFoundError
+
+
+def _as_seen(message: HistoryMessage, now: datetime) -> HistoryMessage:
+    if message.status is MessageStatus.PENDING and claim_stale(message.created_at, now):
+        return replace(message, status=MessageStatus.FAILED)
+    return message

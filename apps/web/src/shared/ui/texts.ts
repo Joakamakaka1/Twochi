@@ -107,6 +107,17 @@ export const texts = {
     waiting: "Esperando respuesta…",
     tooLong: "Tu mensaje es demasiado largo: acórtalo un poco.",
     unavailable: "El chat no está disponible ahora mismo.",
+    // Earlier messages of the history, read a page at a time.
+    older: "Ver mensajes anteriores",
+    olderLoading: "Cargando mensajes anteriores…",
+    // «Eso no lo diría» and «me encanta» on the pet's answers.
+    marks: {
+      group: (petName: string) => `¿Cómo ha sonado ${petName}?`,
+      verdicts: { not_me: "Eso no lo diría", love_it: "Me encanta" },
+      note: "Nota (opcional)",
+      save: "Guardar",
+      cancel: "Cancelar",
+    },
   },
   auth: {
     signInWithGoogle: "Entrar con Google",

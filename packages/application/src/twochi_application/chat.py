@@ -12,7 +12,6 @@ from twochi_application.care import IdempotencyKeyReusedError, PetNotFoundError
 from twochi_application.fallbacks import FallbackReason, fallback_turn
 from twochi_application.jobs import TurnRecorded
 from twochi_application.ports import (
-    ChatMessage,
     Claim,
     Clock,
     Database,
@@ -178,30 +177,6 @@ async def take_turn(
     # The answer is committed: now the worker may read it.
     await _enqueue(queue, TurnRecorded(claim.conversation_id))
     return result
-
-
-async def list_open_messages(
-    actor: UserActor, pet_id: PetId, *, db: Database, clock: Clock
-) -> tuple[ChatMessage, ...]:
-    """The messages of the caretaker's open conversation with the pet, oldest first;
-    none once it closed. A message pending past its timeout shows as failed."""
-    user = actor.user_id
-    async with db.transaction(actor) as tx:
-        people = await tx.pets.people(pet_id)
-        if people is None or chat_mode(people, user) is not ChatMode.NORMAL:
-            raise PetNotFoundError
-        now = clock.now()
-        conversation = await tx.chat.open_conversation(
-            pet_id, user, ChatMode.NORMAL, since=now - CONVERSATION_IDLE
-        )
-        found = () if conversation is None else await tx.chat.messages(conversation)
-    return tuple(_as_seen(message, now) for message in found)
-
-
-def _as_seen(message: ChatMessage, now: datetime) -> ChatMessage:
-    if message.status is MessageStatus.PENDING and claim_stale(message.created_at, now):
-        return replace(message, status=MessageStatus.FAILED)
-    return message
 
 
 async def _replay(

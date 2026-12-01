@@ -226,6 +226,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/pets/{pet_id}/messages/{client_message_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Message */
+        get: operations["message_api_pets__pet_id__messages__client_message_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/messages/{message_id}/feedback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Feedback */
+        post: operations["feedback_api_messages__message_id__feedback_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -299,6 +333,33 @@ export interface components {
          */
         Emotion: "happy" | "sad" | "angry" | "surprised" | "calm" | "sleepy";
         /**
+         * FeedbackIn
+         * @description A verdict on a pet's answer, with a note if the caller wants. Marking again
+         *     replaces both; a note of blanks is no note.
+         */
+        FeedbackIn: {
+            verdict: components["schemas"]["FeedbackVerdict"];
+            note?: components["schemas"]["NoteText"] | null;
+        };
+        /**
+         * FeedbackOut
+         * @description The mark now on the answer.
+         */
+        FeedbackOut: {
+            verdict: components["schemas"]["FeedbackVerdict"];
+            /** Note */
+            note: string | null;
+            /** Message Id */
+            message_id: number;
+        };
+        /**
+         * FeedbackVerdict
+         * @description What the person says of the answer: it is not how the person it represents would
+         *     say it, or it is so much theirs that it is worth keeping.
+         * @enum {string}
+         */
+        FeedbackVerdict: "not_me" | "love_it";
+        /**
          * FoodKey
          * @description A food: given in the kitchen, it raises hunger.
          * @enum {string}
@@ -370,9 +431,26 @@ export interface components {
             };
         };
         /**
+         * MessageExchangeOut
+         * @description A message the caller sent and the pet's answer, null while it has none.
+         */
+        MessageExchangeOut: {
+            message: components["schemas"]["MessageOut"];
+            reply: components["schemas"]["MessageOut"] | null;
+        };
+        /**
+         * MessageFeedbackOut
+         * @description What the caller said of a pet's answer.
+         */
+        MessageFeedbackOut: {
+            verdict: components["schemas"]["FeedbackVerdict"];
+            /** Note */
+            note: string | null;
+        };
+        /**
          * MessageOut
-         * @description A message of the open conversation. `status` comes on the caller's messages;
-         *     `emotion` and `animation` on the pet's answers.
+         * @description A message of the history. `status` comes on the caller's messages; `emotion`,
+         *     `animation` and `feedback` (their own mark) on the pet's answers.
          */
         MessageOut: {
             /** Id */
@@ -383,6 +461,7 @@ export interface components {
             status: components["schemas"]["MessageStatus"] | null;
             emotion: components["schemas"]["Emotion"] | null;
             animation: components["schemas"]["Animation"] | null;
+            feedback: components["schemas"]["MessageFeedbackOut"] | null;
             /**
              * Created At
              * Format: date-time
@@ -404,13 +483,18 @@ export interface components {
         MessageText: string;
         /**
          * MessagesOut
-         * @description The caller's open conversation with the pet, oldest first; empty once closed.
+         * @description A page of the caller's history with the pet, oldest first. `next_before` is the
+         *     `before` that asks for the earlier page, or null on the first of the history.
          */
         MessagesOut: {
             /** Messages */
             messages: components["schemas"]["MessageOut"][];
+            /** Next Before */
+            next_before: number | null;
             /** Message Max Length */
             message_max_length: number;
+            /** Note Max Length */
+            note_max_length: number;
         };
         /**
          * Mood
@@ -447,6 +531,7 @@ export interface components {
             fun: components["schemas"]["NeedOut"];
             affection: components["schemas"]["NeedOut"];
         };
+        NoteText: string;
         /**
          * PersonaOut
          * @description The Ficha's two tabs: «Cómo soy yo» (`about_me`) and «Cómo te veo»
@@ -1179,7 +1264,9 @@ export interface operations {
     };
     messages_api_pets__pet_id__messages_get: {
         parameters: {
-            query?: never;
+            query?: {
+                before?: number | null;
+            };
             header?: {
                 "X-Twochi-Auth"?: string | null;
             };
@@ -1197,6 +1284,107 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MessagesOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    message_api_pets__pet_id__messages__client_message_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Twochi-Auth"?: string | null;
+            };
+            path: {
+                pet_id: string;
+                client_message_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MessageExchangeOut"];
+                };
+            };
+            /** @description No such message of the caller's on this pet. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        type: string;
+                        title: string;
+                        status: number;
+                        /** @enum {string} */
+                        code: "not_found";
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    feedback_api_messages__message_id__feedback_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Twochi-Auth"?: string | null;
+            };
+            path: {
+                message_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FeedbackIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FeedbackOut"];
+                };
+            };
+            /** @description No such answer of the caller's: unknown, not a pet's or someone else's. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        type: string;
+                        title: string;
+                        status: number;
+                        /** @enum {string} */
+                        code: "not_found";
+                    };
                 };
             };
             /** @description Validation Error */

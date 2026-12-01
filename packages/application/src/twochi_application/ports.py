@@ -14,6 +14,7 @@ from twochi_domain.care import Applied, CareAction, Reaction, SicknessChange
 from twochi_domain.catalog import Affinity, ItemKey
 from twochi_domain.chat import ChatMode
 from twochi_domain.errors import TwochiError
+from twochi_domain.feedback import Feedback, FeedbackSource
 from twochi_domain.ids import (
     ConversationId,
     CoupleId,
@@ -238,6 +239,60 @@ class ChatMessage:
     emotion: Emotion | None
     animation: Animation | None
     created_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class HistoryMessage(ChatMessage):
+    """A message of the history, with the mark its speaker gave it if it is a pet's
+    answer. Only their own: no one else's mark is ever readable."""
+
+    feedback: Feedback | None = None
+
+
+class MessageHistoryRepository(Protocol):
+    """The actor's own messages across all their conversations with a pet."""
+
+    async def page(
+        self,
+        pet_id: PetId,
+        user: UserId,
+        mode: ChatMode,
+        *,
+        before: int | None,
+        limit: int,
+    ) -> Sequence[HistoryMessage]:
+        """At most `limit` messages of the person's conversations with the pet in this
+        mode, the newest first: all of them, or those before the message `before`."""
+        ...
+
+    async def exchange(
+        self, pet_id: PetId, user: UserId, client_message_id: str
+    ) -> Sequence[HistoryMessage]:
+        """The message the person sent to the pet with this key and the pet's answer to
+        it, if it has one, oldest first; empty if there is no such message."""
+        ...
+
+
+class FeedbackRepository(Protocol):
+    """The marks the actor gave the pet's answers: only theirs, under RLS."""
+
+    async def mode_of(self, message_id: int, user: UserId) -> ChatMode | None:
+        """The mode of the conversation of a pet's answer of the person's; None for any
+        other message, which is hidden from them or not an answer."""
+        ...
+
+    async def give(
+        self,
+        message_id: int,
+        user: UserId,
+        feedback: Feedback,
+        source: FeedbackSource,
+        *,
+        at: datetime,
+    ) -> bool:
+        """Store the mark, replacing the one the person gave the answer before; False if
+        there is no such answer."""
+        ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -587,6 +642,12 @@ class Transaction(Protocol):
 
     @property
     def sessions(self) -> SessionRepository: ...
+
+    @property
+    def history(self) -> MessageHistoryRepository: ...
+
+    @property
+    def feedback(self) -> FeedbackRepository: ...
 
 
 class Database(Protocol):
