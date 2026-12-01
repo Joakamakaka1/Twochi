@@ -98,8 +98,15 @@ describe("mostUrgent", () => {
 });
 
 describe("the energy of a pet asleep", () => {
+  // Asleep the API gives the energy a rising rate and the others falling ones.
   const asleepWith = (asleep: boolean) => ({
-    ...petWith({ hunger: [10, 0], energy: [10, 0], hygiene: [10, 0], fun: [80, 0], affection: [80, 0] }),
+    ...petWith({
+      hunger: [10, asleep ? -1 : -4],
+      energy: [10, asleep ? 12 : -4],
+      hygiene: [10, asleep ? -1.5 : -2],
+      fun: [80, 0],
+      affection: [80, 0],
+    }),
     asleep,
   });
   const asking = (pet: Pet) =>
@@ -110,6 +117,12 @@ describe("the energy of a pet asleep", () => {
   it("does not ask for rest while it sleeps: the energy is rising", () => {
     expect(asking(asleepWith(true))).toEqual(["hunger", "hygiene"]);
     expect(mostUrgent(needBars(asleepWith(true), at(READ_AT)))).toBe("hunger");
+  });
+
+  it("asks for any need that is not rising, whatever the pet does", () => {
+    const pet = { ...asleepWith(true), asleep: false };
+
+    expect(asking(pet)).toEqual(["hunger", "hygiene"]);
   });
 
   it("asks for rest while it is awake", () => {

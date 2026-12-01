@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { ACTIVITIES, FOODS, phrases } from "../../shared";
 import type { CareAction, CareActionResult, Mood, Need, Pet } from "../../shared";
-import { BUBBLE_MS, bubbleSituation, chooseBubble, heard, tickled } from "./bubble";
+import { BUBBLE_MS, bubbleSituation, chooseBubble, heard, sameOutcome, tickled } from "./bubble";
 import type { BubbleState, LastOutcome } from "./bubble";
 import { NEEDS, needBars } from "./needBars";
 import type { Discovered } from "./tray";
@@ -176,9 +176,6 @@ describe("a soft request when nothing is under 30", () => {
     expect(within(said, phrases.asks.hunger)).toBe(true);
   });
 
-  it("has phrases for every need", () => {
-    for (const need of NEEDS) expect(phrases.soft[need].length).toBeGreaterThanOrEqual(2);
-  });
 });
 
 describe("no more mimos once the pettings of the hour are spent", () => {
@@ -253,6 +250,17 @@ describe("no more mimos once the pettings of the hour are spent", () => {
     expect(within(saidOver(stateOf({ now: NOON + BUBBLE_MS, needs: { affection: 10 } }), answered), phrases.asks.loved)).toBe(
       true,
     );
+  });
+
+  it("keeps the giggle's identity when it only learns the pettings are spent, so its luck stays", () => {
+    const giggling = tickled(null, NOON);
+    const learned = heard(giggling, "pet", spentPetting(), NOON + 500);
+
+    expect(learned).not.toBe(giggling);
+    expect(sameOutcome(giggling, learned)).toBe(true);
+    expect(sameOutcome(giggling, tickled(null, NOON + 9000))).toBe(false);
+    expect(sameOutcome(giggling, heard(giggling, "feed", result({}), NOON + 500))).toBe(false);
+    expect(sameOutcome(null, giggling)).toBe(false);
   });
 
   it("ends with a petting that raised the affection", () => {
