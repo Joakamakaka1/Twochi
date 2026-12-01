@@ -28,6 +28,12 @@ export const ACTION_ICONS: Readonly<Record<CareAction, string>> = {
   wake: "☀️",
 };
 
+// The pet's state, beside its mood: said in words too, to a screen reader and on a wide screen.
+export const AWAKE_ICON = "☀️";
+export const ASLEEP_ICON = "🌙";
+
+export const TALK_ICON = "💬";
+
 // Next to the sick pet; its mood is already said in words.
 export const SICK_ICON = "🤒";
 

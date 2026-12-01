@@ -3,33 +3,46 @@
   display: flex;
   flex: 1;
   flex-direction: column;
-  gap: var(--space-3);
+  gap: var(--stack-gap);
 }
 
+/* Two rows whatever the mood says: the name with the chips, then the streak. The chips never
+   wrap and the name gives way to them on one line, so no mood makes the header taller. */
 .status {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
+  gap: var(--space-1) var(--space-2);
 }
 
 .name {
-  font-size: var(--text-xl);
+  overflow: hidden;
+  font-size: var(--text-lg);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .chips {
   display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
+  gap: var(--space-1);
 }
 
 .chip {
-  padding: var(--space-1) var(--space-3);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: var(--space-1) var(--space-2);
   border-radius: var(--radius-pill);
   background: var(--color-primary);
-  font-size: var(--text-sm);
+  font-size: var(--text-xs);
   font-weight: var(--weight-strong);
+  line-height: var(--leading-tight);
+  white-space: nowrap;
+}
+
+.chipWords {
+  max-width: var(--chip-words);
+  overflow: hidden;
 }
 
 .chip[data-mood="happy"] {
@@ -50,15 +63,29 @@
   color: var(--color-surface);
 }
 
+.streak {
+  grid-column: 1 / -1;
+  display: flex;
+  /* The badge's two lines sit close together, so the header is not taller than it must be. */
+  line-height: var(--leading-tight);
+}
+
 /* The room: its backdrop at the back, the transparent scene over it, the bubble on top. */
 .stage {
+  /* The pet stands above the way into the chat, not behind it. */
+  --dock-space: 0;
   position: relative;
   flex: 1;
-  min-height: 40dvh;
+  /* Whatever is left, and no less than this: the stage is the one part that gives. */
+  min-height: 24dvh;
   overflow: hidden;
   border-radius: var(--radius-lg);
   background: var(--color-surface);
   box-shadow: var(--shadow-card);
+}
+
+.stage[data-chat] {
+  --dock-space: calc(var(--talk-reserve) * (var(--tap-size-small) + var(--space-3)));
 }
 
 .backdrop {
@@ -66,14 +93,68 @@
   inset: 0;
   width: 100%;
   height: 100%;
-  object-fit: cover;
-  object-position: center bottom;
+  /* Fitted whole, never cropped: the picture reaches far past its frame (backdrops/), so
+     what the stage has left over is more wall and floor, not a cut piece of furniture. */
+  object-fit: fill;
   animation: fade-in calc(var(--motion-quick) * 3) ease-out;
 }
 
 .scene {
   position: absolute;
+  inset: 0 0 var(--dock-space);
+}
+
+/* The 3D chunk still on its way: the pet's shape, in the scene's place. */
+.loading {
+  position: absolute;
   inset: 0;
+  display: grid;
+  place-items: end center;
+  padding-bottom: 12%;
+}
+
+.loadingLabel {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.loadingPet {
+  width: 34%;
+  max-width: 100%;
+  aspect-ratio: 3 / 4;
+  border-radius: var(--radius-blob);
+  background: var(--color-line);
+  animation: breathe calc(var(--motion-quick) * 12) ease-in-out infinite alternate;
+}
+
+@keyframes breathe {
+  from {
+    opacity: 0.45;
+  }
+}
+
+/* The «+N» of a care, moved from where CareDeltas draws it (over the pet's lower half, and its face
+   while it floats up) to the left of the stage, a little below the middle: beside the pet, clear of
+   the bubble above and the way into the chat below. Only its place is set here. */
+.deltas {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.deltas > [aria-hidden="true"] {
+  inset: 58% auto auto var(--space-2);
+  flex-direction: column;
+  flex-wrap: nowrap;
+  align-items: flex-start;
+  gap: var(--space-1);
+  translate: 0 -50%;
+}
+
+.deltas > [aria-hidden="true"] > * {
+  padding-inline: var(--space-2);
+  font-size: var(--text-md);
 }
 
 /* The sick pet's icon, beside its head. Still: the figure already shivers. */
@@ -85,44 +166,82 @@
   pointer-events: none;
 }
 
-/* The way into the chat, at the foot of the stage, below the pet. */
+/* The foot of the stage: a failed tap's text above the way into the chat, centred. Taps
+   go through the empty parts to the figure. */
+.dock {
+  position: absolute;
+  inset: auto var(--space-2) var(--space-2);
+  display: flex;
+  flex-direction: column;
+  align-items: var(--talk-align);
+  gap: var(--space-1);
+  pointer-events: none;
+}
+
+.dock > * {
+  pointer-events: auto;
+}
+
 .talk {
   --button-fill: var(--color-surface);
   --button-edge: var(--color-primary-edge);
-  position: absolute;
-  bottom: var(--space-3);
-  left: 50%;
   min-height: var(--tap-size-small);
-  padding: var(--space-2) var(--space-4);
+  min-width: var(--tap-size-small);
+  gap: var(--talk-gap);
+  margin-bottom: 0;
+  padding: var(--space-1) var(--talk-pad);
   font-size: var(--text-sm);
-  translate: -50% 0;
+}
+
+.talkWords {
+  max-width: var(--talk-words);
+  overflow: hidden;
+  white-space: nowrap;
 }
 
 .failure {
   display: flex;
   align-items: center;
-  gap: var(--space-3);
+  gap: var(--space-2);
+  width: 100%;
+  padding: var(--space-1) var(--space-1) var(--space-1) var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--color-alert-soft);
+  box-shadow: var(--shadow-card);
 }
 
 .failure > [role="alert"] {
   flex: 1;
+  padding: 0;
+  background: none;
+  font-size: var(--text-xs);
+  line-height: var(--leading-tight);
 }
 
 .retry {
   --button-fill: var(--color-quiet);
   --button-edge: var(--color-quiet-edge);
+  min-height: var(--tap-size-small);
+  margin-bottom: var(--press-depth);
+  padding-inline: var(--space-3);
+  font-size: var(--text-sm);
 }
 
 /* The room's care: big buttons, side by side, for the thumb. */
 .care {
   display: flex;
-  gap: var(--space-3);
+  gap: var(--space-2);
 }
 
+/* One line and one height in every room: the label never wraps, and the size follows the screen. */
 .careButton {
   flex: 1;
   min-width: 0;
-  padding-inline: var(--space-3);
+  min-height: var(--care-size);
+  padding: var(--space-1) var(--space-2);
+  gap: var(--space-1);
+  font-size: var(--care-text);
+  white-space: nowrap;
 }
 
 .careButton[aria-disabled="true"] {
@@ -143,9 +262,9 @@
 /* The room bar at the bottom: four tiles, the current one pressed. */
 .rooms {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: var(--space-2);
-  padding: var(--space-2);
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--space-1);
+  padding: var(--space-1);
   border-radius: var(--radius-lg);
   background: var(--color-surface);
   box-shadow: var(--shadow-card);
@@ -155,11 +274,14 @@
   --button-fill: var(--color-surface);
   --button-edge: var(--color-line);
   flex-direction: column;
-  gap: var(--space-1);
+  gap: 0;
   min-width: 0;
-  padding: var(--space-2) var(--space-1);
+  min-height: var(--tap-size-small);
+  padding: var(--space-1) 0;
   border-radius: var(--radius-md);
-  font-size: var(--text-sm);
+  font-size: var(--text-xs);
+  line-height: var(--leading-tight);
+  white-space: nowrap;
 }
 
 .room[aria-pressed="true"] {
@@ -168,7 +290,7 @@
 }
 
 .roomIcon {
-  font-size: var(--text-xl);
+  font-size: var(--room-icon);
   line-height: 1;
 }
 
