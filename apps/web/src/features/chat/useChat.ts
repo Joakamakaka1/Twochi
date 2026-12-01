@@ -44,5 +44,11 @@ export function useChat(petId: string, onTurn: (turn: Turn) => void) {
     send,
     isPending: turn.isPending,
     failure: chatFailureText(turn.error),
+    // The buttons of the last answer, under it, until the next message goes: `turnKey`
+    // names that turn, so a button tapped for one is never shown tapped for the next.
+    asked:
+      turn.isSuccess
+        ? { turnKey: turn.variables.client_message_id, proposals: turn.data.proposed_actions }
+        : null,
   };
 }

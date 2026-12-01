@@ -131,6 +131,19 @@ export const texts = {
     // Earlier messages of the history, read a page at a time.
     older: "Ver mensajes anteriores",
     olderLoading: "Cargando mensajes anteriores…",
+    // What the pet asks of its caretaker, as buttons under its answer (GLOSSARY.md, «Acción
+    // propuesta»). The item comes in lower case.
+    proposals: {
+      feed: (item: string) => `Darle ${item}`,
+      play: (item: string) => `Jugar: ${item}`,
+      pet: "Acariciarle",
+      bathe: "Bañarle",
+      sleep: "A dormir",
+      wake: "Despertarle",
+      // What a button says once tapped; the pet's own words come from Casa's bubble.
+      done: (label: string) => `${label}: hecho`,
+      refused: (label: string) => `${label}: ahora no puede ser`,
+    },
     // «Eso no lo diría» and «me encanta» on the pet's answers.
     marks: {
       group: (petName: string) => `¿Cómo ha sonado ${petName}?`,

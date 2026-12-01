@@ -1,10 +1,10 @@
-import { QueryClientProvider } from "@tanstack/react-query";
+import { QueryClientProvider, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Component, Suspense, useRef } from "react";
 import type { ReactNode } from "react";
 
-import { AuthGate, ChatSheet, HomeScreen, PersonaScreen, SignOutButton, TastesSection } from "../features";
+import { AuthGate, careActionMutation, ChatSheet, HomeScreen, PersonaScreen, SignOutButton, TastesSection } from "../features";
 import type { ChatSlot } from "../features";
-import { ApiProvider, texts, useCloseOnBack } from "../shared";
+import { ApiProvider, texts, useApi, useCloseOnBack } from "../shared";
 import type { Screen } from "../shared";
 import styles from "./App.module.css";
 import { BottomBar } from "./BottomBar";
@@ -30,7 +30,10 @@ const chat: ChatSlot = (props) => <ChatThatBackCloses {...props} />;
 
 function ChatThatBackCloses(props: Parameters<ChatSlot>[0]) {
   useCloseOnBack(props.onClose);
-  return <ChatSheet {...props} />;
+  // The buttons of the pet's answers take the care route Casa's own buttons take, with its
+  // idempotency and its refusals; Casa shows the pet it leaves.
+  const care = useMutation(careActionMutation(useApi(), props.petId, useQueryClient()));
+  return <ChatSheet {...props} care={care.mutateAsync} />;
 }
 
 // A screen's chunk that fails to load (offline, or a build that has since been replaced) would

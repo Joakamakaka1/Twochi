@@ -132,6 +132,9 @@ _Evitar_: mensaje de la IA
 Lo que la mascota pide en su turno («¿me haces tortilla?»), que llega como un botón («Darle tortilla») para el cuidador. Si lo toca, se aplica como cualquier acción de cuidado, con sus rechazos. El motor solo decide en seco qué botones se muestran: nunca aplica una propuesta en el turno ([ADR 0016](docs/adr/0016-proposed-actions-are-buttons-the-caretaker-taps.md)).
 _Evitar_: acción automática
 
+**Propuesta descartada** (`dropped_actions`):
+Una acción propuesta que no llega como botón, con su motivo, anotada en el mensaje de la mascota: el motor la habría rechazado (`refused`, con su rechazo), no habría subido ninguna necesidad (`no_effect`), su objeto no encaja con la acción (`bad_item`), ya había un botón igual (`duplicate`) o pasaba de dos (`over_limit`).
+
 **Resumen de sesión** (`summary`):
 El resumen rodante de una conversación, que sustituye en el prompt a los mensajes más antiguos para que la mascota no pierda el hilo.
 

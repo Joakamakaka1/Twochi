@@ -38,6 +38,8 @@ export interface ChatSlotProps {
   opener: HTMLElement | null;
   /** Each turn of the pet: Casa plays its clip. */
   onTurn: (turn: Turn) => void;
+  /** Each care the chat's buttons ran, applied or refused: Casa reacts as to a tap in a room. */
+  onCare: (action: CareAction, result: CareActionResult) => void;
   onClose: () => void;
 }
 
@@ -151,8 +153,9 @@ export function PetHome({
         <div className={styles.deltas}>
           <CareDeltas care={cared} />
         </div>
-        {/* While the chat is open, its answers take the bubble's place. */}
-        {talking === null && <PetBubble text={bubble} id={bubbleKey(last, now.getTime())} situation={bubbleSituation(bubbleState, last)} />}
+        {/* While the chat is open, its answers take the bubble's place, except for what a care
+            from its buttons just gave. */}
+        {(talking === null || bubbleKey(last, now.getTime()) !== "state") && <PetBubble text={bubble} id={bubbleKey(last, now.getTime())} situation={bubbleSituation(bubbleState, last)} />}
         {/* At the foot of the stage, over the room: a failed tap's text and the way into the chat
             take no room from the rest of Casa, so nothing moves when they come or go. */}
         <div className={styles.dock}>
@@ -237,6 +240,7 @@ export function PetHome({
           petName: pet.name,
           opener: talking,
           onTurn,
+          onCare: onOutcome,
           onClose: () => {
             setTalking(null);
           },
