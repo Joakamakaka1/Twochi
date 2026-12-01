@@ -1,7 +1,7 @@
 import { hashKey, mutationOptions } from "@tanstack/react-query";
 import type { QueryClient } from "@tanstack/react-query";
 
-import { apiError, isAuthFailure, isStillWanted, LeftBehindError, retryApiWrite, texts } from "../../shared";
+import { apiError, errorKind, isAuthFailure, isStillWanted, LeftBehindError, retryApiWrite, texts } from "../../shared";
 import type { ApiClient, CareAction, CareActionResult, Home, ItemKey, Pet } from "../../shared";
 import { HOME_KEY, homeAfterCare } from "./home";
 
@@ -127,9 +127,12 @@ export function careTaps(mutation: CareMutation, onOutcome: (action: CareAction,
   };
 }
 
-/** What Casa says when a tap failed: nothing after an auth failure, as the gate takes over. */
+/**
+ * What Casa says when a tap failed, by the kind of failure: no connection, the server down
+ * or slow, or the API's own error. Nothing after an auth failure, as the gate takes over.
+ */
 export function careFailureText(error: unknown): string | null {
-  return error === null || isAuthFailure(error) ? null : texts.failure;
+  return error === null || isAuthFailure(error) ? null : texts.errors[errorKind(error)];
 }
 
 /**

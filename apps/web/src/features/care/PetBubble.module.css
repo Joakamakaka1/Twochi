@@ -1,7 +1,7 @@
 /* Over the pet's head, centred on the stage; taps go through to the figure. */
 .slot {
   position: absolute;
-  inset: var(--space-4) var(--space-5) auto;
+  inset: var(--space-2) var(--space-4) auto;
   display: flex;
   justify-content: center;
   pointer-events: none;
@@ -10,11 +10,13 @@
 .bubble {
   position: relative;
   max-width: 100%;
-  padding: var(--space-2) var(--space-4);
+  padding: var(--space-1) var(--space-3);
   border-radius: var(--radius-md);
   background: var(--color-surface);
   box-shadow: var(--shadow-card);
+  font-size: var(--bubble-text);
   font-weight: var(--weight-strong);
+  line-height: var(--leading-tight);
   text-align: center;
   animation: pop calc(var(--motion-quick) * 2) var(--motion-ease);
 }

@@ -1,3 +1,4 @@
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { lazy, Suspense, useCallback, useState } from "react";
 import type { MouseEvent, ReactNode } from "react";
 
@@ -7,14 +8,14 @@ import { bubbleKey, bubbleSituation, celebrating, chooseBubble } from "./bubble"
 import { CareDeltas } from "./CareDeltas";
 import type { CareFeedback } from "./CareDeltas";
 import { Celebration } from "./Celebration";
-import { ACTION_ICONS, ROOM_ICONS, SICK_ICON } from "./icons";
+import { ACTION_ICONS, ASLEEP_ICON, AWAKE_ICON, ROOM_ICONS, SICK_ICON, TALK_ICON } from "./icons";
 import { needBars } from "./needBars";
 import { NeedRings } from "./NeedRings";
 import { PetBubble } from "./PetBubble";
 import styles from "./PetHome.module.css";
 import { roomBackdrop } from "./roomBackdrop";
-import { ROOMS } from "./rooms";
-import type { Room } from "./rooms";
+import { rememberRoom, roomQuery } from "./roomMemory";
+import { roomActions, ROOMS } from "./rooms";
 import { StreakBadge } from "./StreakBadge";
 import { opensTray } from "./tray";
 import type { TrayAction } from "./tray";
@@ -43,6 +44,17 @@ export interface ChatSlotProps {
 /** The chat over Casa, composed in app (a feature never imports another). */
 export type ChatSlot = (props: ChatSlotProps) => ReactNode;
 
+// What the stage shows while the 3D chunk loads: the pet's shape, as still as it will stand, in
+// the same place, so the figure arriving moves nothing.
+function SceneLoading() {
+  return (
+    <div className={styles.loading}>
+      <p className={styles.loadingLabel}>{texts.loading}</p>
+      <span className={styles.loadingPet} aria-hidden="true" />
+    </div>
+  );
+}
+
 // Casa with a pet, upright for the phone: its name, mood and needs on top; the room's
 // backdrop, the pet and its bubble in the middle; the room's care above the room bar.
 export function PetHome({
@@ -54,7 +66,9 @@ export function PetHome({
   streak: Home["streak"];
   chat?: ChatSlot | undefined;
 }) {
-  const [room, setRoom] = useState<Room>("kitchen");
+  // The room Casa was left in, kept across the Ficha (Casa unmounts there), else the one the pet is in.
+  const queryClient = useQueryClient();
+  const { data: room } = useQuery(roomQuery(pet.id, pet.asleep));
   // Feeding and playing first open a tray to choose what to give; the button that opened
   // it gets the focus back when it goes.
   const [tray, setTray] = useState<{ action: TrayAction; opener: HTMLElement } | null>(null);
@@ -82,7 +96,7 @@ export function PetHome({
     [perform],
   );
   const petByTouch = usePetTouches({ asleep: pet.asleep, tap: care.tap, tickle, hearTickle });
-  const actions = ROOMS.find((each) => each.room === room)?.actions ?? [];
+  const actions = roomActions(room, pet.asleep);
   const backdrop = roomBackdrop(room, pet);
   const bars = needBars(pet, now);
   const bubbleState = { pet, bars, now: now.getTime(), round, careFailed: care.failure !== null };
@@ -103,23 +117,27 @@ export function PetHome({
       <header className={styles.status}>
         <h1 className={styles.name}>{texts.care.caringFor(pet.name)}</h1>
         <p className={styles.chips}>
+          <span className={styles.chip} data-asleep={pet.asleep || undefined}>
+            <span aria-hidden="true">{pet.asleep ? ASLEEP_ICON : AWAKE_ICON}</span>
+            {/* On a narrow phone the icon says it, and the words stay for a screen reader. */}
+            <span className={styles.chipWords}>{pet.asleep ? texts.care.asleep : texts.care.awake}</span>
+          </span>
           <span className={styles.chip} data-mood={pet.mood}>
             {texts.care.moodIs(texts.care.moods[pet.mood])}
           </span>
-          <span className={styles.chip} data-asleep={pet.asleep || undefined}>
-            {pet.asleep ? texts.care.asleep : texts.care.awake}
-          </span>
-          <StreakBadge streak={streak} />
         </p>
+        <div className={styles.streak}>
+          <StreakBadge streak={streak} />
+        </div>
       </header>
 
       <NeedRings bars={bars} />
 
-      <div className={styles.stage}>
+      <div className={styles.stage} data-chat={chat !== undefined || undefined}>
         {/* Keyed by the picture, so a new room or the light going off fades in. */}
         <img key={backdrop} className={styles.backdrop} src={backdrop} alt="" />
         <div className={styles.scene}>
-          <Suspense fallback={null}>
+          <Suspense fallback={<SceneLoading />}>
             <PetScene ref={attach} label={texts.care.petFigure(pet.name)} onTap={petByTouch} sick={sick} />
           </Suspense>
         </div>
@@ -130,30 +148,37 @@ export function PetHome({
         )}
         {/* Keyed by the outcome, so healing twice celebrates twice. */}
         {healing && last !== null && <Celebration key={last.at} />}
-        <CareDeltas care={cared} />
+        <div className={styles.deltas}>
+          <CareDeltas care={cared} />
+        </div>
         {/* While the chat is open, its answers take the bubble's place. */}
         {talking === null && <PetBubble text={bubble} id={bubbleKey(last, now.getTime())} situation={bubbleSituation(bubbleState, last)} />}
-        {chat !== undefined && (
-          <button
-            type="button"
-            className={styles.talk}
-            onClick={(event) => {
-              setTalking(event.currentTarget);
-            }}
-          >
-            {texts.chat.open(pet.name)}
-          </button>
-        )}
-      </div>
-
-      {care.failure !== null && (
-        <div className={styles.failure}>
-          <p role="alert">{care.failure}</p>
-          <button type="button" className={styles.retry} onClick={care.retry}>
-            {texts.retry}
-          </button>
+        {/* At the foot of the stage, over the room: a failed tap's text and the way into the chat
+            take no room from the rest of Casa, so nothing moves when they come or go. */}
+        <div className={styles.dock}>
+          {care.failure !== null && (
+            <div className={styles.failure}>
+              <p role="alert">{care.failure}</p>
+              <button type="button" className={styles.retry} onClick={care.retry}>
+                {texts.retry}
+              </button>
+            </div>
+          )}
+          {chat !== undefined && (
+            <button
+              type="button"
+              className={styles.talk}
+              onClick={(event) => {
+                setTalking(event.currentTarget);
+              }}
+            >
+              <span aria-hidden="true">{TALK_ICON}</span>
+              {/* Where there is no room for the words, the icon says it and they stay for a screen reader. */}
+              <span className={styles.talkWords}>{texts.chat.open(pet.name)}</span>
+            </button>
+          )}
         </div>
-      )}
+      </div>
 
       <section className={styles.care} aria-label={texts.care.rooms[room]}>
         {actions.map((action) => (
@@ -180,7 +205,7 @@ export function PetHome({
             className={styles.room}
             aria-pressed={each.room === room}
             onClick={() => {
-              setRoom(each.room);
+              rememberRoom(queryClient, pet.id, each.room);
             }}
           >
             <span className={styles.roomIcon} aria-hidden="true">

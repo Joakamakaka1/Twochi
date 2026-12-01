@@ -1,5 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 500">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 500" preserveAspectRatio="xMidYMax meet">
   <!-- Placeholder bathroom: tiles, a mirror and sink, and a bathtub with bubbles. The real art replaces this file in roomBackdrop.ts. -->
+  <!-- Wall and floor run far past the frame, and the furniture stays inside it: the picture is fitted whole, never cropped, and whatever the stage has left over is more wall and floor. -->
   <defs>
     <pattern id="tiles" width="36" height="36" patternUnits="userSpaceOnUse">
       <rect width="36" height="36" fill="#eefbfc"/>
@@ -11,10 +12,10 @@
       <rect x="25" y="25" width="25" height="25" fill="#d3eef2"/>
     </pattern>
   </defs>
-  <rect width="600" height="310" fill="#d5f0f3"/>
-  <rect y="120" width="600" height="190" fill="url(#tiles)"/>
-  <rect y="310" width="600" height="190" fill="url(#floor)"/>
-  <rect y="304" width="600" height="10" fill="#9fcdd8"/>
+  <rect x="-2000" y="-2000" width="4600" height="2310" fill="#d5f0f3"/>
+  <rect x="-2000" y="120" width="4600" height="190" fill="url(#tiles)"/>
+  <rect x="-2000" y="310" width="4600" height="1700" fill="url(#floor)"/>
+  <rect x="-2000" y="304" width="4600" height="10" fill="#9fcdd8"/>
   <!-- Mirror and sink -->
   <ellipse cx="100" cy="130" rx="54" ry="68" fill="#e9f8ff" stroke="#f7c4d4" stroke-width="8"/>
   <path d="M74 104l30-26M84 132l40-36" stroke="#ffffff" stroke-width="7" stroke-linecap="round"/>
@@ -25,6 +26,7 @@
   <rect x="190" y="150" width="56" height="8" rx="4" fill="#9fcdd8"/>
   <rect x="196" y="156" width="44" height="74" rx="10" fill="#f7c4d4"/>
   <path d="M196 214h44" stroke="#ffffff" stroke-width="5"/>
+  <g transform="translate(-30 0)">
   <!-- Bathtub -->
   <path d="M380 250h230v40c0 34-28 58-62 58H442c-34 0-62-24-62-58z" fill="#ffffff" stroke="#bfe3ea" stroke-width="5"/>
   <rect x="370" y="238" width="250" height="20" rx="10" fill="#ffffff" stroke="#bfe3ea" stroke-width="5"/>
@@ -45,4 +47,5 @@
   <!-- Shower head -->
   <path d="M560 40V110h-30" fill="none" stroke="#9fcdd8" stroke-width="8" stroke-linecap="round"/>
   <path d="M508 110h44l-8 16h-28z" fill="#9fcdd8"/>
+  </g>
 </svg>
