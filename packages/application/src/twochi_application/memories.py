@@ -18,7 +18,6 @@ from twochi_application.ports import (
     Clock,
     Database,
     Embedder,
-    EmbedderError,
     EmbeddingReply,
     ExtractionMessage,
     ExtractionReply,
@@ -37,10 +36,9 @@ from twochi_application.ports import (
 from twochi_domain.chat import CONVERSATION_IDLE, ChatMode
 from twochi_domain.ids import MemoryId
 from twochi_domain.memory import (
-    EMBEDDING_DIMENSIONS,
-    Action,
-    Choice,
+    MemoryAction,
     MemoryCandidate,
+    MemoryChoice,
     MemoryKind,
     StoredMemory,
     Subject,
@@ -58,7 +56,7 @@ _log = logging.getLogger(__name__)
 SWEEP_LIMIT = 50
 # What the episode weighs next to the memories it summarizes.
 _EPISODE_IMPORTANCE = 5
-_ADD = Choice(Action.ADD, None)
+_ADD = MemoryChoice(MemoryAction.ADD, None)
 _ACTOR = SystemActor("extract_memories")
 
 
@@ -151,12 +149,14 @@ async def extract_memories(
     additions: list[NewMemory] = []
     deletions: list[MemoryId] = []
     choices = iter(reconciled.choices if reconciled else ())
-    for candidate, vector, similar in zip(kept, vectors, near, strict=False):
+    for candidate, vector, similar in zip(
+        kept, vectors[: len(kept)], near, strict=True
+    ):
         proposed = next(choices, _ADD) if similar else _ADD
         choice = settle(proposed, [memory.id for memory in similar])
-        if choice.action in {Action.ADD, Action.UPDATE}:
+        if choice.action in {MemoryAction.ADD, MemoryAction.UPDATE}:
             additions.append(_new_memory(candidate, vector, talk, choice.target))
-        elif choice.action is Action.DELETE and choice.target is not None:
+        elif choice.action is MemoryAction.DELETE and choice.target is not None:
             deletions.append(choice.target)
     if episode is not None:
         additions.append(_episode(episode, vectors[-1], talk, person))
@@ -181,12 +181,7 @@ def _zone(talk: MemoryTalk) -> ZoneInfo:
 async def _embed(embedder: Embedder, texts: Sequence[str]) -> EmbeddingReply:
     if not texts:
         return EmbeddingReply((), "", 0, Decimal(0))
-    reply = await embedder.embed_documents(texts)
-    if len(reply.vectors) != len(texts) or any(
-        len(vector) != EMBEDDING_DIMENSIONS for vector in reply.vectors
-    ):
-        raise EmbedderError("unexpected vectors")
-    return reply
+    return await embedder.embed_documents(texts)
 
 
 async def _reconcile(

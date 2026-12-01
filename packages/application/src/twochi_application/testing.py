@@ -30,7 +30,12 @@ from twochi_application.ports import (
     VoiceRequest,
     VoiceUsage,
 )
-from twochi_domain.memory import EMBEDDING_DIMENSIONS, Action, Choice, MemoryCandidate
+from twochi_domain.memory import (
+    EMBEDDING_DIMENSIONS,
+    MemoryAction,
+    MemoryCandidate,
+    MemoryChoice,
+)
 from twochi_domain.turn import Turn
 
 
@@ -133,7 +138,7 @@ class FakeMemoryExtractor:
 
     candidates: Sequence[MemoryCandidate] = ()
     episode: str = "Hablaron un rato."
-    choices: Mapping[str, Choice] = field(default_factory=dict[str, Choice])
+    choices: Mapping[str, MemoryChoice] = field(default_factory=dict[str, MemoryChoice])
     fail_extract: bool = False
     fail_reconcile: bool = False
     during_extract: Callable[[], Awaitable[None]] | None = None
@@ -169,7 +174,7 @@ class FakeMemoryExtractor:
             raise MemoryExtractorError("the extractor failed")
         return ReconcileReply(
             choices=tuple(
-                self.choices.get(case.candidate, Choice(Action.ADD, None))
+                self.choices.get(case.candidate, MemoryChoice(MemoryAction.ADD, None))
                 for case in request.cases
             ),
             model=self.model,

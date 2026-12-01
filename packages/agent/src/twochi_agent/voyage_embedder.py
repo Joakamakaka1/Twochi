@@ -5,6 +5,7 @@ text that was sent, the key or the provider's words, which can repeat either.
 """
 
 import asyncio
+import math
 from collections.abc import Sequence
 from datetime import timedelta
 from decimal import Decimal
@@ -113,4 +114,8 @@ def _read(
 
 
 def _is_number(value: object) -> bool:
-    return isinstance(value, int | float) and not isinstance(value, bool)
+    return (
+        isinstance(value, int | float)
+        and not isinstance(value, bool)
+        and math.isfinite(value)
+    )

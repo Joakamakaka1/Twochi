@@ -25,7 +25,7 @@ from twochi_domain.ids import (
     TraitId,
     UserId,
 )
-from twochi_domain.memory import Choice, MemoryCandidate, StoredMemory
+from twochi_domain.memory import MemoryCandidate, MemoryChoice, StoredMemory
 from twochi_domain.needs import Need
 from twochi_domain.persona import (
     PersonaTrait,
@@ -595,7 +595,6 @@ class MemoryTalk:
     mode: ChatMode
     speaker: UserId
     speaker_name: str
-    # The person the pet represents.
     partner: UserId
     partner_name: str
     timezone: str
@@ -777,7 +776,7 @@ class ReconcileRequest:
 class ReconcileReply:
     """One choice per case, in the order of the request, and what it cost."""
 
-    choices: tuple[Choice, ...]
+    choices: tuple[MemoryChoice, ...]
     model: str
     usage: VoiceUsage
 

@@ -171,6 +171,16 @@ async def test_an_answer_that_is_not_one_vector_of_1024_per_text_is_a_failure(
         await voyage.embedder().embed_documents(["a"])
 
 
+async def test_a_vector_with_a_number_that_is_not_finite_is_a_failure() -> None:
+    body = (
+        '{"data": [{"embedding": [NaN%s], "index": 0}], "usage": {"total_tokens": 1}}'
+    )
+    voyage = FakeVoyage(httpx2.Response(200, text=body % ", 0.1" * (DIMENSIONS - 1)))
+
+    with pytest.raises(EmbedderError):
+        await voyage.embedder().embed_documents(["a"])
+
+
 async def test_an_answer_with_another_number_of_vectors_than_texts_is_a_failure() -> (
     None
 ):

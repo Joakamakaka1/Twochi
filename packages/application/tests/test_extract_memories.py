@@ -31,9 +31,9 @@ from twochi_data.database import PostgresDatabase
 from twochi_data.sql import Row, int_at, text_at, uuid_at
 from twochi_domain.ids import ConversationId, MemoryId
 from twochi_domain.memory import (
-    Action,
-    Choice,
+    MemoryAction,
     MemoryCandidate,
+    MemoryChoice,
     MemoryKind,
     Subject,
     content_hash,
@@ -265,16 +265,19 @@ async def test_the_sweep_skips_a_conversation_whose_memories_were_extracted(
     assert ExtractMemories(done.id) not in queue.jobs
 
 
-async def test_the_sweep_enqueues_at_most_the_limit_oldest_first(
+async def test_the_sweep_enqueues_the_oldest_first_and_at_most_the_limit(
     couples: Couples, worker: PostgresDatabase
 ) -> None:
     couple = await couples.create()
     await talk(couples, couple, "Hola", idle=timedelta(days=3650))
+    recent = await talk(couples, couple, "Hola", idle=timedelta(minutes=21))
     queue = FakeJobQueue()
 
     taken = await sweep(db=worker, queue=queue, clock=FixedClock(NOW), limit=1)
 
+    # Conversations of other tests may be older still, but never the recent one.
     assert taken == len(queue.jobs) == 1
+    assert ExtractMemories(recent.id) not in queue.jobs
 
 
 # The extraction (steps 2 to 7).
@@ -459,6 +462,32 @@ async def test_a_conversation_that_moved_on_meanwhile_is_not_marked(
     assert (await conversation_row(couples, chat.id))["memory_extracted_at"] is None
 
 
+async def test_two_extractions_at_once_write_once(
+    couples: Couples, worker: PostgresDatabase
+) -> None:
+    couple = await couples.create()
+    chat = await talk(couples, couple, "Mi perro se llama Rex")
+    second = FakeMemoryExtractor(
+        candidates=[memory_candidate("Bruno tiene un perro, Rex.", chat.said)]
+    )
+
+    async def another_worker_finishes_first() -> None:
+        assert await run(worker, chat.id, second)
+
+    first = FakeMemoryExtractor(
+        candidates=[memory_candidate("Bruno tiene un perro llamado Rex.", chat.said)],
+        during_extract=another_worker_finishes_first,
+    )
+
+    stored = await run(worker, chat.id, first)
+
+    # The one that came second to the write leaves what the first one wrote.
+    assert not stored
+    contents = {text_at(row, "content") for row in await kept(couples, chat.id)}
+    assert "Bruno tiene un perro, Rex." in contents
+    assert "Bruno tiene un perro llamado Rex." not in contents
+
+
 async def test_a_conversation_still_open_is_not_extracted(
     couples: Couples, worker: PostgresDatabase
 ) -> None:
@@ -570,7 +599,7 @@ async def test_an_update_writes_a_new_memory_and_marks_the_old_one_superseded(
     new = "Bruno tiene un perro llamado Max."
     extractor = FakeMemoryExtractor(
         candidates=[memory_candidate(new, chat.said)],
-        choices={new: Choice(Action.UPDATE, old)},
+        choices={new: MemoryChoice(MemoryAction.UPDATE, old)},
     )
 
     await run(worker, chat.id, extractor)
@@ -595,7 +624,7 @@ async def test_a_delete_marks_the_old_memory_deleted_and_stores_nothing_new(
     text = "Bruno ya no tiene un perro llamado Rex."
     extractor = FakeMemoryExtractor(
         candidates=[memory_candidate(text, chat.said)],
-        choices={text: Choice(Action.DELETE, old)},
+        choices={text: MemoryChoice(MemoryAction.DELETE, old)},
     )
 
     await run(worker, chat.id, extractor)
@@ -617,7 +646,7 @@ async def test_doing_nothing_stores_nothing_for_that_candidate(
     text = "Bruno tiene un perro, Rex."
     extractor = FakeMemoryExtractor(
         candidates=[memory_candidate(text, chat.said)],
-        choices={text: Choice(Action.NOTHING, None)},
+        choices={text: MemoryChoice(MemoryAction.NOTHING, None)},
     )
 
     await run(worker, chat.id, extractor)
@@ -625,7 +654,7 @@ async def test_doing_nothing_stores_nothing_for_that_candidate(
     assert text not in {text_at(r, "content") for r in await kept(couples, chat.id)}
 
 
-async def test_a_candidate_with_nothing_similar_is_added_without_asking_the_model(
+async def test_a_candidate_of_a_pet_with_no_memories_is_added_without_asking_the_model(
     couples: Couples, worker: PostgresDatabase
 ) -> None:
     couple = await couples.create()
@@ -697,8 +726,8 @@ async def test_the_model_cannot_change_a_memory_it_was_not_shown(
             memory_candidate(delete, chat.said),
         ],
         choices={
-            update: Choice(Action.UPDATE, theirs),
-            delete: Choice(Action.DELETE, theirs),
+            update: MemoryChoice(MemoryAction.UPDATE, theirs),
+            delete: MemoryChoice(MemoryAction.DELETE, theirs),
         },
     )
 
@@ -786,3 +815,32 @@ async def test_a_person_that_failed_to_get_an_answer_is_not_read(
 
     (request,) = extractor.extract_requests
     assert "Mensaje perdido" not in [m.text for m in request.messages]
+
+
+async def test_what_the_other_person_shared_is_context_and_is_never_retired(
+    couples: Couples, worker: PostgresDatabase
+) -> None:
+    couple = await couples.create()
+    chat = await talk(couples, couple, "Mi perro Rex ya no está")
+    shared = await remember(
+        couples,
+        couple,
+        "Alice cuenta que Bruno tiene un perro llamado Rex.",
+        speaker=couple.alice,
+        visibility="couple",
+    )
+    update = "Bruno ya no tiene un perro llamado Rex."
+    extractor = FakeMemoryExtractor(
+        candidates=[memory_candidate(update, chat.said)],
+        choices={update: MemoryChoice(MemoryAction.UPDATE, shared)},
+    )
+
+    await run(worker, chat.id, extractor)
+
+    (request,) = extractor.reconcile_requests
+    assert shared in {m.id for m in request.cases[0].similar}
+    untouched = await couples.admin.fetch(
+        "select superseded_by from app.memories where id = $1", shared
+    )
+    assert untouched[0]["superseded_by"] is None
+    assert update in {text_at(r, "content") for r in await kept(couples, chat.id)}

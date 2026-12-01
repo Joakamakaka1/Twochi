@@ -64,7 +64,7 @@ class StoredMemory:
     embedding: tuple[float, ...]
 
 
-class Action(StrEnum):
+class MemoryAction(StrEnum):
     """What to do with a candidate next to what is remembered: keep it as new, replace
     a memory with it, drop a memory it contradicts, or nothing."""
 
@@ -75,10 +75,10 @@ class Action(StrEnum):
 
 
 @dataclass(frozen=True, slots=True)
-class Choice:
+class MemoryChoice:
     """An action and, for an update or a delete, the memory it acts on."""
 
-    action: Action
+    action: MemoryAction
     target: MemoryId | None
 
 
@@ -168,18 +168,18 @@ def nearest(
     return tuple(ranked[:limit])
 
 
-def settle(choice: Choice, shown: Collection[MemoryId]) -> Choice:
+def settle(choice: MemoryChoice, shown: Collection[MemoryId]) -> MemoryChoice:
     """The model's choice, kept to what it was shown: a memory it did not see is never
     changed. An update of one it did not see adds the candidate; a delete of one does
     nothing; adding or doing nothing names no memory."""
     match choice.action:
-        case Action.UPDATE if choice.target in shown:
+        case MemoryAction.UPDATE if choice.target in shown:
             return choice
-        case Action.UPDATE:
-            return Choice(Action.ADD, None)
-        case Action.DELETE if choice.target in shown:
+        case MemoryAction.UPDATE:
+            return MemoryChoice(MemoryAction.ADD, None)
+        case MemoryAction.DELETE if choice.target in shown:
             return choice
-        case Action.DELETE:
-            return Choice(Action.NOTHING, None)
+        case MemoryAction.DELETE:
+            return MemoryChoice(MemoryAction.NOTHING, None)
         case action:
-            return Choice(action, None)
+            return MemoryChoice(action, None)

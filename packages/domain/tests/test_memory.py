@@ -16,9 +16,9 @@ from twochi_domain.memory import (
     EPISODE_MAX_LENGTH,
     MEMORY_MAX_LENGTH,
     SIMILAR_LIMIT,
-    Action,
-    Choice,
+    MemoryAction,
     MemoryCandidate,
+    MemoryChoice,
     MemoryKind,
     StoredMemory,
     Subject,
@@ -265,48 +265,56 @@ def test_the_nearest_are_the_five_with_the_highest_cosine(
 def test_an_update_or_a_delete_of_a_memory_the_model_was_shown_stands() -> None:
     shown = [MemoryId(uuid4()), MemoryId(uuid4())]
 
-    for action in (Action.UPDATE, Action.DELETE):
-        assert settle(Choice(action, shown[1]), shown) == Choice(action, shown[1])
+    for action in (MemoryAction.UPDATE, MemoryAction.DELETE):
+        assert settle(MemoryChoice(action, shown[1]), shown) == MemoryChoice(
+            action, shown[1]
+        )
 
 
 def test_an_update_of_a_memory_that_was_not_shown_adds_the_candidate_instead() -> None:
     shown = [MemoryId(uuid4())]
     elsewhere = MemoryId(UUID(int=7))
 
-    assert settle(Choice(Action.UPDATE, elsewhere), shown) == Choice(Action.ADD, None)
-    assert settle(Choice(Action.UPDATE, None), shown) == Choice(Action.ADD, None)
+    assert settle(MemoryChoice(MemoryAction.UPDATE, elsewhere), shown) == MemoryChoice(
+        MemoryAction.ADD, None
+    )
+    assert settle(MemoryChoice(MemoryAction.UPDATE, None), shown) == MemoryChoice(
+        MemoryAction.ADD, None
+    )
 
 
 def test_a_delete_of_a_memory_that_was_not_shown_does_nothing() -> None:
     shown = [MemoryId(uuid4())]
 
-    assert settle(Choice(Action.DELETE, MemoryId(UUID(int=7))), shown) == Choice(
-        Action.NOTHING, None
+    assert settle(
+        MemoryChoice(MemoryAction.DELETE, MemoryId(UUID(int=7))), shown
+    ) == MemoryChoice(MemoryAction.NOTHING, None)
+    assert settle(MemoryChoice(MemoryAction.DELETE, None), shown) == MemoryChoice(
+        MemoryAction.NOTHING, None
     )
-    assert settle(Choice(Action.DELETE, None), shown) == Choice(Action.NOTHING, None)
 
 
-@pytest.mark.parametrize("action", [Action.ADD, Action.NOTHING])
-def test_adding_or_doing_nothing_names_no_memory(action: Action) -> None:
+@pytest.mark.parametrize("action", [MemoryAction.ADD, MemoryAction.NOTHING])
+def test_adding_or_doing_nothing_names_no_memory(action: MemoryAction) -> None:
     shown = [MemoryId(uuid4())]
 
-    assert settle(Choice(action, shown[0]), shown) == Choice(action, None)
+    assert settle(MemoryChoice(action, shown[0]), shown) == MemoryChoice(action, None)
 
 
 @given(
-    st.sampled_from(Action),
+    st.sampled_from(MemoryAction),
     st.booleans(),
     st.lists(st.integers(0, 5), max_size=4),
 )
 def test_a_settled_choice_only_ever_names_a_memory_that_was_shown(
-    action: Action, name_one: bool, numbers: list[int]
+    action: MemoryAction, name_one: bool, numbers: list[int]
 ) -> None:
     shown = [MemoryId(UUID(int=n)) for n in numbers]
     target = MemoryId(UUID(int=3)) if name_one else None
 
-    settled = settle(Choice(action, target), shown)
+    settled = settle(MemoryChoice(action, target), shown)
 
     assert settled.target is None or settled.target in shown
-    assert (settled.action in {Action.UPDATE, Action.DELETE}) == (
+    assert (settled.action in {MemoryAction.UPDATE, MemoryAction.DELETE}) == (
         settled.target is not None
     )

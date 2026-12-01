@@ -117,21 +117,20 @@ on conflict (pet_id, content_hash) do nothing
 returning id
 """
 
-# A retired memory is one the speaker could read in the pet and that nobody retired
-# first.
+# A retired memory is one the speaker told, in this pet, that nobody retired first.
+# What the speaker reads but did not tell (a memory shared with the couple) is context
+# for the model and is never changed from their chat.
 _SUPERSEDE = """
 update app.memories
 set superseded_by = $2
-where id = $1 and pet_id = $3
-  and (visibility = 'couple' or speaker_user_id = $4)
+where id = $1 and pet_id = $3 and speaker_user_id = $4
   and superseded_by is null and deleted_at is null
 """
 
 _DELETE = """
 update app.memories
 set deleted_at = $2
-where id = $1 and pet_id = $3
-  and (visibility = 'couple' or speaker_user_id = $4)
+where id = $1 and pet_id = $3 and speaker_user_id = $4
   and superseded_by is null and deleted_at is null
 """
 

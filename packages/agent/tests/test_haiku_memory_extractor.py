@@ -29,7 +29,7 @@ from twochi_application.ports import (
     ShownMemory,
 )
 from twochi_domain.ids import MemoryId
-from twochi_domain.memory import Action, Choice, MemoryKind, Subject
+from twochi_domain.memory import MemoryAction, MemoryChoice, MemoryKind, Subject
 
 pytestmark = pytest.mark.anyio
 
@@ -186,6 +186,17 @@ async def test_the_conversation_reaches_the_model_as_data_with_message_ids() -> 
     assert "memoria" in instructions.lower()
 
 
+async def test_each_line_carries_its_date_and_weekday_for_the_relative_dates() -> None:
+    api = FakeAnthropic()
+
+    await api.extractor().extract(TALK)
+
+    # 1 December 2026 was a Tuesday: "el sábado" is counted from it.
+    assert "[12] 2026-12-01 (martes) 11:40 Persona:" in text_of(
+        api.bodies[0]["messages"][-1]
+    )
+
+
 async def test_the_answer_becomes_candidates_with_what_it_cost() -> None:
     api = FakeAnthropic(answer(extracted(memory(), episode="Hablaron del examen.")))
 
@@ -326,8 +337,8 @@ async def test_the_choices_come_back_one_per_case_with_the_memory_they_name() ->
     reply = await api.extractor().reconcile(RECONCILE)
 
     assert reply.choices == (
-        Choice(Action.UPDATE, FIRST),
-        Choice(Action.DELETE, FIRST),
+        MemoryChoice(MemoryAction.UPDATE, FIRST),
+        MemoryChoice(MemoryAction.DELETE, FIRST),
     )
     assert reply.usage.input_tokens == 2_000
 
@@ -340,7 +351,10 @@ async def test_a_choice_that_names_a_memory_its_case_does_not_have_names_none() 
     reply = await api.extractor().reconcile(RECONCILE)
 
     # Case 1 got no answer and is added; case 2 has no memory number 2.
-    assert reply.choices == (Choice(Action.ADD, None), Choice(Action.UPDATE, None))
+    assert reply.choices == (
+        MemoryChoice(MemoryAction.ADD, None),
+        MemoryChoice(MemoryAction.UPDATE, None),
+    )
 
 
 async def test_a_case_with_no_answer_or_an_unknown_action_is_added() -> None:
@@ -357,7 +371,10 @@ async def test_a_case_with_no_answer_or_an_unknown_action_is_added() -> None:
 
     reply = await api.extractor().reconcile(RECONCILE)
 
-    assert reply.choices == (Choice(Action.ADD, None), Choice(Action.ADD, None))
+    assert reply.choices == (
+        MemoryChoice(MemoryAction.ADD, None),
+        MemoryChoice(MemoryAction.ADD, None),
+    )
 
 
 async def test_a_reconciliation_that_is_not_the_schema_is_a_failure() -> None:

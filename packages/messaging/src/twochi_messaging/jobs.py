@@ -18,7 +18,11 @@ class UnknownJobError(TwochiError):
 
 def encode_job(job: Job) -> str:
     """The body that carries the job."""
-    kind = _EXTRACT_MEMORIES if isinstance(job, ExtractMemories) else _TURN_RECORDED
+    match job:
+        case TurnRecorded():
+            kind = _TURN_RECORDED
+        case ExtractMemories():
+            kind = _EXTRACT_MEMORIES
     return json.dumps({"type": kind, "conversation_id": str(job.conversation_id)})
 
 

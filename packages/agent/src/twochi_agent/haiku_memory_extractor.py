@@ -40,9 +40,9 @@ from twochi_application.ports import (
     VoiceUsage,
 )
 from twochi_domain.memory import (
-    Action,
-    Choice,
+    MemoryAction,
     MemoryCandidate,
+    MemoryChoice,
     MemoryKind,
     Subject,
 )
@@ -193,29 +193,33 @@ def _candidate(found: CandidateOut) -> MemoryCandidate | None:
     )
 
 
-def _choices(out: ReconcileOut, request: ReconcileRequest) -> tuple[Choice, ...]:
+def _choices(out: ReconcileOut, request: ReconcileRequest) -> tuple[MemoryChoice, ...]:
     """One choice per case. A case the model left out, or whose action is not one it
     knows, is added. A memory number the case does not have names no memory, and the
     code then settles the choice."""
     answered: dict[int, ChoiceOut] = {}
     for found in out.choices:
         answered.setdefault(found.case, found)
-    choices: list[Choice] = []
+    choices: list[MemoryChoice] = []
     for number, case in enumerate(request.cases, start=1):
         found = answered.get(number)
         try:
-            action = Action(found.action.strip().lower()) if found else Action.ADD
+            action = (
+                MemoryAction(found.action.strip().lower())
+                if found
+                else MemoryAction.ADD
+            )
         except ValueError:
-            action = Action.ADD
+            action = MemoryAction.ADD
         target = None
         if (
             found is not None
-            and action in {Action.UPDATE, Action.DELETE}
+            and action in {MemoryAction.UPDATE, MemoryAction.DELETE}
             and found.memory is not None
             and 1 <= found.memory <= len(case.similar)
         ):
             target = case.similar[found.memory - 1].id
-        choices.append(Choice(action, target))
+        choices.append(MemoryChoice(action, target))
     return tuple(choices)
 
 
