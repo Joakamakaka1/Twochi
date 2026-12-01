@@ -1,5 +1,5 @@
 """The conversations' rolling summaries, for the worker's jobs: hand-written SQL that
-returns application types. The worker's role (migration 20261201150200) reads
+returns application types. The worker's role (migration 20261201170200) reads
 conversations and the messages that were not forgotten, and writes only the summary.
 """
 

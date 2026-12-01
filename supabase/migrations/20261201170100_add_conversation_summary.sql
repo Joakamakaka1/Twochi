@@ -3,7 +3,7 @@
 -- `summary` and records the last one it covers. The prompt then hears the summary and
 -- the messages after that one. Both columns come together or not at all.
 --
--- Only the worker writes them (migration 20261201150200); the speaker reads them with
+-- Only the worker writes them (migration 20261201170200); the speaker reads them with
 -- the rest of their conversation, under the policies it already has.
 
 alter table app.conversations
