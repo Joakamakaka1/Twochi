@@ -14,11 +14,14 @@ const ASKS_BELOW = 30;
 
 export const NEEDS: readonly Need[] = ["hunger", "energy", "hygiene", "fun", "affection"];
 
-/** The five needs as Casa shows them at `now`, interpolated from the last API read. */
+/**
+ * The five needs as Casa shows them at `now`, interpolated from the last API read. Asleep,
+ * the energy does not ask: it is rising, and sleeping is what it needs.
+ */
 export function needBars(pet: Pet, now: Date): NeedBar[] {
   return NEEDS.map((need) => {
     const value = needValueAt(pet.needs[need], now);
-    return { need, value, asks: value < ASKS_BELOW };
+    return { need, value, asks: value < ASKS_BELOW && !(pet.asleep && need === "energy") };
   });
 }
 

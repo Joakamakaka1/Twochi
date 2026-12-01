@@ -1,4 +1,4 @@
-import { phrases, texts } from "../../shared";
+import { needValueAt, phrases, texts } from "../../shared";
 import type { CareAction, CareActionResult, Home, Mood, Need, Pet } from "../../shared";
 import { lowestNeed, mostUrgent } from "./needBars";
 import type { NeedBar } from "./needBars";
@@ -7,6 +7,18 @@ import { quietDuringTickles } from "./touch";
 
 /** How long the pet talks about what just happened before its state takes the bubble back. */
 export const BUBBLE_MS = 4000;
+
+// Under this a need is lacking enough for a soft request, or for a petting that raised
+// nothing to be the hour's limit and not a pet that was full. The API gives no such value:
+// it is a hint on screen, as the 30 of the rings (needBars.ts).
+const SOFT_ASK_BELOW = 60;
+
+/**
+ * How long the hour's limit is taken to last after a petting that raised nothing. The
+ * engine counts the effective pettings of the last hour, so it ends within it, and the
+ * front cannot tell when: no mimos for the whole hour is the safe side.
+ */
+export const SPENT_PETTINGS_MS = 3_600_000;
 
 /**
  * The pet as Casa shows it at `now` (milliseconds since the epoch). `round` is how many
@@ -46,7 +58,39 @@ function somethingUntried({ discovered }: BubbleState["pet"]): boolean {
  * What just happened to the pet: the last care action the engine applied or refused, and
  * when it came back, or tickles (GLOSSARY.md, «Cosquillas»), which only happen on screen.
  */
-export type LastOutcome = { action: CareAction; result: CareActionResult; at: number } | { action: "tickle"; at: number };
+type Said = { action: CareAction; result: CareActionResult; at: number } | { action: "tickle"; at: number };
+
+/**
+ * What the bubble remembers besides the outcome: `pettingsSpentUntil`, when the hour's
+ * limit on pettings is taken to end (see `heard`). Missing when it is not known to be on.
+ */
+export type LastOutcome = Said & { pettingsSpentUntil?: number };
+
+// The outcome with what the bubble remembers of the pettings.
+function remembering(said: Said, spentUntil: number | undefined): LastOutcome {
+  return spentUntil === undefined ? said : { ...said, pettingsSpentUntil: spentUntil };
+}
+
+// Whether the pettings are taken to be spent at `now`.
+function pettingsSpent(last: LastOutcome | null, now: number): boolean {
+  return last?.pettingsSpentUntil !== undefined && now < last.pettingsSpentUntil;
+}
+
+// What the bubble remembers of the pettings once `action` was answered at `at`: a petting
+// that raised nothing while the affection is low is the hour's limit; one that raised it
+// says the limit is off; anything else changes nothing.
+function spentUntilAfter(
+  last: LastOutcome | null,
+  action: CareAction,
+  result: CareActionResult,
+  at: number,
+): number | undefined {
+  const before = last?.pettingsSpentUntil;
+  if (action !== "pet" || !result.applied) return before;
+  if (rose(result, "affection")) return undefined;
+  // With the affection high, nothing to raise is a pet that was full, not the limit.
+  return needValueAt(result.pet.needs.affection, new Date(at)) < SOFT_ASK_BELOW ? at + SPENT_PETTINGS_MS : before;
+}
 
 /** The last outcome while the pet still talks about it, or null once it is over. */
 export function currentOutcome(last: LastOutcome | null, now: number): LastOutcome | null {
@@ -59,17 +103,24 @@ export function currentOutcome(last: LastOutcome | null, now: number): LastOutco
  */
 export function tickled(last: LastOutcome | null, at: number): LastOutcome {
   const outcome = currentOutcome(last, at);
-  return outcome?.action === "tickle" ? outcome : { action: "tickle", at };
+  return outcome?.action === "tickle" ? outcome : remembering({ action: "tickle", at }, last?.pettingsSpentUntil);
 }
 
 /**
  * The outcome after the engine answered `action` at `at`: the giggle in course when the
- * answer adds nothing to it (quietDuringTickles), the answer otherwise.
+ * answer adds nothing to it (quietDuringTickles), the answer otherwise. Either way it
+ * learns whether the hour's pettings are spent: a petting that raised nothing while the
+ * affection is low says so, one that raised it says they are not, and the rest go on.
  */
 export function heard(last: LastOutcome | null, action: CareAction, result: CareActionResult, at: number): LastOutcome {
+  const spentUntil = spentUntilAfter(last, action, result, at);
   const outcome = currentOutcome(last, at);
-  if (outcome?.action === "tickle" && quietDuringTickles(action, result)) return outcome;
-  return { action, result, at };
+  if (outcome?.action === "tickle" && quietDuringTickles(action, result)) {
+    return spentUntil === outcome.pettingsSpentUntil
+      ? outcome
+      : remembering({ action: "tickle", at: outcome.at }, spentUntil);
+  }
+  return remembering({ action, result, at }, spentUntil);
 }
 
 /** Whether the pet is still talking about having healed: it celebrates meanwhile. */
@@ -122,14 +173,53 @@ function rose(result: CareActionResult, need: Need): boolean {
   return Math.round(result.deltas[need] ?? 0) > 0;
 }
 
+// What the bubble hints at: a need, or, when it lacks only affection and the hour's
+// pettings are spent, just something it loves («loved»).
+type Hint = Need | "loved";
+
+// The bars it can be given something for: with the pettings spent, not the affection.
+function givable(bars: readonly NeedBar[], spent: boolean): readonly NeedBar[] {
+  return spent ? bars.filter((bar) => bar.need !== "affection") : bars;
+}
+
 /**
  * The need the bubble hints at for `need`: the same, except fun when the energy asks for
- * rest too. Playing costs energy, and a pet with none cannot play (the engine refuses),
- * so sleeping is what lets it play again.
+ * rest too (playing costs energy, and a pet with none cannot play: the engine refuses, so
+ * sleeping is what lets it play again), and the bed goes last: when it would be sleep and
+ * hunger, hygiene or affection ask too, the one it lacks most comes first.
  */
-function hintFor(need: Need, bars: readonly NeedBar[]): Need {
+function hintFor(need: Need, bars: readonly NeedBar[], spent: boolean): Need {
   const tired = bars.some((bar) => bar.need === "energy" && bar.asks);
-  return need === "fun" && tired ? "energy" : need;
+  const hinted = need === "fun" && tired ? "energy" : need;
+  if (hinted !== "energy") return hinted;
+  const first = mostUrgent(givable(bars, spent).filter((bar) => bar.need !== "energy" && bar.need !== "fun"));
+  return first ?? hinted;
+}
+
+// What it asks for awake: the most urgent need under 30 it can be given something for,
+// the bed last; or something it loves when only affection asks and the pettings are spent.
+function askedHint(bars: readonly NeedBar[], spent: boolean): Hint | null {
+  const urgent = mostUrgent(givable(bars, spent));
+  if (urgent !== null) return hintFor(urgent, bars, spent);
+  return spent && bars.some((bar) => bar.need === "affection" && bar.asks) ? "loved" : null;
+}
+
+// What a sick pet hints at: what it lacks most, as asked above; affection being that and
+// the pettings spent, the next need that asks, or else something it loves.
+function sickHint(bars: readonly NeedBar[], spent: boolean): Hint {
+  const lowest = lowestNeed(bars);
+  if (spent && lowest === "affection") return askedHint(bars, true) ?? "loved";
+  return hintFor(lowest, bars, spent);
+}
+
+// The need it is softly lacking, when nothing asks and it is not happy: the lowest under 60.
+function softNeed(state: BubbleState, spent: boolean): Need | null {
+  if (state.pet.mood === "happy") return null;
+  let lowest: NeedBar | null = null;
+  for (const bar of givable(state.bars, spent)) {
+    if (lowest === null || bar.value < lowest.value) lowest = bar;
+  }
+  return lowest !== null && lowest.value < SOFT_ASK_BELOW ? lowest.need : null;
 }
 
 // Whether the pet still lacks affection: it asks for it, or it is sick and it is what it
@@ -168,37 +258,42 @@ function outcomePhrase(outcome: LastOutcome, state: BubbleState, random: () => n
   return pick(phrases.applied[action], random);
 }
 
-// Nothing urgent: its mood, and sometimes, when it fits, a suggestion to go to bed or an
-// invitation to try something new among the phrases.
-function moodPhrase(mood: Exclude<Mood, "sick">, state: BubbleState, luck: number): string {
+// Nothing urgent: its mood, and sometimes, when it fits, a soft request, a suggestion to
+// go to bed or an invitation to try something new among the phrases.
+function moodPhrase(mood: Exclude<Mood, "sick">, state: BubbleState, spent: boolean, luck: number): string {
+  const soft = softNeed(state, spent);
   const pool = [
     ...phrases.moods[mood],
+    ...(soft === null ? [] : phrases.soft[soft]),
     ...(lateAtNight(state.now) ? phrases.bedtime : []),
     ...(somethingUntried(state.pet) ? phrases.tryNew : []),
   ] as const;
   return rotated(pool, state.round, luck);
 }
 
-function statePhrase(state: BubbleState, luck: number): string {
+function statePhrase(state: BubbleState, spent: boolean, luck: number): string {
   const { pet, bars } = state;
   if (pet.asleep) return rotated(phrases.asleep[dayPart(state.now)], state.round, luck);
-  if (pet.mood === "sick") return rotated(phrases.sick[hintFor(lowestNeed(bars), bars)], state.round, luck);
-  const urgent: Need | null = mostUrgent(bars);
-  if (urgent !== null) return rotated(phrases.asks[hintFor(urgent, bars)], state.round, luck);
-  return moodPhrase(pet.mood, state, luck);
+  if (pet.mood === "sick") return rotated(phrases.sick[sickHint(bars, spent)], state.round, luck);
+  const asked = askedHint(bars, spent);
+  if (asked !== null) return rotated(phrases.asks[asked], state.round, luck);
+  return moodPhrase(pet.mood, state, spent, luck);
 }
 
 /**
  * What the pet says (GLOSSARY.md, «Bocadillo»), in order: something neutral while a care
  * action has failed (unless it sleeps), the last outcome (tickles included) for a few
  * seconds, asleep, sick with a hint of what it lacks most, the most urgent request under
- * 30, and its mood. `random` picks among the phrases of that situation; at rest, the
- * state's `round` moves it on to another one.
+ * 30 (the bed last, and no mimos once the hour's pettings are spent), and its mood, with
+ * a soft request among its phrases. `random` picks among the phrases of that situation;
+ * at rest, the state's `round` moves it on to another one.
  */
 export function chooseBubble(state: BubbleState, last: LastOutcome | null, random: () => number): string {
   if (state.careFailed && !state.pet.asleep) return rotated(phrases.careTrouble, state.round, random());
   const outcome = currentOutcome(last, state.now);
-  return outcome !== null ? outcomePhrase(outcome, state, random) : statePhrase(state, random());
+  return outcome !== null
+    ? outcomePhrase(outcome, state, random)
+    : statePhrase(state, pettingsSpent(last, state.now), random());
 }
 
 /**
@@ -212,9 +307,10 @@ export function bubbleSituation(state: BubbleState, last: LastOutcome | null): s
   const outcome = currentOutcome(last, state.now);
   if (outcome !== null) return `outcome:${String(outcome.at)}`;
   if (pet.asleep) return "asleep";
-  if (pet.mood === "sick") return `sick:${hintFor(lowestNeed(bars), bars)}`;
-  const urgent: Need | null = mostUrgent(bars);
-  return urgent !== null ? `asks:${hintFor(urgent, bars)}` : `mood:${pet.mood}`;
+  const spent = pettingsSpent(last, state.now);
+  if (pet.mood === "sick") return `sick:${sickHint(bars, spent)}`;
+  const asked = askedHint(bars, spent);
+  return asked !== null ? `asks:${asked}` : `mood:${pet.mood}`;
 }
 
 /** What a screen reader was last told about the bubble, and what it was about. */

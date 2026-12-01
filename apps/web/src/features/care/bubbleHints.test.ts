@@ -59,7 +59,7 @@ function result(options: Partial<CareActionResult> & { affection?: number }): Ca
     deltas: {},
     reaction: null,
     sickness: null,
-    pet: { ...petOf({ affection }), discovered: ALL_TRIED },
+    pet: petOf({ affection }),
     ...rest,
   };
 }
