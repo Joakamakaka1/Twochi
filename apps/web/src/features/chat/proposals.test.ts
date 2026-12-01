@@ -129,6 +129,15 @@ describe("what the pet says after a tap", () => {
   });
 
   it("says a plain thanks for an action without an item", () => {
-    expect(outcomePhrase(result({ deltas: {} }), sleep, first)).toBe(phrases.applied.sleep[0]);
+    expect(outcomePhrase(result({ deltas: {} }), { action: "pet", item_key: null }, first)).toBe(phrases.applied.pet[0]);
+  });
+
+  it("says going to bed and waking up by the time of day", () => {
+    const done = result({ deltas: {} });
+
+    expect(outcomePhrase(done, sleep, first, new Date(2026, 11, 1, 23))).toBe(phrases.slept.night[0]);
+    expect(outcomePhrase(done, { action: "wake", item_key: null }, first, new Date(2026, 11, 1, 8))).toBe(
+      phrases.woke.morning[0],
+    );
   });
 });

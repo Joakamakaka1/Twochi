@@ -85,16 +85,31 @@ function pick<T>(list: readonly [T, ...T[]], random: () => number): T {
   return list[index] ?? list[0];
 }
 
+// Morning from 6 hours, afternoon from 12 and night from 20, in the device's local time: the
+// parts of the day that Casa's bubble says going to bed and waking up by.
+function partOfDay(now: Date): "morning" | "afternoon" | "night" {
+  const hour = now.getHours();
+  if (hour >= 6 && hour < 12) return "morning";
+  return hour >= 12 && hour < 20 ? "afternoon" : "night";
+}
+
 /**
  * What the pet says once the engine answered the tap, in the words of its bubble in Casa:
  * why it did not, how it took what it was given, or a thanks.
  */
-export function outcomePhrase(result: CareActionResult, proposal: Proposal, random: () => number): string {
+export function outcomePhrase(
+  result: CareActionResult,
+  proposal: Proposal,
+  random: () => number,
+  now: Date = new Date(),
+): string {
   if (result.rejection !== null) return pick(phrases.rejections[result.rejection], random);
   if (result.reaction !== null) {
     const kind = proposal.action === "play" ? "activity" : "food";
     const phrase = pick(phrases.reactions[kind][result.reaction.affinity], random);
     return phrase(texts.care.items[result.reaction.item_key]);
   }
+  if (proposal.action === "sleep") return pick(phrases.slept[partOfDay(now)], random);
+  if (proposal.action === "wake") return pick(phrases.woke[partOfDay(now)], random);
   return pick(phrases.applied[proposal.action], random);
 }
