@@ -37,6 +37,13 @@ describe("StreakBadge", () => {
     expect(badge({ current: 0, best: 7 })).toContain("récord 7");
   });
 
+  it("invites the couple to start again, not to start, when a streak with a record is over", () => {
+    const html = badge({ current: 0, best: 7, today: "you_missing" });
+
+    expect(html).toContain("A por otra racha · récord 7");
+    expect(html).not.toContain("Empezad vuestra racha");
+  });
+
   it("shows no record before the couple has ever had a streak", () => {
     expect(badge()).not.toContain("récord");
   });
