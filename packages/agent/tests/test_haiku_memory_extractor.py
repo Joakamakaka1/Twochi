@@ -13,13 +13,12 @@ from uuid import UUID
 
 import httpx2
 import pytest
+
 from twochi_agent.haiku_memory_extractor import (
     EXTRACTION_VERSION,
     MODEL,
     HaikuMemoryExtractor,
 )
-from twochi_domain.memory import Action, Choice, MemoryKind, Subject
-
 from twochi_application.ports import (
     ExtractionMessage,
     ExtractionRequest,
@@ -30,6 +29,7 @@ from twochi_application.ports import (
     ShownMemory,
 )
 from twochi_domain.ids import MemoryId
+from twochi_domain.memory import Action, Choice, MemoryKind, Subject
 
 pytestmark = pytest.mark.anyio
 

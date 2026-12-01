@@ -4,12 +4,24 @@
 """
 
 import asyncio
+import hashlib
+import math
+import re
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
+from decimal import Decimal
 
 from twochi_application.jobs import Job
 from twochi_application.ports import (
+    EmbedderError,
+    EmbeddingReply,
+    ExtractionReply,
+    ExtractionRequest,
+    MemoryExtractorError,
     PetVoiceError,
+    ReconcileReply,
+    ReconcileRequest,
     SessionSummarizerError,
     SummaryReply,
     SummaryRequest,
@@ -18,6 +30,7 @@ from twochi_application.ports import (
     VoiceRequest,
     VoiceUsage,
 )
+from twochi_domain.memory import EMBEDDING_DIMENSIONS, Action, Choice, MemoryCandidate
 from twochi_domain.turn import Turn
 
 
@@ -109,3 +122,89 @@ class FakeSessionSummarizer:
         if self.fail:
             raise SessionSummarizerError("the summarizer failed")
         return SummaryReply(summary=self.summary, model=self.model, usage=self.usage)
+
+
+@dataclass(slots=True)
+class FakeMemoryExtractor:
+    """An extractor that proposes fixed candidates and a fixed episode, chooses what the
+    test says for each candidate (adding it by default) and keeps every request. It
+    fails at the stage the test sets. `during_extract` runs inside the extraction, to
+    let a test change the world while the model is thinking."""
+
+    candidates: Sequence[MemoryCandidate] = ()
+    episode: str = "Hablaron un rato."
+    choices: Mapping[str, Choice] = field(default_factory=dict[str, Choice])
+    fail_extract: bool = False
+    fail_reconcile: bool = False
+    during_extract: Callable[[], Awaitable[None]] | None = None
+    model: str = "fake"
+    version: str = "fake-extraction"
+    usage: VoiceUsage = field(default_factory=VoiceUsage)
+    extract_requests: list[ExtractionRequest] = field(
+        default_factory=list[ExtractionRequest]
+    )
+    reconcile_requests: list[ReconcileRequest] = field(
+        default_factory=list[ReconcileRequest]
+    )
+
+    async def extract(self, request: ExtractionRequest) -> ExtractionReply:
+        """The fixed candidates and episode; MemoryExtractorError if set to fail."""
+        self.extract_requests.append(request)
+        if self.during_extract is not None:
+            await self.during_extract()
+        if self.fail_extract:
+            raise MemoryExtractorError("the extractor failed")
+        return ExtractionReply(
+            candidates=tuple(self.candidates),
+            episode=self.episode,
+            model=self.model,
+            usage=self.usage,
+        )
+
+    async def reconcile(self, request: ReconcileRequest) -> ReconcileReply:
+        """The choice set for each candidate, or to add it; MemoryExtractorError if set
+        to fail."""
+        self.reconcile_requests.append(request)
+        if self.fail_reconcile:
+            raise MemoryExtractorError("the extractor failed")
+        return ReconcileReply(
+            choices=tuple(
+                self.choices.get(case.candidate, Choice(Action.ADD, None))
+                for case in request.cases
+            ),
+            model=self.model,
+            usage=self.usage,
+        )
+
+
+def embedding_of(text: str) -> tuple[float, ...]:
+    """A unit vector of 1024 numbers that depends on the words of the text: texts that
+    share words are near, and the same text always gives the same vector."""
+    counts = [0.0] * EMBEDDING_DIMENSIONS
+    for word in re.findall(r"\w+", text.casefold()):
+        digest = hashlib.sha256(word.encode("utf-8")).digest()
+        counts[int.from_bytes(digest[:4]) % EMBEDDING_DIMENSIONS] += 1.0
+    norm = math.hypot(*counts) or 1.0
+    return tuple(count / norm for count in counts)
+
+
+@dataclass(slots=True)
+class FakeEmbedder:
+    """An embedder that gives each text the vector of its words, or fails when set to,
+    and keeps the texts of every call."""
+
+    fail: bool = False
+    model: str = "fake-embed"
+    calls: list[tuple[str, ...]] = field(default_factory=list[tuple[str, ...]])
+
+    async def embed_documents(self, texts: Sequence[str]) -> EmbeddingReply:
+        """The vectors of the texts; EmbedderError if set to fail."""
+        self.calls.append(tuple(texts))
+        if self.fail:
+            raise EmbedderError("the embedder failed")
+        return EmbeddingReply(
+            vectors=tuple(embedding_of(text) for text in texts),
+            model=self.model,
+            tokens=sum(len(text.split()) for text in texts),
+            cost_usd=Decimal(0),
+        )

@@ -10,8 +10,8 @@ from typing import Any
 
 import httpx2
 import pytest
-from twochi_agent.voyage_embedder import DIMENSIONS, MODEL, VoyageEmbedder
 
+from twochi_agent.voyage_embedder import DIMENSIONS, MODEL, VoyageEmbedder
 from twochi_application.ports import EmbedderError
 
 pytestmark = pytest.mark.anyio

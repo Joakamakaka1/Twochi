@@ -9,6 +9,9 @@ from uuid import UUID, uuid4
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
+
+from twochi_domain.chat import CONVERSATION_IDLE
+from twochi_domain.ids import MemoryId
 from twochi_domain.memory import (
     EPISODE_MAX_LENGTH,
     MEMORY_MAX_LENGTH,
@@ -26,9 +29,6 @@ from twochi_domain.memory import (
     settle,
     usable_episode,
 )
-
-from twochi_domain.chat import CONVERSATION_IDLE
-from twochi_domain.ids import MemoryId
 
 PERSON = frozenset({1, 3})
 PET = frozenset({2, 4})

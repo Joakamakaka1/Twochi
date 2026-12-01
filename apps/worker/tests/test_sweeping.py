@@ -5,6 +5,7 @@ not stop it."""
 import asyncio
 
 import pytest
+
 from twochi_worker.sweeping import sweep_forever
 
 pytestmark = pytest.mark.anyio

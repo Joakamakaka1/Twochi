@@ -4,11 +4,12 @@ import json
 from typing import cast
 from uuid import UUID
 
-from twochi_application.jobs import Job, TurnRecorded
+from twochi_application.jobs import ExtractMemories, Job, TurnRecorded
 from twochi_domain.errors import TwochiError
 from twochi_domain.ids import ConversationId
 
 _TURN_RECORDED = "turn_recorded"
+_EXTRACT_MEMORIES = "extract_memories"
 
 
 class UnknownJobError(TwochiError):
@@ -17,9 +18,8 @@ class UnknownJobError(TwochiError):
 
 def encode_job(job: Job) -> str:
     """The body that carries the job."""
-    return json.dumps(
-        {"type": _TURN_RECORDED, "conversation_id": str(job.conversation_id)}
-    )
+    kind = _EXTRACT_MEMORIES if isinstance(job, ExtractMemories) else _TURN_RECORDED
+    return json.dumps({"type": kind, "conversation_id": str(job.conversation_id)})
 
 
 def decode_job(body: str) -> Job:
@@ -31,12 +31,16 @@ def decode_job(body: str) -> Job:
     if not isinstance(found, dict):
         raise UnknownJobError
     fields = cast(dict[str, object], found)
-    if fields.get("type") != _TURN_RECORDED:
+    kind = fields.get("type")
+    if kind not in {_TURN_RECORDED, _EXTRACT_MEMORIES}:
         raise UnknownJobError
     conversation = fields.get("conversation_id")
     if not isinstance(conversation, str):
         raise UnknownJobError
     try:
-        return TurnRecorded(ConversationId(UUID(conversation)))
+        conversation_id = ConversationId(UUID(conversation))
     except ValueError as error:
         raise UnknownJobError from error
+    if kind == _EXTRACT_MEMORIES:
+        return ExtractMemories(conversation_id)
+    return TurnRecorded(conversation_id)

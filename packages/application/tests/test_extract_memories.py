@@ -12,17 +12,9 @@ from uuid import UUID, uuid4
 
 import pytest
 from conftest import WORKER_URL, Couples, TestCouple
-from twochi_application.memories import extract_memories, sweep
-from twochi_domain.memory import (
-    Action,
-    Choice,
-    MemoryCandidate,
-    MemoryKind,
-    Subject,
-    content_hash,
-)
 
 from twochi_application.jobs import ExtractMemories
+from twochi_application.memories import extract_memories, sweep
 from twochi_application.ports import (
     EmbedderError,
     MemoryExtractorError,
@@ -38,6 +30,14 @@ from twochi_application.testing import (
 from twochi_data.database import PostgresDatabase
 from twochi_data.sql import Row, int_at, text_at, uuid_at
 from twochi_domain.ids import ConversationId, MemoryId
+from twochi_domain.memory import (
+    Action,
+    Choice,
+    MemoryCandidate,
+    MemoryKind,
+    Subject,
+    content_hash,
+)
 
 pytestmark = pytest.mark.anyio
 
@@ -392,7 +392,7 @@ async def test_two_sweeps_before_the_extraction_store_each_memory_once(
     assert queue.jobs.count(ExtractMemories(chat.id)) == 2
 
     for job in queue.jobs:
-        if job == ExtractMemories(chat.id):
+        if isinstance(job, ExtractMemories) and job.conversation_id == chat.id:
             await extract_memories(
                 job,
                 db=worker,

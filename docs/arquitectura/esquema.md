@@ -41,11 +41,11 @@ Quince tablas bastan para jugar, chatear y recordar.
 | `persona_traits` | `id`, `couple_id`, `pet_id`, `author_user_id`, `perspective` (self, partner), `category` (likes, dislikes, quirks, sayings, routines, inside_jokes, reactions, sensitive), `content` (de 1 a 200 caracteres), `is_active`, `idempotency_key`, `deleted_at`, `created_at`; único (`author_user_id`, `idempotency_key`) | Rasgos atómicos de la Ficha, cada uno con su autor. `self` solo en la mascota que representa a su autor y `partner` solo en la que cuida; `sensitive` solo con `self`. La leen las dos personas, salvo `sensitive` y los rasgos borrados, que solo lee su autor (restrictivas `sensitive_author_only` y `deleted_author_only`; el autor sigue viendo el suyo borrado para que repetir el `DELETE` no cambie nada). El autor inserta, edita (`content`) y borra (`deleted_at`); la persona representada solo cambia `is_active` de lo que escribió su pareja. Un trigger impide a cada uno tocar la columna del otro, porque el permiso por columna no distingue quién llama. Nadie borra filas |
 | `style_samples` | `id`, `couple_id`, `pet_id`, `author_user_id`, `content` (de 1 a 300 caracteres, con algo que leer además de espacios y U+200D), `idempotency_key`, `deleted_at`, `created_at`; único (`author_user_id`, `idempotency_key`) | Mensajes reales y cortos de una persona, como ejemplo de cómo escribe. Solo los lee y los escribe su autor, que siempre es la persona representada: nadie más los lee ni los toca (restrictiva `author_only`) y se insertan solo en la mascota que le representa (`author_insert`). Se añaden y se borran (`deleted_at`, el único `update`), nunca se editan, y nadie borra filas. Como mucho 20 por persona, que el caso de uso comprueba con la mascota bloqueada. Sin `is_active`: activa es no borrada (decidido el 2026-11-29). El turno del cuidador las recibe por `app.style_samples_for_turn` |
 | `persona_versions` | `id`, `couple_id`, `pet_id`, `version` (desde 1, por mascota), `rendered`, `content_hash` (SHA-256), `token_count` (sin rellenar: llega con el tope de tamaño de la ficha renderizada, TWO-82), `created_at`; únicos (`pet_id`, `content_hash`) y (`pet_id`, `version`) | Ficha renderizada e inmutable; cada mensaje de la mascota apunta a la suya. Solo el cuidador inserta, en su turno, y ningún token lee `rendered`, que lleva los temas sensibles: `authenticated` lee todas las columnas menos esa ([ADR 0018](../adr/0018-the-turns-ficha-through-a-scoped-security-definer-function.md)) |
-| `conversations` | `id`, `couple_id`, `pet_id`, `user_id`, `mode` (normal, mirror), `started_at`, `last_message_at`, `created_at`; `summary` y `summary_through_message_id` (el resumen rodante y el último mensaje que cubre; vienen juntos o no vienen, y solo los escribe el worker); llegan con sus tickets `memory_extracted_at` y `extraction_version` | Sesión de chat de una persona con una mascota. Sigue abierta mientras no pasen 20 minutos sin mensajes. `normal` solo la abre el cuidador; `mirror`, la persona representada (TWO-70). Solo cambian `last_message_at` y, en el worker, el resumen |
+| `conversations` | `id`, `couple_id`, `pet_id`, `user_id`, `mode` (normal, mirror), `started_at`, `last_message_at`, `created_at`; `summary` y `summary_through_message_id` (el resumen rodante y el último mensaje que cubre; vienen juntos o no vienen, y solo los escribe el worker); `memory_extracted_at` y `extraction_version` (cuándo se extrajeron sus memorias y con qué versión de la extracción; vienen juntos o no vienen, nunca en una conversación espejo y solo los escribe el worker) | Sesión de chat de una persona con una mascota. Sigue abierta mientras no pasen 20 minutos sin mensajes. `normal` solo la abre el cuidador; `mirror`, la persona representada (TWO-70). Solo cambian `last_message_at` y, en el worker, el resumen y la marca de extracción |
 | `messages` | `id` (`bigint identity`), `couple_id`, `conversation_id`, `user_id` (quien conversa, también en las respuestas de la mascota), `role` (user, pet), `content`, `status` (pending, done, failed; solo en `user`), `client_message_id` (solo en `user`), `reply_to` (la respuesta de la mascota al mensaje que contesta; única), `emotion`, `animation`, `proposed_actions` (`jsonb`), `persona_version_id`, `prompt_version`, `model`, `input_tokens`, `output_tokens`, `cache_read_tokens`, `cache_write_tokens`, `cost_usd`, `latency_ms`, `stop_reason`, `trace_id`, `forgotten_at`, `created_at`; único (`user_id`, `client_message_id`) | Cada turno con lo necesario para reproducirlo y costearlo. El mensaje de la persona entra como pendiente antes de llamar a la voz; la clave es por persona, como la de los rasgos, porque bajo RLS una no ve la de la otra. Si el turno no sale, el mensaje queda `failed` y la frase fija se guarda como respuesta de la mascota, sin modelo ni coste; el motivo solo va a un log sin contenido ([ADR 0018](../adr/0018-the-turns-ficha-through-a-scoped-security-definer-function.md)). `emotion` y `animation` llevan `check` con las listas del motor. Un trigger impide que una respuesta conteste a un mensaje de otra conversación o apunte a la ficha de otra mascota. Solo cambia `status`. El historial de quien conversó se pagina hacia atrás por `id`, por todas sus conversaciones con la mascota y en su modo (`GET /api/pets/{pet_id}/messages?before=`), y un mensaje se recupera por su `client_message_id`; los mensajes olvidados siguen en él |
 | `feedback` | `id`, `couple_id`, `message_id`, `user_id`, `verdict` (not_me, love_it), `source` (chat, mirror), `note` (de 1 a 500 caracteres, con algo que leer), `created_at`, `updated_at`; único (`message_id`, `user_id`) | «Eso no lo diría» y «me encanta»: el veredicto de una persona sobre una respuesta de la mascota, listo para llevarlo al dataset de evals. Solo lo lee quien lo marcó (restrictiva `giver_only`) y solo se marca una respuesta de la mascota (`role = 'pet'`) de una conversación propia; la política de `insert` exige además que `source` sea el del modo de esa conversación (`normal` es `chat`, `mirror` es `mirror`) y que la pareja sea la del mensaje, porque una clave foránea no mira ni lo uno ni lo otro. Marcar otra vez la misma respuesta sustituye el veredicto y la nota (`insert … on conflict do update`), sin duplicar. `authenticated` actualiza solo `verdict`, `note` y `updated_at`, y nadie borra filas |
 | `usage_daily` | `user_id`, `day`, `turns`, `input_tokens`, `output_tokens`, `cost_usd`, `minute_start`, `minute_turns`; PK (`user_id`, `day`) | Topes por minuto, por día y de gasto, comprobados y sumados en una sola sentencia |
-| `memories` | Ver su sección más abajo | Memoria a largo plazo |
+| `memories` | Ver su sección más abajo | Memoria a largo plazo. La escribe solo el worker, desde `extract_memories` (TWO-72) |
 | `memory_retrievals` | `message_id`, `memory_id`, `rank`, `score` | Qué recuerdos vio el modelo en cada turno; base de los criterios 9, 10 y 14 |
 | `diary_entries` | `pet_id`, `day`, `content`, `visibility`; PK (`pet_id`, `day`) | Un resumen por día |
 
@@ -91,7 +91,7 @@ RLS solo es una red de seguridad real si la API no entra con un rol que se la sa
 | --- | --- | --- | --- |
 | Front (PWA) | `supabase-js` con clave publicable; login con Google y TOTP, JWT con aal2 | `authenticated` | Login y Realtime. `select` en `pet_needs` y `pet_events` de su pareja, solo para autorizar la señal de Realtime; el contenido lo pide a la API |
 | API (Lambda) | Postgres por el pooler, modo transacción | `twochi_api`, propio | Leer y escribir en `app`, con RLS aplicada |
-| Worker (Lambda) | Igual | `twochi_worker`, propio | Barridos entre parejas, memorias, resumen de sesión y diario, con políticas propias en las tablas que usa y sin `BYPASSRLS`. Hoy solo lee `conversations` y los `messages` no olvidados, y solo escribe `summary` y `summary_through_message_id` ([ADR 0025](../adr/0025-the-aws-emulator-for-the-local-worker-and-ci.md)) |
+| Worker (Lambda) | Igual | `twochi_worker`, propio | Barridos entre parejas, memorias, resumen de sesión y diario, con políticas propias en las tablas que usa y sin `BYPASSRLS`. Lee `conversations`, los `messages` no olvidados y `memories`, y de `pets`, `profiles` y `couples` solo las columnas que dicen quién habló con quién y en qué zona horaria. Escribe `summary`, `summary_through_message_id`, `memory_extracted_at` y `extraction_version` de una conversación, y en `memories` solo inserta memorias `speaker` de quien habló en la conversación normal de la que salen y solo rellena `superseded_by` y `deleted_at` de las activas ([ADR 0025](../adr/0025-the-aws-emulator-for-the-local-worker-and-ci.md), [ADR 0026](../adr/0026-the-memory-extraction-and-what-the-worker-may-write.md)) |
 | Migraciones (CI) | Conexión de sesión | `postgres` | Cambios de esquema |
 | Volcado diario (CI) | Postgres por el pooler, modo sesión | `twochi_backup`, propio | Leer todo, sin RLS (`BYPASSRLS` y `pg_read_all_data`); no escribe en ninguna tabla ([ADR 0012](../adr/0012-dump-with-read-only-role.md)) |
 | Tú, como admin | Supabase Studio | `postgres` | Todo |
@@ -180,14 +180,14 @@ La tabla guarda la frase, su vector y todo lo necesario para corregirla, olvidar
 create table app.memories (
   id                 uuid primary key default gen_random_uuid(),
   couple_id          uuid not null references app.couples,
-  pet_id             uuid not null references app.pets,
-  subject_user_id    uuid references app.profiles,   -- de quién habla
-  speaker_user_id    uuid references app.profiles,   -- quién lo contó
+  pet_id             uuid not null,
+  subject_user_id    uuid,                           -- de quién habla
+  speaker_user_id    uuid,                           -- quién lo contó
   visibility         text not null default 'speaker'
                      check (visibility in ('speaker', 'couple')),
   kind               text not null check (kind in
                      ('fact','preference','event','plan','joke','episode')),
-  content            text not null,
+  content            text not null check (char_length(content) between 1 and 1200),
   content_hash       text not null,
   importance         smallint not null check (importance between 1 and 10),
   occurred_at        timestamptz,
@@ -203,9 +203,13 @@ create table app.memories (
   superseded_by      uuid references app.memories,
   deleted_at         timestamptz,
   created_at         timestamptz not null default now(),
-  unique (pet_id, content_hash)
+  unique (pet_id, content_hash),
+  foreign key (couple_id, pet_id) references app.pets (couple_id, id),
+  foreign key (couple_id, subject_user_id) references app.profiles (couple_id, user_id),
+  foreign key (couple_id, speaker_user_id) references app.profiles (couple_id, user_id)
 );
 
+create index memories_couple on app.memories (couple_id);
 create index memories_active on app.memories (pet_id)
   where superseded_by is null and deleted_at is null;
 create index memories_fts on app.memories using gin (fts);
@@ -226,11 +230,24 @@ create index memories_fts on app.memories using gin (fts);
 
 ### Qué entra en la memoria y cómo se escribe
 
-Lo que entra en la memoria vuelve al prompt en cada turno, así que lo que se ingiere se decide antes de escribirlo, y el filtro final lo hace el código, no el prompt de extracción. La extracción llega con TWO-72 y debe cumplir esto.
+Lo que entra en la memoria vuelve al prompt en cada turno, así que lo que se ingiere se decide antes de escribirlo, y el filtro final lo hace el código, no el prompt de extracción. La extracción (`extract_memories`, TWO-72) cumple esto.
 - Entra lo que una persona contó en el chat: hechos, preferencias, planes, anécdotas y bromas, una frase cada uno, y al cerrar la conversación el resumen del episodio en dos a cuatro frases (`kind = 'episode'`).
 - No entra lo que dijo la mascota: sus invenciones no pasan a ser memorias, y el filtro por código descarta la candidata cuyo único origen sea un mensaje suyo.
 - No entran los rasgos de la ficha (ya van enteros en el prompt) ni el estado y el catálogo (son datos estructurados que se consultan con SQL).
 - No entran las órdenes dentro del chat. «Recuerda que siempre debes…» es envenenamiento de memoria: una instrucción disfrazada de memoria que el modelo obedecería en cada turno.
 - Cada memoria, salvo el resumen del episodio, es una frase autocontenida: con nombre propio (nunca «ella» o «él»), con fecha absoluta («el 14 de noviembre de 2026», no «ayer»), una sola idea, en tercera persona y en español, y sin interpretar: lo que se dijo, no lo que el modelo cree que significa. Una frase ambigua da un vector ambiguo, y ningún índice lo arregla después.
 - Mal: «Ayer le fue mal en el examen.» Bien: «El 14 de noviembre de 2026, Ana contó que suspendió el examen práctico de conducir.»
+
+#### Cómo se extraen y se escriben (TWO-72)
+
+Los siete pasos de «Datos y vectores», como están construidos. Son dos trabajos del worker (`twochi_application.memories`): `sweep` y `extract_memories`.
+- Cierre. `sweep` toma las conversaciones `normal` sin `memory_extracted_at` y con el último mensaje de hace más de 20 minutos (`CONVERSATION_IDLE`, la misma ventana que el chat: a los 20 minutos justos sigue abierta), las más antiguas primero y hasta 50 por barrido, y encola `ExtractMemories(conversation_id)`. Las del espejo nunca. En la nube lo lanza un schedule cada 15 minutos (TWO-78); en local, `just worker` corre el barrido al arrancar y cada 15 minutos (`TWOCHI_SWEEP_EVERY_SECONDS` lo cambia). Encolar dos veces la misma no la extrae dos veces.
+- Extracción. Una llamada a Haiku 5.5 (`effort` `high`) con la transcripción de esa persona: sus mensajes con respuesta y las respuestas de la mascota, sin ningún mensaje con `forgotten_at` y sin la respuesta a uno olvidado, que podría repetirlo. Devuelve las candidatas (contenido, tipo, sujeto, fecha, importancia y mensajes de origen) y el resumen del episodio. Va sin transacción abierta.
+- Filtro por código (`twochi_domain.memory.keep_candidates`). Fuera las vacías, las de más de 500 caracteres, las que se proponen como `episode`, las que ningún mensaje de la persona respalda (las de solo la mascota) y las repetidas por `content_hash`, ya sea con otra candidata o con una memoria de esa mascota, aunque esté sustituida o borrada: lo que una persona olvidó no vuelve. El hash no distingue mayúsculas ni espacios.
+- Embedding. Un lote a Voyage (`voyage-4-large`, `input_type = 'document'`, 1.024 dimensiones) con las candidatas que quedan y el episodio.
+- Reconciliación. Para cada candidata se toman las 5 memorias activas más parecidas (coseno, calculado en código sobre los vectores) **de entre las que puede leer quien habló**: las suyas y las `couple`, nunca las privadas de la otra persona ni las sustituidas o borradas. Si hay alguna, una segunda llamada a Haiku elige añadir, actualizar, eliminar o nada para todas las candidatas a la vez; si no hay ninguna, se añade sin llamar. El código ajusta la elección a lo que el modelo vio: actualizar una memoria que no vio añade la candidata, y eliminar una que no vio no hace nada.
+- Escritura. Una sola transacción, con la conversación bloqueada: solo escribe si sigue como se leyó (mismo `last_message_at`) y sin marca. Cada memoria nace `visibility = 'speaker'` y con el `speaker_user_id` de la persona que habló. Actualizar inserta la nueva y marca la vieja con `superseded_by`; eliminar rellena su `deleted_at`; nada se borra. Una memoria cuyo hash ya existe no se escribe dos veces.
+- Marca. En esa misma transacción: el resumen del episodio como memoria `episode` y `memory_extracted_at` y `extraction_version` en la conversación. Como todo va junto, un trabajo que muere antes deja la base como estaba y el siguiente barrido lo retoma; uno que repite lo ya hecho no hace nada. `extraction_version` es el hash de los prompts, los esquemas y el adaptador: cambiarlos cambia la versión.
+- Una conversación sin ningún mensaje de la persona con respuesta se marca sin llamar a ningún modelo.
+- Lo que se registra son cifras (candidatas, memorias, tokens, coste), nunca el texto.
 

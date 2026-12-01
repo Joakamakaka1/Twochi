@@ -27,11 +27,8 @@ READ_COLUMNS = {
     ("app.couples", "id"),
     ("app.couples", "timezone"),
     ("app.pets", "id"),
-    ("app.pets", "couple_id"),
     ("app.pets", "represents_user_id"),
-    ("app.pets", "caretaker_user_id"),
     ("app.profiles", "user_id"),
-    ("app.profiles", "couple_id"),
     ("app.profiles", "display_name"),
 }
 MEMORY_INSERTS = {
