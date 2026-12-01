@@ -97,13 +97,21 @@ async def test_the_role_has_no_special_attributes(worker: Connection) -> None:
     assert members == []
 
 
+# The queries below look into every schema the role can use, whichever it is (the
+# `where` of each says so): a grant in `public`, an extension's schema or a new one
+# would show up as well as one in `app`.
+
+
 async def test_it_holds_privileges_only_on_its_tables_and_columns(
     worker: Connection,
 ) -> None:
     tables = await worker.fetch(
-        "select c.relname as name, c.oid::regclass::text as qualified "
+        "select n.nspname || '.' || c.relname as name, "
+        "c.oid::regclass::text as qualified "
         "from pg_class c join pg_namespace n on n.oid = c.relnamespace "
-        "where n.nspname = 'app' and c.relkind in ('r', 'p', 'v', 'm', 'f', 'S')"
+        "where has_schema_privilege('twochi_worker', n.oid, 'usage') "
+        "and n.nspname not in ('pg_catalog', 'information_schema') "
+        "and c.relkind in ('r', 'p', 'v', 'm', 'f')"
     )
     held: set[tuple[str, str]] = set()
     for table in tables:
@@ -115,28 +123,61 @@ async def test_it_holds_privileges_only_on_its_tables_and_columns(
             )
             if bool_at(allowed[0], "held"):
                 held.add((text_at(table, "name"), privilege))
-    assert held == {(table, "select") for table in READS}
+    assert held == {(f"app.{table}", "select") for table in READS}
 
     columns = await worker.fetch(
-        "select c.relname as table_name, a.attname as column_name "
+        "select n.nspname || '.' || c.relname as table_name, a.attname as column_name "
         "from pg_attribute a join pg_class c on c.oid = a.attrelid "
         "join pg_namespace n on n.oid = c.relnamespace "
-        "where n.nspname = 'app' and c.relkind in ('r', 'p') and a.attnum > 0 "
-        "and not a.attisdropped "
+        "where has_schema_privilege('twochi_worker', n.oid, 'usage') "
+        "and n.nspname not in ('pg_catalog', 'information_schema') "
+        "and c.relkind in ('r', 'p', 'v', 'm', 'f') "
+        "and a.attnum > 0 and not a.attisdropped "
         "and (has_column_privilege('twochi_worker', c.oid, a.attnum, 'update') "
         "  or has_column_privilege('twochi_worker', c.oid, a.attnum, 'insert') "
         "  or has_column_privilege('twochi_worker', c.oid, a.attnum, 'references'))"
     )
     assert {
         (text_at(row, "table_name"), text_at(row, "column_name")) for row in columns
-    } == WRITES
+    } == {(f"app.{table}", column) for table, column in WRITES}
+
+    # A column granted on its own, in a table the role cannot read as a whole.
+    lone = await worker.fetch(
+        "select n.nspname || '.' || c.relname || '.' || a.attname as name "
+        "from pg_attribute a join pg_class c on c.oid = a.attrelid "
+        "join pg_namespace n on n.oid = c.relnamespace "
+        "where has_schema_privilege('twochi_worker', n.oid, 'usage') "
+        "and n.nspname not in ('pg_catalog', 'information_schema') "
+        "and c.relkind in ('r', 'p', 'v', 'm', 'f') "
+        "and a.attnum > 0 and not a.attisdropped "
+        "and has_column_privilege('twochi_worker', c.oid, a.attnum, 'select') "
+        "and not has_table_privilege('twochi_worker', c.oid, 'select')"
+    )
+    assert [text_at(row, "name") for row in lone] == []
 
 
-async def test_it_runs_none_of_the_apps_functions(worker: Connection) -> None:
+async def test_it_holds_no_privilege_on_any_sequence(worker: Connection) -> None:
+    rows = await worker.fetch(
+        "select n.nspname || '.' || c.relname as name "
+        "from pg_class c join pg_namespace n on n.oid = c.relnamespace "
+        "where has_schema_privilege('twochi_worker', n.oid, 'usage') "
+        "and n.nspname not in ('pg_catalog', 'information_schema') "
+        "and c.relkind = 'S' "
+        "and (has_sequence_privilege('twochi_worker', c.oid, 'usage') "
+        "  or has_sequence_privilege('twochi_worker', c.oid, 'select') "
+        "  or has_sequence_privilege('twochi_worker', c.oid, 'update'))"
+    )
+
+    assert [text_at(row, "name") for row in rows] == []
+
+
+async def test_it_runs_no_function_of_any_schema(worker: Connection) -> None:
     rows = await worker.fetch(
         "select p.oid::regprocedure::text as name from pg_proc p "
         "join pg_namespace n on n.oid = p.pronamespace "
-        "where n.nspname = 'app' and has_function_privilege('twochi_worker', p.oid, "
+        "where has_schema_privilege('twochi_worker', n.oid, 'usage') "
+        "and n.nspname not in ('pg_catalog', 'information_schema') "
+        "and has_function_privilege('twochi_worker', p.oid, "
         "'execute')"
     )
 

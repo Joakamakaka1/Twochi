@@ -12,6 +12,7 @@ from emulator import (
     container_name,
     docker_run_command,
     emulator_port,
+    state_directory,
 )
 
 HOME = Path("/home/dev")
@@ -113,5 +114,10 @@ def test_nothing_of_a_real_aws_account_survives_in_the_environment() -> None:
     assert environment["PATH"] == "/bin"
     assert environment["ANTHROPIC_API_KEY"] == "k"
     assert environment["AWS_ENDPOINT_URL"] == "https://127.0.0.1:9297"
+    # Neither the real credentials file nor the real config file is read.
+    assert environment["AWS_SHARED_CREDENTIALS_FILE"].startswith(
+        str(state_directory(HOME, 9297))
+    )
+    assert environment["AWS_CONFIG_FILE"].startswith(str(state_directory(HOME, 9297)))
     survivors = {name for name in environment if name.upper().startswith("AWS_")}
     assert survivors == set(aws_environment(9297, HOME)) - {"TWOCHI_JOBS_QUEUE_URL"}

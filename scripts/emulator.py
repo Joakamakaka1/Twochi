@@ -90,6 +90,9 @@ def aws_environment(port: int, home: Path) -> dict[str, str]:
     return {
         "AWS_ENDPOINT_URL": f"https://127.0.0.1:{port}",
         "AWS_SHARED_CREDENTIALS_FILE": str(state / "emulator_credentials"),
+        # The emulator's own config, never ~/.aws/config: a default profile there (SSO,
+        # `role_arn`) would send real credentials here.
+        "AWS_CONFIG_FILE": str(state / "config"),
         "AWS_CA_BUNDLE": str(state / "ca.pem"),
         "AWS_EC2_METADATA_DISABLED": "true",
         "AWS_DISABLE_HOST_PREFIX_INJECTION": "true",
