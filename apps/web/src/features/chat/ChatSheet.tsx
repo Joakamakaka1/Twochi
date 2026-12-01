@@ -8,6 +8,8 @@ import { draftOf } from "./chat";
 import styles from "./ChatSheet.module.css";
 import { scrollTopAfter } from "./history";
 import type { Viewport } from "./history";
+import { ProposalButtons } from "./ProposalButtons";
+import type { SendCare } from "./proposals";
 import { useChat } from "./useChat";
 import { useSheetBox } from "./useSheetBox";
 
@@ -18,6 +20,8 @@ export interface ChatSheetProps {
   opener: HTMLElement | null;
   /** Each turn of the pet, to play its clip on Casa's scene. */
   onTurn: (turn: Turn) => void;
+  /** The care route, for the buttons the pet's answer brings: a tap on one is a care action. */
+  care: SendCare;
   onClose: () => void;
 }
 
@@ -32,7 +36,7 @@ export interface ChatSheetProps {
  * It closes with its button, Escape or the browser's back gesture, never with a tap
  * outside: what is outside is the pet, and a tap on it is not a wish to leave.
  */
-export function ChatSheet({ petId, petName, opener, onTurn, onClose }: ChatSheetProps) {
+export function ChatSheet({ petId, petName, opener, onTurn, care, onClose }: ChatSheetProps) {
   const dialog = useRef<HTMLDialogElement>(null);
   const log = useRef<HTMLOListElement>(null);
   const older = useRef<HTMLLIElement>(null);
@@ -189,6 +193,8 @@ export function ChatSheet({ petId, petName, opener, onTurn, onClose }: ChatSheet
             </li>
           ))}
         </ol>
+
+        {chat.asked !== null && <ProposalButtons key={chat.asked.turnKey} proposals={chat.asked.proposals} send={care} />}
 
         {chat.isPending && (
           <p className={styles.thinking} role="status">
