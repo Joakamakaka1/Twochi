@@ -281,7 +281,7 @@ async def test_home_has_no_pet_until_both_people_arrive(
     assert response.status_code == 200
     assert response.json() == {
         "pet": None,
-        "streak": {"current": 0},
+        "streak": {"current": 0, "best": 0, "today": "both_missing"},
         "chat_available": False,
     }
 
@@ -332,7 +332,7 @@ async def test_home_never_shows_another_couples_pet(
     assert response.status_code == 200
     assert response.json() == {
         "pet": None,
-        "streak": {"current": 0},
+        "streak": {"current": 0, "best": 0, "today": "both_missing"},
         "chat_available": False,
     }
 
@@ -1901,6 +1901,13 @@ def streak_of(client: TestClient, auth: str) -> int:
     return streak
 
 
+def today_of(client: TestClient, auth: str) -> str:
+    response = home(client, auth)
+    assert response.status_code == 200
+    today: str = response.json()["streak"]["today"]
+    return today
+
+
 @pytest.mark.anyio
 async def test_home_counts_the_days_in_which_both_people_cared(
     couples: Couples, game: TestClient
@@ -1913,6 +1920,50 @@ async def test_home_counts_the_days_in_which_both_people_cared(
     assert streak_of(game, token_of(couple, couple.bruno)) == 3
     # The same couple streak for each of them.
     assert streak_of(game, token_of(couple, couple.alice)) == 3
+
+
+@pytest.mark.anyio
+async def test_home_has_the_best_streak_of_the_whole_history(
+    couples: Couples, game: TestClient
+) -> None:
+    couple = await couples.create(updated_at=NOW)
+    # A run of five days, a gap on the fourth, then the current run of three.
+    for days_ago in (1, 2, 3, 5, 6, 7, 8, 9):
+        await cared(couples, couple, couple.bruno, days_ago)
+        await cared(couples, couple, couple.alice, days_ago)
+
+    for person in (couple.bruno, couple.alice):
+        streak = home(game, token_of(couple, person)).json()["streak"]
+        assert (streak["current"], streak["best"]) == (3, 5)
+
+
+@pytest.mark.anyio
+async def test_each_person_sees_today_from_their_own_side(
+    couples: Couples, game: TestClient
+) -> None:
+    couple = await couples.create(updated_at=NOW)
+    bruno = token_of(couple, couple.bruno)
+    alice = token_of(couple, couple.alice)
+    assert today_of(game, bruno) == today_of(game, alice) == "both_missing"
+
+    # Only Bruno cared: what is missing for Alice is her partner's for him.
+    await cared(couples, couple, couple.bruno, 0)
+    assert today_of(game, bruno) == "partner_missing"
+    assert today_of(game, alice) == "you_missing"
+
+    await cared(couples, couple, couple.alice, 0)
+    assert today_of(game, bruno) == today_of(game, alice) == "counted"
+
+
+@pytest.mark.anyio
+async def test_each_person_sees_it_mirrored_when_only_the_other_one_cared(
+    couples: Couples, game: TestClient
+) -> None:
+    couple = await couples.create(updated_at=NOW)
+    await cared(couples, couple, couple.alice, 0)
+
+    assert today_of(game, token_of(couple, couple.bruno)) == "you_missing"
+    assert today_of(game, token_of(couple, couple.alice)) == "partner_missing"
 
 
 @pytest.mark.anyio
@@ -1949,7 +2000,11 @@ async def test_home_has_a_zero_streak_before_both_people_arrive(
 
     response = home(game, token_of(couple, couple.bruno))
 
-    assert response.json()["streak"] == {"current": 0}
+    assert response.json()["streak"] == {
+        "current": 0,
+        "best": 0,
+        "today": "both_missing",
+    }
 
 
 @pytest.mark.anyio
