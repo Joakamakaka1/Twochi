@@ -12,7 +12,7 @@ function headline({ current, best }: Home["streak"]): string {
 /**
  * The couple's streak, the days in a row on which both cared for their pet, with the best
  * one they ever had and, below, whether today counts or who still has to care. With no
- * streak, it invites them to start instead of showing a zero.
+ * streak, it invites them to start (or start again) instead of showing a zero.
  */
 export function StreakBadge({ streak }: { streak: Home["streak"] }) {
   const started = streak.current > 0;

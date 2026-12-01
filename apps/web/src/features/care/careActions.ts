@@ -49,18 +49,26 @@ export function careActionMutation(api: ApiClient, petId: Pet["id"], queryClient
     },
     retry: retryApiWrite,
     onMutate: async () => {
+      const home = currentHome(queryClient);
+      // The read this tap cancels may be the one an earlier applied care began.
+      const rereadCut = home?.state.fetchStatus === "fetching";
       // A read of Casa in flight would answer with the pet before this action.
       await queryClient.cancelQueries({ queryKey: HOME_KEY });
-      return { home: currentHome(queryClient) };
+      return { home, rereadCut };
     },
     // Applied or refused, the response brings the pet as it is now; it goes into the
-    // Casa it was tapped from, and nowhere once that person has left. An applied care
-    // can also move the couple's streak, which only the engine says: Casa is read again
-    // for it, over the pet already drawn, and the tap does not wait for that read.
+    // Casa it was tapped from, and nowhere once that person has left.
     onSuccess: (result, _tap, sent) => {
       if (sent.home === undefined || currentHome(queryClient) !== sent.home) return;
       queryClient.setQueryData<Home>(HOME_KEY, (home) => homeAfterCare(home, result));
-      if (result.applied) void queryClient.invalidateQueries({ queryKey: HOME_KEY });
+    },
+    // An applied care can also move the couple's streak, which only the engine says:
+    // Casa is read again for it, over the pet already drawn, and the tap does not wait
+    // for that read. A tap that cut short the read of an earlier one (refused, or failed)
+    // starts it again.
+    onSettled: (result, _error, _tap, sent) => {
+      if (sent?.home === undefined || currentHome(queryClient) !== sent.home) return;
+      if (result?.applied === true || sent.rereadCut) void queryClient.invalidateQueries({ queryKey: HOME_KEY });
     },
   });
 }
