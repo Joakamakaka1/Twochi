@@ -60,7 +60,6 @@ export function PetHome({
   const [tray, setTray] = useState<{ action: TrayAction; opener: HTMLElement } | null>(null);
   // The chat's sheet, with the button that opened it.
   const [talking, setTalking] = useState<HTMLElement | null>(null);
-  // What the last care action raised, for the «+N» over the stage.
   const [cared, setCared] = useState<CareFeedback | null>(null);
   const now = useNow(TICK_MS);
   const { attach, react, tickle, perform } = usePetStage(pet);
