@@ -6,7 +6,7 @@ export function VerifyTotpScreen({ factorId }: { factorId: string }) {
   return (
     <AuthScreen title={texts.auth.verifyTitle} signOut>
       <p>{texts.auth.verifySteps}</p>
-      <TotpCodeForm factorId={factorId} />
+      <TotpCodeForm factorId={factorId} focusOnOpen />
     </AuthScreen>
   );
 }
