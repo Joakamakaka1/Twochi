@@ -22,7 +22,7 @@ export interface TrayItem {
   key: ItemKey;
   icon: string;
   name: string;
-  /** Its accessible name: the item's, with the reaction seen when there is one. */
+  /** Its accessible name: the item's, with the reaction seen, or «sin probar» when none. */
   label: string;
   /** Null until the caretaker gives it for the first time. */
   seen: SeenReaction | null;
@@ -43,7 +43,9 @@ export function trayFor(action: TrayAction, discovered: Discovered): TrayItem[] 
     const icon = ITEM_ICONS[key];
     const name = texts.care.items[key];
     const affinity = discovered[key];
-    if (affinity === undefined) return { key, icon, name, label: name, seen: null };
+    if (affinity === undefined) {
+      return { key, icon, name, label: texts.care.seenItem(name, texts.care.untried), seen: null };
+    }
     const seen = { face: AFFINITY_FACES[affinity], text: texts.care.seen[affinity] };
     return { key, icon, name, label: texts.care.seenItem(name, seen.text), seen };
   });

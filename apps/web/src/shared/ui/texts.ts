@@ -210,6 +210,8 @@ export const texts = {
     // (GLOSSARY.md, «Gusto descubierto»): its face, and this for screen readers.
     seen: { "2": "le encanta", "1": "le gusta", "0": "le da igual", "-1": "no le gusta", "-2": "le da asco" },
     seenItem: (item: string, seen: string) => `${item}, ${seen}`,
+    // On an item in its tray never given: shown as it is, and said after its name.
+    untried: "sin probar",
   },
 } as const;
 
