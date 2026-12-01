@@ -19,8 +19,9 @@ from twochi_api.auth import TokenVerifier
 from twochi_application.ports import PetVoice
 from twochi_application.testing import FakePetVoice, FixedClock
 from twochi_data.database import PostgresDatabase
+from twochi_domain.catalog import FoodKey
 from twochi_domain.needs import Need
-from twochi_domain.turn import Animation, Emotion, Turn
+from twochi_domain.turn import ActionKind, Animation, Emotion, ProposedAction, Turn
 
 ISSUER = "https://example-project.supabase.co/auth/v1"
 AUDIENCE = "authenticated"
@@ -1265,6 +1266,41 @@ async def test_a_turn_answers_with_the_pets_turn_and_the_mode(
         "mode": "normal",
         "fallback": False,
     }
+
+
+@pytest.mark.anyio
+async def test_the_proposals_come_back_as_buttons_ready_for_the_care_route(
+    couples: Couples,
+) -> None:
+    couple = await couples.create(needs_of_alices_pet={Need.HUNGER: 40}, updated_at=NOW)
+    asks = Turn(
+        Emotion.HAPPY,
+        Animation.HAPPY,
+        "¿Me haces tortilla?",
+        (
+            ProposedAction(ActionKind.ASK_FOOD, FoodKey.TORTILLA),
+            ProposedAction(ActionKind.ASK_BATH),
+        ),
+    )
+    with app_with(lambda _token: public_jwk(), voice=FakePetVoice(asks)) as client:
+        auth = token_of(couple, couple.bruno)
+        response = talk(client, auth, couple.pet_of_alice.id, say())
+
+        assert response.status_code == 200
+        buttons = response.json()["proposed_actions"]
+        assert buttons == [
+            {"action": "feed", "item_key": "tortilla"},
+            {"action": "bathe", "item_key": None},
+        ]
+        # Each one is the body of the care route, plus the key of the tap.
+        tapped = client.post(
+            f"/api/pets/{couple.pet_of_alice.id}/care-actions",
+            json={**buttons[0], "idempotency_key": "tap-1"},
+            headers={"X-Twochi-Auth": auth},
+        )
+        assert tapped.status_code == 200
+        assert tapped.json()["applied"] is True
+        assert tapped.json()["reaction"]["item_key"] == "tortilla"
 
 
 @pytest.mark.anyio

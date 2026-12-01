@@ -8,6 +8,7 @@ reaches the voice only as a topic the pet avoids.
 """
 
 import asyncio
+import json
 import logging
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
@@ -18,7 +19,12 @@ import pytest
 from conftest import API_URL, Couples, TestCouple
 
 from twochi_application.actors import UserActor
-from twochi_application.care import IdempotencyKeyReusedError, PetNotFoundError
+from twochi_application.care import (
+    ApplyCareAction,
+    IdempotencyKeyReusedError,
+    PetNotFoundError,
+    apply_care_action,
+)
 from twochi_application.chat import (
     TakeTurn,
     TurnInProgressError,
@@ -38,7 +44,8 @@ from twochi_application.ports import (
 from twochi_application.testing import FakeJobQueue, FakePetVoice, FixedClock
 from twochi_data.database import PostgresDatabase
 from twochi_data.sql import Row
-from twochi_domain.catalog import FoodKey
+from twochi_domain.care import CareAction
+from twochi_domain.catalog import ActivityKey, FoodKey
 from twochi_domain.chat import (
     CLAIM_TIMEOUT,
     CONVERSATION_IDLE,
@@ -46,6 +53,7 @@ from twochi_domain.chat import (
     ChatMode,
 )
 from twochi_domain.ids import PetId
+from twochi_domain.needs import Need
 from twochi_domain.turn import ActionKind, Animation, Emotion, ProposedAction, Turn
 
 pytestmark = pytest.mark.anyio
@@ -340,23 +348,224 @@ async def test_an_answer_that_repeats_an_avoided_topic_becomes_the_fixed_phrase(
     assert "despido" not in str(kept[1]["content"]).lower()
 
 
-async def test_the_pets_proposals_never_come_back_as_buttons_yet(
+ASK_TORTILLA = ProposedAction(ActionKind.ASK_FOOD, FoodKey.TORTILLA)
+ASK_BALL = ProposedAction(ActionKind.ASK_PLAY, ActivityKey.BALL)
+ASK_BATH = ProposedAction(ActionKind.ASK_BATH)
+ASK_PET = ProposedAction(ActionKind.ASK_PET)
+ASK_SLEEP = ProposedAction(ActionKind.ASK_SLEEP)
+
+
+def asking(*proposals: ProposedAction) -> FakePetVoice:
+    return FakePetVoice(
+        Turn(Emotion.HAPPY, Animation.HAPPY, "¿Me haces tortilla?", proposals)
+    )
+
+
+async def dropped_of_the_last_answer(
+    couples: Couples, couple: TestCouple
+) -> list[dict[str, object]]:
+    found = await rows(
+        couples,
+        "select dropped_actions::text as dropped from app.messages "
+        "where couple_id = $1 and role = 'pet' order by id desc limit 1",
+        couple.id,
+    )
+    return json.loads(str(found[0]["dropped"]))
+
+
+async def test_what_the_engine_would_accept_comes_back_as_a_button(
     couples: Couples, db: PostgresDatabase
 ) -> None:
-    couple = await couples.create()
-    asks = Turn(
-        Emotion.HAPPY,
-        Animation.HAPPY,
-        "¿Me haces tortilla?",
-        (ProposedAction(ActionKind.ASK_FOOD, FoodKey.TORTILLA),),
+    couple = await couples.create(needs_of_alices_pet={Need.HUNGER: 40}, updated_at=T0)
+    voice = asking(ASK_TORTILLA)
+
+    result = await turn(
+        db, couple.actor(couple.bruno), couple.pet_of_alice.id, voice, key="m-1"
+    )
+
+    assert result.turn.proposed_actions == (ASK_TORTILLA,)
+    assert result.turn.text == "¿Me haces tortilla?"
+    assert await dropped_of_the_last_answer(couples, couple) == []
+    # A retry of the same message gets the same buttons and no other answer.
+    again = await turn(
+        db, couple.actor(couple.bruno), couple.pet_of_alice.id, voice, key="m-1"
+    )
+    assert again.turn.proposed_actions == (ASK_TORTILLA,)
+    assert len(voice.requests) == 1
+
+
+async def test_a_proposal_the_engine_would_refuse_now_is_dropped_and_noted(
+    couples: Couples, db: PostgresDatabase
+) -> None:
+    couple = await couples.create(
+        needs_of_alices_pet={Need.HUNGER: 40, Need.ENERGY: 5}, updated_at=T0
     )
 
     result = await turn(
-        db, couple.actor(couple.bruno), couple.pet_of_alice.id, FakePetVoice(asks)
+        db,
+        couple.actor(couple.bruno),
+        couple.pet_of_alice.id,
+        asking(ASK_BALL, ASK_TORTILLA),
+    )
+
+    # Too tired to play: only the food stays.
+    assert result.turn.proposed_actions == (ASK_TORTILLA,)
+    assert await dropped_of_the_last_answer(couples, couple) == [
+        {
+            "kind": "ask_play",
+            "item": "ball",
+            "reason": "refused",
+            "rejection": "too_tired",
+        }
+    ]
+
+
+async def test_a_sleeping_pet_offers_no_food(
+    couples: Couples, db: PostgresDatabase
+) -> None:
+    couple = await couples.create(needs_of_alices_pet={Need.HUNGER: 40}, updated_at=T0)
+    await couples.admin.execute(
+        "update app.pets set asleep = true where id = $1", couple.pet_of_alice.id
+    )
+
+    result = await turn(
+        db,
+        couple.actor(couple.bruno),
+        couple.pet_of_alice.id,
+        asking(ASK_TORTILLA),
     )
 
     assert result.turn.proposed_actions == ()
-    assert result.turn.text == asks.text
+    assert result.fallback is None
+    assert result.turn.text == "¿Me haces tortilla?"
+
+
+async def test_a_need_already_full_offers_no_button_for_it(
+    couples: Couples, db: PostgresDatabase
+) -> None:
+    couple = await couples.create(needs_of_alices_pet={Need.HUNGER: 100}, updated_at=T0)
+
+    result = await turn(
+        db,
+        couple.actor(couple.bruno),
+        couple.pet_of_alice.id,
+        asking(ASK_TORTILLA),
+    )
+
+    assert result.turn.proposed_actions == ()
+    assert [d["reason"] for d in await dropped_of_the_last_answer(couples, couple)] == [
+        "no_effect"
+    ]
+
+
+async def test_never_more_than_two_buttons(
+    couples: Couples, db: PostgresDatabase
+) -> None:
+    couple = await couples.create(
+        needs_of_alices_pet={Need.HUNGER: 20, Need.HYGIENE: 20, Need.AFFECTION: 20},
+        updated_at=T0,
+    )
+
+    result = await turn(
+        db,
+        couple.actor(couple.bruno),
+        couple.pet_of_alice.id,
+        asking(ASK_TORTILLA, ASK_BATH, ASK_PET, ASK_SLEEP),
+    )
+
+    assert result.turn.proposed_actions == (ASK_TORTILLA, ASK_BATH)
+    assert [d["kind"] for d in await dropped_of_the_last_answer(couples, couple)] == [
+        "ask_pet",
+        "ask_sleep",
+    ]
+
+
+async def test_a_stored_button_with_an_item_the_catalogue_lost_is_not_offered(
+    couples: Couples, db: PostgresDatabase
+) -> None:
+    couple = await couples.create(needs_of_alices_pet={Need.HUNGER: 40}, updated_at=T0)
+    voice = asking(ASK_TORTILLA, ASK_BATH)
+    await turn(db, couple.actor(couple.bruno), couple.pet_of_alice.id, voice, key="m-1")
+    await couples.admin.execute(
+        "update app.messages set proposed_actions = $2::jsonb "
+        "where couple_id = $1 and role = 'pet'",
+        couple.id,
+        json.dumps(
+            [{"kind": "ask_food", "item": "pho"}, {"kind": "ask_bath", "item": None}]
+        ),
+    )
+
+    again = await turn(
+        db, couple.actor(couple.bruno), couple.pet_of_alice.id, voice, key="m-1"
+    )
+
+    assert again.turn.proposed_actions == (ASK_BATH,)
+
+
+async def test_a_turn_with_proposals_changes_no_need_and_writes_no_event(
+    couples: Couples, db: PostgresDatabase
+) -> None:
+    couple = await couples.create(needs_of_alices_pet={Need.HUNGER: 40}, updated_at=T0)
+    state = (
+        "select p.asleep, n.need, n.value, n.updated_at from app.pets p "
+        "join app.pet_needs n on n.pet_id = p.id where p.id = $1 order by n.need"
+    )
+    before = await rows(couples, state, couple.pet_of_alice.id)
+
+    result = await turn(
+        db,
+        couple.actor(couple.bruno),
+        couple.pet_of_alice.id,
+        asking(ASK_TORTILLA, ASK_SLEEP),
+    )
+
+    assert result.turn.proposed_actions == (ASK_TORTILLA, ASK_SLEEP)
+    assert await rows(couples, state, couple.pet_of_alice.id) == before
+    events = await rows(
+        couples,
+        "select count(*) as n from app.pet_events where pet_id = $1",
+        couple.pet_of_alice.id,
+    )
+    assert events[0]["n"] == 0
+
+
+async def test_tapping_a_button_twice_applies_the_care_once(
+    couples: Couples, db: PostgresDatabase
+) -> None:
+    couple = await couples.create(needs_of_alices_pet={Need.HUNGER: 40}, updated_at=T0)
+    bruno = couple.actor(couple.bruno)
+    result = await turn(
+        db, bruno, couple.pet_of_alice.id, asking(ASK_TORTILLA), key="m-1"
+    )
+    (button,) = result.turn.proposed_actions
+
+    # The front sends the button as the care route takes it, with one key per tap.
+    tap = ApplyCareAction(
+        actor=bruno,
+        pet_id=couple.pet_of_alice.id,
+        action=CareAction.FEED,
+        idempotency_key="tap-1",
+        item_key=button.item,
+    )
+    first = await apply_care_action(tap, db=db, clock=FixedClock(T0))
+    second = await apply_care_action(tap, db=db, clock=FixedClock(T0))
+
+    assert first.applied
+    assert second.applied
+    assert first.reaction is not None
+    assert first.reaction == second.reaction
+    hunger = await rows(
+        couples,
+        "select value from app.pet_needs where pet_id = $1 and need = 'hunger'",
+        couple.pet_of_alice.id,
+    )
+    assert hunger[0]["value"] == 70
+    events = await rows(
+        couples,
+        "select count(*) as n from app.pet_events where pet_id = $1",
+        couple.pet_of_alice.id,
+    )
+    assert events[0]["n"] == 1
 
 
 async def test_the_voice_hears_the_open_conversation_and_a_new_one_starts_later(
