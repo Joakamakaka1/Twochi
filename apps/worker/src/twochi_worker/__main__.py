@@ -1,21 +1,29 @@
 """`python -m twochi_worker`: the worker as a local process, polling its queue."""
 
 import asyncio
+import contextlib
 import logging
 import sys
 
 from twochi_worker.poller import poll_forever
+from twochi_worker.sweeping import sweep_forever
 from twochi_worker.wiring import WAIT_SECONDS, WorkerConfigError, build_worker
 
 
 async def _run() -> None:
     worker = build_worker()
     logging.getLogger(__name__).info("worker polling its queue")
+    sweeping = asyncio.create_task(
+        sweep_forever(worker.sweep, every=worker.sweep_every_seconds)
+    )
     try:
         await poll_forever(
             worker.client, worker.queue_url, worker.handle, wait_seconds=WAIT_SECONDS
         )
     finally:
+        sweeping.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await sweeping
         await worker.database.close()
 
 

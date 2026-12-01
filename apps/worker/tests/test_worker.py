@@ -13,14 +13,16 @@ import pytest
 from conftest import API_URL, WORKER_URL, Couples, TestCouple, TestQueue
 
 from twochi_application.chat import TakeTurn, take_turn
-from twochi_application.jobs import TurnRecorded
+from twochi_application.jobs import ExtractMemories, TurnRecorded
 from twochi_application.testing import (
+    FakeEmbedder,
+    FakeMemoryExtractor,
     FakePetVoice,
     FakeSessionSummarizer,
     FixedClock,
 )
 from twochi_data.database import PostgresDatabase
-from twochi_data.sql import int_at, optional_text_at
+from twochi_data.sql import int_at, optional_text_at, uuid_at
 from twochi_domain.ids import ConversationId
 from twochi_domain.turn import Animation, Emotion, Turn
 from twochi_messaging.sqs import SqsJobQueue
@@ -116,7 +118,14 @@ async def test_a_turn_reaches_the_worker_through_sqs_and_folds_the_summary(
     summarizer = FakeSessionSummarizer(summary="Hablaron de muchas cosas.")
 
     async def handle(body: str) -> None:
-        await handle_body(body, db=worker, summarizer=summarizer)
+        await handle_body(
+            body,
+            db=worker,
+            summarizer=summarizer,
+            extractor=FakeMemoryExtractor(),
+            embedder=FakeEmbedder(),
+            clock=FixedClock(T0),
+        )
 
     handled = await poll_once(queue.client, queue.url, handle, wait_seconds=2)
 
@@ -154,8 +163,48 @@ async def test_a_body_that_is_no_job_is_dropped_so_it_never_loops(
 
     with caplog.at_level(logging.WARNING):
         await handle_body(
-            json.dumps({"type": "mystery"}), db=worker, summarizer=summarizer
+            json.dumps({"type": "mystery"}),
+            db=worker,
+            summarizer=summarizer,
+            extractor=FakeMemoryExtractor(),
+            embedder=FakeEmbedder(),
+            clock=FixedClock(T0),
         )
 
     assert summarizer.requests == []
     assert "mystery" not in caplog.text
+
+
+async def test_the_extraction_of_a_closed_conversation_reaches_the_worker_through_sqs(
+    couples: Couples,
+    queue: TestQueue,
+    worker: PostgresDatabase,
+) -> None:
+    couple = await couples.create()
+    await long_conversation(couples, couple, 1)  # its last message was at T0 - 5 min
+    rows = await couples.admin.fetch(
+        "select id from app.conversations where couple_id = $1", couple.id
+    )
+    conversation = ConversationId(uuid_at(rows[0], "id"))
+    await SqsJobQueue(queue.client, queue.url).enqueue(ExtractMemories(conversation))
+    extractor = FakeMemoryExtractor(episode="Hablaron de lo de siempre.")
+
+    async def handle(body: str) -> None:
+        await handle_body(
+            body,
+            db=worker,
+            summarizer=FakeSessionSummarizer(),
+            extractor=extractor,
+            embedder=FakeEmbedder(),
+            clock=FixedClock(T0 + timedelta(minutes=30)),
+        )
+
+    handled = await poll_once(queue.client, queue.url, handle, wait_seconds=2)
+
+    assert handled == 1
+    stored = await couples.admin.fetch(
+        "select content, kind from app.memories where couple_id = $1", couple.id
+    )
+    assert [(row["content"], row["kind"]) for row in stored] == [
+        ("Hablaron de lo de siempre.", "episode")
+    ]
