@@ -4,7 +4,7 @@ nothing else in the database.
 """
 
 from collections.abc import AsyncIterator
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from conftest import API_URL, WORKER_URL, Couples, TestCouple
@@ -14,14 +14,52 @@ from twochi_application.jobs import TurnRecorded
 from twochi_application.sessions import record_turn
 from twochi_application.testing import FakeSessionSummarizer
 from twochi_data.database import PostgresDatabase
-from twochi_data.sql import Connection, bool_at, connect, int_at, text_at
+from twochi_data.sql import Connection, bool_at, connect, int_at, text_at, uuid_at
 from twochi_domain.ids import ConversationId, UserId
 
 pytestmark = pytest.mark.anyio
 
 # What the worker may read, and the only columns it may write.
-READS = {"conversations", "messages"}
-WRITES = {("conversations", "summary"), ("conversations", "summary_through_message_id")}
+READS = {"conversations", "messages", "memories"}
+# Who a conversation is between and when it is, for the extraction of its memories
+# (TWO-72): these columns only, of tables it cannot read as a whole.
+READ_COLUMNS = {
+    ("app.couples", "id"),
+    ("app.couples", "timezone"),
+    ("app.pets", "id"),
+    ("app.pets", "couple_id"),
+    ("app.pets", "represents_user_id"),
+    ("app.pets", "caretaker_user_id"),
+    ("app.profiles", "user_id"),
+    ("app.profiles", "couple_id"),
+    ("app.profiles", "display_name"),
+}
+MEMORY_INSERTS = {
+    "couple_id",
+    "pet_id",
+    "subject_user_id",
+    "speaker_user_id",
+    "visibility",
+    "kind",
+    "content",
+    "content_hash",
+    "importance",
+    "occurred_at",
+    "source_conversation_id",
+    "source_message_ids",
+    "embedding",
+    "embedding_model",
+    "extraction_version",
+    "created_at",
+}
+MEMORY_UPDATES = {"superseded_by", "deleted_at"}
+WRITES = {
+    ("conversations", "summary"),
+    ("conversations", "summary_through_message_id"),
+    ("conversations", "memory_extracted_at"),
+    ("conversations", "extraction_version"),
+    *(("memories", column) for column in MEMORY_INSERTS | MEMORY_UPDATES),
+}
 DENIED = r"permission denied|must be|not permitted"
 PRIVILEGES = (
     "select",
@@ -153,7 +191,9 @@ async def test_it_holds_privileges_only_on_its_tables_and_columns(
         "and has_column_privilege('twochi_worker', c.oid, a.attnum, 'select') "
         "and not has_table_privilege('twochi_worker', c.oid, 'select')"
     )
-    assert [text_at(row, "name") for row in lone] == []
+    assert {text_at(row, "name") for row in lone} == {
+        f"{table}.{column}" for table, column in READ_COLUMNS
+    }
 
 
 async def test_it_holds_no_privilege_on_any_sequence(worker: Connection) -> None:
@@ -236,11 +276,12 @@ async def test_it_writes_only_the_summary_of_a_conversation(
 @pytest.mark.parametrize(
     "statement",
     [
-        "select count(*) from app.pets",
+        "select asleep from app.pets",
         "select count(*) from app.persona_traits",
         "select count(*) from app.style_samples",
         "select count(*) from app.persona_versions",
-        "select count(*) from app.profiles",
+        "select quiet_hours_start from app.profiles",
+        "select created_at from app.couples",
         "select count(*) from app.pet_events",
         "select count(*) from auth.users",
         "select app.persona_traits_for_turn(gen_random_uuid())",
@@ -281,3 +322,195 @@ async def test_a_job_on_the_apis_connection_reaches_nothing(couples: Couples) ->
             )
     finally:
         await database.close()
+
+
+# The memories (TWO-72): the worker writes only private memories of the person who
+# talked in the conversation they come from, and changes an active one only to replace
+# or delete it.
+
+VECTOR = "[" + ",".join(["0.1"] * 1024) + "]"
+INSERT_MEMORY = (
+    "insert into app.memories (couple_id, pet_id, speaker_user_id, visibility, kind, "
+    "content, content_hash, importance, source_conversation_id, embedding, "
+    "embedding_model, extraction_version) "
+    "values ($1, $2, $3, $4, 'fact', $5, md5($5), 5, $6, $7, 'm', 'v')"
+)
+
+
+async def mirror_of(couples: Couples, couple: TestCouple) -> ConversationId:
+    conversation = ConversationId(uuid4())
+    await couples.admin.execute(
+        "insert into app.conversations (id, couple_id, pet_id, user_id, mode) "
+        "values ($1, $2, $3, $4, 'mirror')",
+        conversation,
+        couple.id,
+        couple.pet_of_alice.id,
+        couple.alice,
+    )
+    return conversation
+
+
+async def stored_memory(
+    couples: Couples, worker: Connection, couple: TestCouple
+) -> tuple[ConversationId, UUID]:
+    conversation, _, _ = await conversation_with_messages(couples, couple)
+    content = f"Bruno tiene un perro {uuid4()}"
+    await worker.execute(
+        INSERT_MEMORY,
+        couple.id,
+        couple.pet_of_alice.id,
+        couple.bruno,
+        "speaker",
+        content,
+        conversation,
+        VECTOR,
+    )
+    rows = await couples.admin.fetch(
+        "select id from app.memories where content = $1", content
+    )
+    return conversation, uuid_at(rows[0], "id")
+
+
+async def test_it_stores_a_private_memory_of_the_person_who_talked(
+    couples: Couples, worker: Connection
+) -> None:
+    couple = await couples.create()
+    conversation, _, _ = await conversation_with_messages(couples, couple)
+
+    stored = await worker.execute(
+        INSERT_MEMORY,
+        couple.id,
+        couple.pet_of_alice.id,
+        couple.bruno,
+        "speaker",
+        "Bruno tiene un perro.",
+        conversation,
+        VECTOR,
+    )
+
+    assert stored == "INSERT 0 1"
+
+
+async def test_it_never_stores_a_memory_that_is_not_private_or_not_from_the_talk(
+    couples: Couples, worker: Connection
+) -> None:
+    ours, theirs = await couples.create(), await couples.create()
+    conversation, _, _ = await conversation_with_messages(couples, ours)
+    mirror = await mirror_of(couples, ours)
+    elsewhere, _, _ = await conversation_with_messages(couples, theirs)
+    pet, bruno = ours.pet_of_alice.id, ours.bruno
+    attempts: list[tuple[object, ...]] = [
+        # Shared with the couple from the start.
+        (ours.id, pet, bruno, "couple", "a", conversation, VECTOR),
+        # Told by the other person of the couple, not by who talked.
+        (ours.id, pet, ours.alice, "speaker", "b", conversation, VECTOR),
+        # With no speaker, or no conversation behind it.
+        (ours.id, pet, None, "speaker", "c", conversation, VECTOR),
+        (ours.id, pet, bruno, "speaker", "d", None, VECTOR),
+        # From the mirror, which never makes memories.
+        (ours.id, pet, ours.alice, "speaker", "e", mirror, VECTOR),
+        # On another pet than the one the conversation was with.
+        (ours.id, ours.pet_of_bruno.id, bruno, "speaker", "f", conversation, VECTOR),
+        # For another couple, with the conversation of the first.
+        (
+            theirs.id,
+            theirs.pet_of_alice.id,
+            theirs.bruno,
+            "speaker",
+            "g",
+            conversation,
+            VECTOR,
+        ),
+        # From another couple's conversation.
+        (ours.id, pet, bruno, "speaker", "h", elsewhere, VECTOR),
+    ]
+
+    for attempt in attempts:
+        with pytest.raises(Exception, match=r"row-level security|violates"):
+            await worker.execute(INSERT_MEMORY, *attempt)
+
+
+async def test_it_reads_the_memories_of_every_couple(
+    couples: Couples, worker: Connection
+) -> None:
+    ours, theirs = await couples.create(), await couples.create()
+    _, mine = await stored_memory(couples, worker, ours)
+    _, other = await stored_memory(couples, worker, theirs)
+
+    rows = await worker.fetch(
+        "select id from app.memories where id = any($1::uuid[])", [mine, other]
+    )
+
+    assert len(rows) == 2
+
+
+async def test_it_replaces_or_deletes_a_memory_that_is_still_active_only_once(
+    couples: Couples, worker: Connection
+) -> None:
+    couple = await couples.create()
+    _, first = await stored_memory(couples, worker, couple)
+    _, second = await stored_memory(couples, worker, couple)
+
+    assert (
+        await worker.execute(
+            "update app.memories set deleted_at = now() where id = $1", first
+        )
+        == "UPDATE 1"
+    )
+    assert (
+        await worker.execute(
+            "update app.memories set deleted_at = now() where id = $1", first
+        )
+        == "UPDATE 0"
+    )
+    assert (
+        await worker.execute(
+            "update app.memories set superseded_by = $2 where id = $1", second, first
+        )
+        == "UPDATE 1"
+    )
+    assert (
+        await worker.execute(
+            "update app.memories set superseded_by = $2 where id = $1", second, first
+        )
+        == "UPDATE 0"
+    )
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        "update app.memories set content = 'otro' where id = $1",
+        "update app.memories set visibility = 'couple' where id = $1",
+        "update app.memories set speaker_user_id = subject_user_id where id = $1",
+        "update app.memories set embedding = embedding where id = $1",
+        "update app.memories set access_count = 1 where id = $1",
+        "delete from app.memories where id = $1",
+        "truncate app.memories",
+    ],
+)
+async def test_it_changes_nothing_else_of_a_memory(
+    couples: Couples, worker: Connection, statement: str
+) -> None:
+    couple = await couples.create()
+    _, memory = await stored_memory(couples, worker, couple)
+
+    arguments = (memory,) if "$1" in statement else ()
+    with pytest.raises(Exception, match="permission denied"):
+        await worker.execute(statement, *arguments)
+
+
+async def test_it_marks_a_conversation_extracted_but_never_a_mirror_one(
+    couples: Couples, worker: Connection
+) -> None:
+    couple = await couples.create()
+    conversation, _, _ = await conversation_with_messages(couples, couple)
+    mirror = await mirror_of(couples, couple)
+    mark = (
+        "update app.conversations set memory_extracted_at = now(), "
+        "extraction_version = 'v' where id = $1"
+    )
+
+    assert await worker.execute(mark, conversation) == "UPDATE 1"
+    with pytest.raises(Exception, match="violates check constraint"):
+        await worker.execute(mark, mirror)
