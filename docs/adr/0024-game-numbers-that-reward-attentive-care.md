@@ -26,7 +26,7 @@ Decidido por el orquestador, con la simulación de la auditoría (variante «V4�
 | Diversión dormida, por hora | −3,5 | −2 |
 | Cariño dormido, por hora | −4 | −2 |
 | Curarse: todas las necesidades en | 40 o más | 30 o más |
-| Cariño de un gusto (+5 / +10) | siempre | solo si esa acción subió su necesidad |
+| Cariño de un gusto (+5 / +10) | siempre | solo si esa acción subió su necesidad al menos 1 punto (enmienda de TWO-119) |
 
 No cambia: el hambre (−6 despierta y −3 dormida), el resto de las tasas despiertas, la energía dormida (+12), enfermar (media por debajo de 20), el umbral de triste ni lo que cuesta cada cuidado salvo jugar.
 
@@ -36,7 +36,17 @@ Se cura cuando todas las necesidades están en 30 o más, el mismo nivel por deb
 
 ### El cariño del gusto
 
-El +5 o +10 de cariño de una comida o actividad que le gusta se suma solo si esa acción subió de verdad la necesidad a la que sirve (hambre al comer, diversión al jugar). Con la necesidad ya a 100 la acción se acepta, no es un rechazo, y la necesidad queda igual; el cariño también, y jugar sigue gastando su energía. Si la necesidad sube aunque sea poco, el cariño entra entero.
+El +5 o +10 de cariño de una comida o actividad que le gusta se suma solo si esa acción subió de verdad la necesidad a la que sirve (hambre al comer, diversión al jugar): al menos 1 punto (véase la enmienda de TWO-119, abajo). Con la necesidad ya a 100, o a menos de un punto de 100, la acción se acepta, no es un rechazo; el cariño no entra, y jugar sigue gastando su energía. Si la necesidad sube un punto o más, el cariño entra entero.
+
+### Enmienda del 1 de diciembre: «sube al menos 1 punto» (TWO-119)
+
+La regla «solo si esa acción subió su necesidad» se escribió como `después > antes`, y no frenaba nada: las necesidades bajan sin parar, así que una necesidad «llena» está siempre un pelo por debajo de 100, y cuatro segundos después de llenarla una comida sube 0,0067 y el cariño entraba entero. En el juego, el sushi favorito a una mascota con el hambre llena dio «💗+10» tres de tres veces junto a «¡No me cabe nada más!», y cinco toques cada 4 s subían el cariño de 40 a 90. Jugar tenía el mismo fallo.
+
+Ahora la necesidad del objeto (hambre al comer, diversión al jugar) tiene que subir **al menos 1 punto** (`MIN_RISE`, en `care.py`) para que el gusto dé su cariño; si sube menos, la acción se aplica igual, la necesidad sube lo poco que subió y el cariño no entra. El punto está del lado seguro de lo que ve el front, que da por «lleno» una subida que redondea a 0 (menos de 0,5): nunca saldrá la frase de lleno junto a un «💗». Con exactamente un punto el cariño entra entero.
+
+La misma idea cierra la caricia: una caricia que subiría el cariño menos de 1 punto (con el cariño ya lleno) se aplica **sin efecto**: no cambia el cariño, queda con `effective` falso y no gasta una de las 3 caricias de la hora, como una pasada del límite. Antes, con el cariño lleno, subía 0,003, quedaba efectiva y gastaba una; con el cariño lleno tres toques seguidos dejaban sin caricias a quien volvía media hora después con el cariño ya bajo. La racha no cambia: cuenta los eventos aplicados, no los efectivos, y el front decide la frase por los `deltas` (una subida que redondea a 0 es «ya tengo bastante»), no por `effective`.
+
+`RULES_VERSION` pasa de `2026-12-01` a `2026-12-01.2` (misma fecha, segunda revisión) y la migración `20261201160200_bump_rules_version_for_real_rises.sql` la reemplaza con `create or replace`, igual que la `20261201160100`. Los eventos de entre las dos versiones siguen anotando `2026-12-01`. Se deshace volviendo a `after > before`, con otra versión y otra migración.
 
 ### Lo que deja de valer del motor
 
@@ -82,6 +92,6 @@ Se devuelven los números de la tabla a su valor de «Antes» en `needs.py` y `c
 
 ## Consecuencias
 
-- El glosario recoge el umbral de curarse («Enferma») y que el cariño del gusto solo entra si la necesidad sube («Afinidad»).
+- El glosario recoge el umbral de curarse («Enferma») y que el cariño del gusto solo entra si la necesidad sube al menos un punto («Afinidad»).
 - Los tests del dominio que fijaban los números viejos cambian con su motivo en el PR: las tasas, jugar, curarse, el cariño del gusto y la propiedad de la media dormida.
 - Esta decisión no toca el front. Las frases del bocadillo, las marcas de la bandeja y el resto de la spec TWO-112 van en sus tickets.

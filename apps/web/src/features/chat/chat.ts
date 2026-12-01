@@ -175,17 +175,26 @@ export async function sendTurn(
   body: TurnBody,
   timeoutMs: number = TURN_TIMEOUT_MS,
 ): Promise<Turn> {
-  // A timer of our own rather than AbortSignal.timeout, which Safari before 16.4 lacks.
+  // A timer of our own rather than AbortSignal.timeout, which Safari before 16.4 lacks. It aborts
+  // the request and also rejects by itself: a Request made from another one follows its signal
+  // only weakly in Node, so the abort alone cannot be counted on to reach a request in flight.
   const wait = new AbortController();
-  const timer = setTimeout(() => {
-    wait.abort(new DOMException("The turn got no answer in time", "TimeoutError"));
-  }, timeoutMs);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const expired = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => {
+      wait.abort(new DOMException("The turn got no answer in time", "TimeoutError"));
+      reject(new NetworkError("server", true));
+    }, timeoutMs);
+  });
   try {
-    const { data, error, response } = await api.POST("/api/pets/{pet_id}/turns", {
-      params: { path: { pet_id: petId } },
-      body,
-      signal: wait.signal,
-    });
+    const { data, error, response } = await Promise.race([
+      api.POST("/api/pets/{pet_id}/turns", {
+        params: { path: { pet_id: petId } },
+        body,
+        signal: wait.signal,
+      }),
+      expired,
+    ]);
     if (data === undefined) throw apiError(response.status, error);
     return data;
   } finally {
