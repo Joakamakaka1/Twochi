@@ -124,12 +124,20 @@ export const texts = {
     },
   },
   auth: {
+    // Under the name, on the sign-in screen: what Twochi is, for whoever has not heard of it.
+    tagline: "Una mascota virtual para dos: cada uno cuida de la que es la caricatura de su pareja.",
     signInWithGoogle: "Entrar con Google",
+    sessionExpired: "Tu sesión ha caducado, vuelve a entrar",
     enrollTitle: "Protege tu cuenta",
     enrollSteps:
-      "Escanea este código QR con tu aplicación de autenticación y escribe el código de 6 cifras que te muestre.",
+      "Añade Twochi a tu aplicación de autenticación y escribe el código de 6 cifras que te muestre.",
+    enrollOpenApp: "Abrir en la app de autenticación",
+    enrollQrHint: "¿Entras desde otro dispositivo? Escanea este código QR con tu aplicación de autenticación.",
     enrollQrAlt: "Código QR para tu aplicación de autenticación",
-    enrollSecret: "Si no puedes escanearlo, escribe esta clave en la aplicación:",
+    enrollSecret: "Si no se abre, copia esta clave y pégala en la aplicación:",
+    enrollCopy: "Copiar clave",
+    enrollCopied: "Clave copiada",
+    enrollCopyFailed: "No se ha podido copiar. Mantén pulsada la clave para copiarla.",
     verifyTitle: "Verifica que eres tú",
     verifySteps: "Escribe el código de 6 cifras de tu aplicación de autenticación.",
     code: "Código de 6 cifras",

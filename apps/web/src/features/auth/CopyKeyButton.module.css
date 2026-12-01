@@ -1,0 +1,22 @@
+.copy {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.button {
+  --button-fill: var(--color-secondary);
+  --button-edge: var(--color-secondary-edge);
+  align-self: flex-start;
+}
+
+/* Empty until a copy. Never display: none: a live region that is hidden is not announced. */
+.status {
+  color: var(--color-ink-soft);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-strong);
+}
+
+.status[data-outcome="failed"] {
+  color: var(--color-alert);
+}

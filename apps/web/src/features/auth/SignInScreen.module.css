@@ -14,6 +14,7 @@
   position: relative;
   display: grid;
   place-items: center;
+  align-content: center;
   flex: 1;
   width: 100%;
   max-width: var(--column-width);
@@ -44,6 +45,26 @@
   font-size: var(--text-hero);
   font-weight: var(--weight-hero);
   letter-spacing: var(--tracking-hero);
+}
+
+.tagline {
+  margin-top: var(--space-3);
+  color: var(--color-ink-soft);
+  text-align: center;
+}
+
+/* Empty until the notice goes in, and never display: none: a hidden live region is not announced. */
+.notice[data-shown] {
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-md);
+  background: var(--color-alert-soft);
+  color: var(--color-alert);
+  font-weight: var(--weight-strong);
+}
+
+/* Empty, it must not add a gap of its own above the button. */
+.notice:not([data-shown]) {
+  margin-bottom: calc(var(--space-5) * -1);
 }
 
 .actions {
