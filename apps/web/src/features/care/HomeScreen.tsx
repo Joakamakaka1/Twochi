@@ -23,8 +23,8 @@ function HomeSkeleton() {
         <span className={styles.skeletonChips}>
           <span className={styles.skeletonChip} />
           <span className={styles.skeletonChip} />
-          <span className={styles.skeletonBadge} />
         </span>
+        <span className={styles.skeletonBadge} />
       </div>
       <div className={styles.skeletonRings} aria-hidden="true">
         {Array.from({ length: NEED_COUNT }, (_, index) => (

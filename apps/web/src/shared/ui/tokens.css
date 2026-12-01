@@ -45,10 +45,15 @@
   --color-focus: #6b4cc9;
   /* The pet's skin while sick: a pale green, read by the 3D scene. */
   --color-pet-sick: #c4d6a0;
+  /* The need rings, graphics that carry the value: 3:1 or more on the card and on the
+     alert tint behind a need the pet asks for (a test in features/care checks it). */
+  --color-ring-track: #8f7aa8;
+  --color-ring-fill: #1f7a57;
 
   /* Type: one rounded family, a 1.25 scale from a 17px body. */
   --font-body: "Nunito", ui-rounded, "Segoe UI", system-ui, sans-serif;
   --font-key: ui-monospace, "Cascadia Mono", "Segoe UI Mono", monospace;
+  --text-xs: 0.75rem;
   --text-sm: 0.875rem;
   --text-md: 1.0625rem;
   --text-lg: 1.3125rem;
@@ -102,6 +107,52 @@
   /* Motion: answers a touch, never on its own. */
   --motion-quick: 120ms;
   --motion-ease: cubic-bezier(0.3, 0.7, 0.4, 1.2);
+}
+
+/*
+ * Casa's room for a small phone. Its parts have one size on a tall or wide screen and a
+ * smaller one on a short or narrow one, so the whole of Casa fits from 320x568 up and
+ * the pet's stage takes what is left over. The media queries live here because no other
+ * stylesheet writes a length.
+ */
+:root {
+  --ring-size: var(--tap-size);
+  --bubble-text: var(--text-md);
+  --care-size: var(--tap-size);
+  --care-text: var(--text-md);
+  --room-icon: var(--text-xl);
+  --stack-gap: var(--space-3);
+  /* How wide the words beside an icon may be: not at all keeps only the icon on screen, and
+     the words stay for a screen reader. */
+  --chip-words: none;
+  --talk-words: none;
+  --talk-gap: var(--space-2);
+  --talk-pad: var(--space-4);
+  /* The chat button: under the pet, or small in the stage's corner where there is no room. */
+  --talk-align: center;
+  --talk-reserve: 1;
+}
+
+@media (max-height: 47.5rem) {
+  :root {
+    --ring-size: 2.5rem;
+    --bubble-text: var(--text-sm);
+    --care-size: var(--tap-size-small);
+    --room-icon: var(--text-lg);
+    --stack-gap: var(--space-2);
+    --talk-words: 0;
+    --talk-gap: 0;
+    --talk-pad: 0;
+    --talk-align: flex-end;
+    --talk-reserve: 0;
+  }
+}
+
+@media (max-width: 24.5rem) {
+  :root {
+    --care-text: var(--text-sm);
+    --chip-words: 0;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

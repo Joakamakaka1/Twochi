@@ -6,9 +6,9 @@ import { rememberRoom, roomQuery } from "./roomMemory";
 const BRU = "6f1f2a40-0000-4000-8000-000000000001";
 const OTHER = "6f1f2a40-0000-4000-8000-000000000002";
 
-// The room is read the way Casa reads it when it mounts: from the cache the app already has.
+// The room is read as Casa reads it when it mounts: from the cache the app already has.
 const opens = (queryClient: QueryClient, petId: string, asleep: boolean) =>
-  queryClient.ensureQueryData(roomQuery(petId, asleep));
+  queryClient.query(roomQuery(petId, asleep));
 
 describe("the room Casa remembers", () => {
   it("opens in the kitchen the first time, and in the bedroom if the pet sleeps", async () => {
