@@ -134,6 +134,29 @@
   }
 }
 
+/* The «+N» of a care, moved from where CareDeltas draws it (over the pet's lower half, and its face
+   while it floats up) to the left of the stage, a little below the middle: beside the pet, clear of
+   the bubble above and the way into the chat below. Only its place is set here. */
+.deltas {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.deltas > [aria-hidden="true"] {
+  inset: 58% auto auto var(--space-2);
+  flex-direction: column;
+  flex-wrap: nowrap;
+  align-items: flex-start;
+  gap: var(--space-1);
+  translate: 0 -50%;
+}
+
+.deltas > [aria-hidden="true"] > * {
+  padding-inline: var(--space-2);
+  font-size: var(--text-md);
+}
+
 /* The sick pet's icon, beside its head. Still: the figure already shivers. */
 .sickIcon {
   position: absolute;

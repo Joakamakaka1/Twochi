@@ -148,7 +148,9 @@ export function PetHome({
         )}
         {/* Keyed by the outcome, so healing twice celebrates twice. */}
         {healing && last !== null && <Celebration key={last.at} />}
-        <CareDeltas care={cared} />
+        <div className={styles.deltas}>
+          <CareDeltas care={cared} />
+        </div>
         {/* While the chat is open, its answers take the bubble's place. */}
         {talking === null && <PetBubble text={bubble} id={bubbleKey(last, now.getTime())} situation={bubbleSituation(bubbleState, last)} />}
         {/* At the foot of the stage, over the room: a failed tap's text and the way into the chat
