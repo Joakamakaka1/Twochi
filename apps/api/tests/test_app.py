@@ -1285,6 +1285,7 @@ async def test_the_open_conversation_lists_its_messages(
         "status",
         "emotion",
         "animation",
+        "feedback",
         "created_at",
     }
 
@@ -1855,3 +1856,252 @@ async def test_what_a_person_really_writes_passes_everywhere(
 
     assert (trait.status_code, sample.status_code) == (201, 201)
     assert trait.json()["content"] == sample.json()["content"] == content
+
+
+# The whole history and «eso no lo diría» (TWO-68).
+
+
+def history_page(
+    client: TestClient, auth: str | None, pet_id: object, before: object = None
+) -> Any:
+    headers = {} if auth is None else {"X-Twochi-Auth": auth}
+    query = "" if before is None else f"?before={before}"
+    return client.get(f"/api/pets/{pet_id}/messages{query}", headers=headers)
+
+
+def find_message(client: TestClient, auth: str | None, pet_id: object, key: str) -> Any:
+    headers = {} if auth is None else {"X-Twochi-Auth": auth}
+    return client.get(f"/api/pets/{pet_id}/messages/{key}", headers=headers)
+
+
+def mark_answer(
+    client: TestClient, auth: str | None, message_id: object, body: object
+) -> Any:
+    headers = {} if auth is None else {"X-Twochi-Auth": auth}
+    return client.post(
+        f"/api/messages/{message_id}/feedback", json=body, headers=headers
+    )
+
+
+def answer_id(client: TestClient, auth: str, pet_id: object) -> int:
+    messages = history_page(client, auth, pet_id).json()["messages"]
+    return next(m["id"] for m in reversed(messages) if m["role"] == "pet")
+
+
+@pytest.mark.anyio
+async def test_the_history_pages_back_with_a_cursor(
+    couples: Couples, chat: TestClient
+) -> None:
+    couple = await couples.create()
+    auth = token_of(couple, couple.bruno)
+    pet = couple.pet_of_alice.id
+    for n in range(16):
+        talk(chat, auth, pet, say(f"mensaje {n}", key=f"m-{n}"))
+
+    newest = history_page(chat, auth, pet).json()
+    older = history_page(chat, auth, pet, newest["next_before"]).json()
+
+    assert len(newest["messages"]) == 30
+    assert newest["next_before"] == newest["messages"][0]["id"]
+    assert newest["message_max_length"] == 1000
+    assert [m["text"] for m in older["messages"]] == ["mensaje 0", HELLO.text]
+    assert older["next_before"] is None
+    ids = [m["id"] for m in [*older["messages"], *newest["messages"]]]
+    assert ids == sorted(ids)
+
+
+@pytest.mark.parametrize("before", ["0", "-3", "abc", "9223372036854775808"])
+def test_a_cursor_that_is_not_a_message_id_is_an_invalid_request(
+    chat: TestClient, before: str
+) -> None:
+    response = history_page(chat, token(), USER_ID, before)
+
+    assert response.status_code == 422
+    assert response.json()["code"] == "invalid_request"
+
+
+@pytest.mark.anyio
+async def test_an_answer_is_marked_and_marking_again_replaces_the_mark(
+    couples: Couples, chat: TestClient
+) -> None:
+    couple = await couples.create()
+    auth = token_of(couple, couple.bruno)
+    pet = couple.pet_of_alice.id
+    talk(chat, auth, pet, say())
+    answer = answer_id(chat, auth, pet)
+
+    first = mark_answer(
+        chat, auth, answer, {"verdict": "not_me", "note": "  Ella nunca diría eso  "}
+    )
+    shown = history_page(chat, auth, pet).json()["messages"]
+    second = mark_answer(chat, auth, answer, {"verdict": "love_it"})
+    blank = mark_answer(chat, auth, answer, {"verdict": "love_it", "note": "   "})
+
+    assert first.status_code == 200
+    assert first.json() == {
+        "message_id": answer,
+        "verdict": "not_me",
+        "note": "Ella nunca diría eso",
+    }
+    assert [m["feedback"] for m in shown] == [
+        None,
+        {"verdict": "not_me", "note": "Ella nunca diría eso"},
+    ]
+    assert second.json() == {"message_id": answer, "verdict": "love_it", "note": None}
+    assert blank.json()["note"] is None
+    stored = await couples.admin.fetch(
+        "select verdict, note from app.feedback where couple_id = $1", couple.id
+    )
+    assert [(r["verdict"], r["note"]) for r in stored] == [("love_it", None)]
+
+
+@pytest.mark.anyio
+async def test_only_who_talked_marks_an_answer_and_the_rest_get_a_404(
+    couples: Couples, chat: TestClient
+) -> None:
+    ours = await couples.create()
+    theirs = await couples.create()
+    bruno = token_of(ours, ours.bruno)
+    pet = ours.pet_of_alice.id
+    talk(chat, bruno, pet, say())
+    answer = answer_id(chat, bruno, pet)
+    own_message = history_page(chat, bruno, pet).json()["messages"][0]["id"]
+
+    for auth, message in (
+        (token_of(ours, ours.alice), answer),
+        (token_of(theirs, theirs.bruno), answer),
+        (bruno, own_message),
+        (bruno, answer + 1000),
+    ):
+        response = mark_answer(chat, auth, message, {"verdict": "not_me"})
+        assert response.status_code == 404
+        assert response.json()["code"] == "not_found"
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {},
+        {"verdict": "meh"},
+        {"verdict": "not_me", "note": "x" * 501},
+        {"verdict": "not_me", "note": "Mal\x00"},
+        {"verdict": "love_it", "source": "mirror"},
+    ],
+    ids=["no-verdict", "unknown-verdict", "long-note", "nul-note", "extra-field"],
+)
+def test_an_invalid_mark_is_a_422_problem(chat: TestClient, body: object) -> None:
+    response = mark_answer(chat, token(), 1, body)
+
+    assert response.status_code == 422
+    assert response.json()["code"] == "invalid_request"
+
+
+@pytest.mark.anyio
+async def test_a_message_is_found_by_its_key_with_the_pets_answer(
+    couples: Couples, chat: TestClient
+) -> None:
+    couple = await couples.create()
+    auth = token_of(couple, couple.bruno)
+    pet = couple.pet_of_alice.id
+    talk(chat, auth, pet, say("Hola", key="m-7"))
+
+    response = find_message(chat, auth, pet, "m-7")
+
+    assert response.status_code == 200
+    found = response.json()
+    assert (found["message"]["role"], found["message"]["text"]) == ("user", "Hola")
+    assert found["message"]["status"] == "done"
+    assert (found["reply"]["role"], found["reply"]["text"]) == ("pet", HELLO.text)
+    assert found["reply"]["animation"] == "happy"
+    assert found["reply"]["feedback"] is None
+
+
+@pytest.mark.anyio
+async def test_nobody_else_finds_a_message_by_its_key(
+    couples: Couples, chat: TestClient
+) -> None:
+    ours = await couples.create()
+    theirs = await couples.create()
+    pet = ours.pet_of_alice.id
+    talk(chat, token_of(ours, ours.bruno), pet, say(key="m-7"))
+
+    for auth, key in (
+        (token_of(ours, ours.bruno), "m-8"),
+        (token_of(ours, ours.alice), "m-7"),
+        (token_of(theirs, theirs.bruno), "m-7"),
+    ):
+        response = find_message(chat, auth, pet, key)
+        assert response.status_code == 404
+        assert response.json()["code"] == "not_found"
+
+
+def test_a_key_that_is_not_a_message_key_is_an_invalid_request(
+    chat: TestClient,
+) -> None:
+    response = find_message(chat, token(), USER_ID, "no%20spaces")
+
+    assert response.status_code == 422
+    assert response.json()["code"] == "invalid_request"
+
+
+def get_history(client: TestClient, auth: str | None) -> Any:
+    return history_page(client, auth, USER_ID)
+
+
+def get_message_by_key(client: TestClient, auth: str | None) -> Any:
+    return find_message(client, auth, USER_ID, "m-1")
+
+
+def post_feedback(client: TestClient, auth: str | None) -> Any:
+    return mark_answer(client, auth, 1, {"verdict": "not_me"})
+
+
+HISTORY_ROUTES = pytest.mark.parametrize(
+    "call",
+    [get_history, get_message_by_key, post_feedback],
+    ids=["history", "message", "feedback"],
+)
+
+
+@HISTORY_ROUTES
+def test_the_history_routes_need_a_token(
+    chat: TestClient, call: Callable[..., Any]
+) -> None:
+    response = call(chat, None)
+
+    assert response.status_code == 401
+    assert response.json()["code"] == "unauthenticated"
+
+
+@HISTORY_ROUTES
+def test_the_history_routes_need_the_second_factor(
+    chat: TestClient, call: Callable[..., Any]
+) -> None:
+    response = call(chat, token(aal="aal1"))
+
+    assert response.status_code == 403
+    assert response.json()["code"] == "mfa_required"
+
+
+def test_the_history_contract_names_the_routes_the_verdicts_and_the_mark() -> None:
+    verifier = TokenVerifier(
+        issuer=ISSUER, audience=AUDIENCE, signing_key=lambda _token: public_jwk()
+    )
+    app = create_app(verifier, db=PostgresDatabase(None), clock=FixedClock(NOW))
+    document = app.openapi()
+    schemas: dict[str, Any] = document["components"]["schemas"]
+
+    assert {
+        "/api/pets/{pet_id}/messages",
+        "/api/pets/{pet_id}/messages/{client_message_id}",
+        "/api/messages/{message_id}/feedback",
+    } <= set(document["paths"])
+    assert schemas["FeedbackVerdict"]["enum"] == ["not_me", "love_it"]
+    assert "feedback" in schemas["MessageOut"]["required"]
+    assert "next_before" in schemas["MessagesOut"]["required"]
+    assert schemas["NoteText"]["maxLength"] == 500
+    assert set(schemas["FeedbackOut"]["properties"]) == {
+        "message_id",
+        "verdict",
+        "note",
+    }

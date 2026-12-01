@@ -13,6 +13,7 @@ const message = (over: Partial<ChatMessage>): ChatMessage => ({
   status: "done",
   emotion: null,
   animation: null,
+  feedback: null,
   created_at: "2026-11-28T12:00:00Z",
   ...over,
 });
@@ -84,9 +85,9 @@ describe("the lines of the chat", () => {
 
     expect(lines).toEqual([
       { key: "1", from: "me", text: "Hola", note: null },
-      { key: "2", from: "pet", text: "¡Hola!", note: null },
+      { key: "2", from: "pet", text: "¡Hola!", note: null, answer: { id: 2, feedback: null } },
       { key: "3", from: "me", text: "¿Sigues?", note: null },
-      { key: "4", from: "pet", text: "Uy, ¿me lo repites?", note: null },
+      { key: "4", from: "pet", text: "Uy, ¿me lo repites?", note: null, answer: { id: 4, feedback: null } },
       { key: "5", from: "me", text: "¿Hola?", note: texts.chat.unanswered },
       { key: "6", from: "me", text: "¿Me oyes?", note: texts.chat.waiting },
     ]);
@@ -101,6 +102,22 @@ describe("the lines of the chat", () => {
 
     expect(sending).toEqual([{ key: "pending-k", from: "me", text: "Hola", note: null }]);
     expect(listed).toEqual([{ key: "7", from: "me", text: "Hola", note: texts.chat.waiting }]);
+  });
+});
+
+describe("the answers of the pet", () => {
+  it("carry their id and the mark their person gave them, to mark or change it", () => {
+    const marked = { verdict: "not_me", note: "No suena a ella" } as const;
+
+    const lines = chatLines([message({ id: 2, role: "pet", status: null, feedback: marked })], null);
+
+    expect(lines[0]?.answer).toEqual({ id: 2, feedback: marked });
+  });
+
+  it("are the only lines to mark: not the person's own, nor the message on its way", () => {
+    const lines = chatLines([message({ id: 1 })], { client_message_id: "k", text: "Otra" });
+
+    expect(lines.map((line) => line.answer)).toEqual([undefined, undefined]);
   });
 });
 
