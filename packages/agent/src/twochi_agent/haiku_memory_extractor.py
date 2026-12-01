@@ -71,6 +71,7 @@ _PROMPTS = files("twochi_agent") / "prompts"
 _EXTRACTION = (_PROMPTS / "extraccion.md").read_text(encoding="utf-8")
 _RECONCILIATION = (_PROMPTS / "reconciliacion.md").read_text(encoding="utf-8")
 _LABELS = {MessageRole.USER: "Persona", MessageRole.PET: "Mascota"}
+_WEEKDAYS = ("lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo")
 
 
 class CandidateOut(BaseModel):
@@ -136,7 +137,8 @@ def build_extraction_message(request: ExtractionRequest) -> str:
     """The people and the conversation as data: what they wrote goes neutralized, so it
     can close no tag."""
     lines = "\n".join(
-        f"[{m.id}] {m.sent_at:%Y-%m-%d %H:%M} {_LABELS[m.role]}: {neutralize(m.text)}"
+        f"[{m.id}] {m.sent_at:%Y-%m-%d} ({_WEEKDAYS[m.sent_at.weekday()]}) "
+        f"{m.sent_at:%H:%M} {_LABELS[m.role]}: {neutralize(m.text)}"
         for m in request.messages
     )
     return (
