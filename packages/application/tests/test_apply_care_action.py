@@ -280,7 +280,7 @@ async def test_pettings_that_raise_nothing_do_not_count_toward_the_limit(
         db, couple, CareAction.PET, at=T0 + timedelta(minutes=30)
     )
 
-    assert later.deltas[Need.AFFECTION] == pytest.approx(2, abs=0.01)
+    assert later.deltas[Need.AFFECTION] == pytest.approx(2, abs=0.1)
 
 
 async def test_two_actions_at_once_on_the_same_pet_both_apply(

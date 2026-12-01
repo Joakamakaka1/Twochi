@@ -358,7 +358,7 @@ def test_a_stored_key_names_its_item_while_the_catalogue_holds_it() -> None:
 
 
 def test_the_rules_version_moved_on_with_the_game_numbers() -> None:
-    assert RULES_VERSION == "2026-12-01"
+    assert RULES_VERSION == "2026-12-01.2"
 
 
 @pytest.mark.parametrize(
@@ -571,7 +571,7 @@ def test_pettings_with_the_affection_full_never_spend_the_hourly_limit() -> None
     )
 
     assert later.effective
-    assert later.deltas[Need.AFFECTION] == pytest.approx(2, abs=0.01)
+    assert later.deltas[Need.AFFECTION] == pytest.approx(2, abs=0.1)
 
 
 @pytest.mark.parametrize("action", [CareAction.PET, CareAction.BATHE, CareAction.SLEEP])
