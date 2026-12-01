@@ -132,6 +132,9 @@ export const texts = {
     moodIs: (mood: string) => `Ánimo: ${mood}`,
     // The 3D figure, for screen readers; petting it has its own button.
     petFigure: (petName: string) => `${petName} en su casa`,
+    // The couple's streak (GLOSSARY.md, «Racha»): the days in a row both have cared.
+    streakDays: (days: number) => (days === 1 ? "1 día seguido" : `${String(days)} días seguidos`),
+    streakStart: "Empezad vuestra racha: cuidad los dos hoy",
     asleep: "Está dormida",
     awake: "Está despierta",
     needsTitle: "Necesidades",
