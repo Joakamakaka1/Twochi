@@ -30,8 +30,9 @@ const TABS: readonly { id: PersonaTab["id"]; label: string }[] = [
 
 // The Ficha: «Cómo soy yo» and «Cómo te veo». The tastes come composed by app, so this
 // feature never imports the tastes one. They show whatever happens to the traits: only
-// the traits wait for /api/personas/me, with their own loading, failure and retry.
-export function PersonaScreen({ tastes }: { tastes: ReactNode }) {
+// the traits wait for /api/personas/me, with their own loading, failure and retry. The way
+// out of the account closes the screen, also composed by app.
+export function PersonaScreen({ tastes, signOut }: { tastes: ReactNode; signOut: ReactNode }) {
   const persona = usePersona();
   const writes = usePersonaWrites();
   const [tabId, setTabId] = useState<PersonaTab["id"]>("me");
@@ -80,6 +81,8 @@ export function PersonaScreen({ tastes }: { tastes: ReactNode }) {
           ))
         )}
       </div>
+
+      <div className={styles.signOut}>{signOut}</div>
     </div>
   );
 }
