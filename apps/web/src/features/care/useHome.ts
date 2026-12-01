@@ -4,11 +4,12 @@ import { useEffect, useMemo, useState } from "react";
 import { useApi } from "../../shared";
 import type { CareAction, CareActionResult, Pet } from "../../shared";
 import { careActionMutation, careFailureText, careTaps, onHomeRead } from "./careActions";
-import { homeQuery, refreshHomeOnForeground } from "./home";
+import { HOME_REREAD_MS, homeQuery, refreshHomeOnForeground, rereadHomeWhileVisible } from "./home";
 
 export function useHome() {
   const queryClient = useQueryClient();
   useEffect(() => refreshHomeOnForeground(document, queryClient), [queryClient]);
+  useEffect(() => rereadHomeWhileVisible(document, queryClient, HOME_REREAD_MS), [queryClient]);
   return useQuery(homeQuery(useApi()));
 }
 

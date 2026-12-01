@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { needRaises } from "./careDeltas";
+import { needRaises } from "./needRaises";
 
 describe("needRaises", () => {
   it("lists each need the care raised with its amount, in the order Casa draws the needs", () => {

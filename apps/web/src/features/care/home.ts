@@ -31,6 +31,22 @@ export function refreshHomeOnForeground(page: VisibilitySource, queryClient: Que
   });
 }
 
+/** How often Casa is read again while it is on screen: the mood moves slowly, and so do the bars. */
+export const HOME_REREAD_MS = 3 * 60_000;
+
+// With the app open the needs go down by themselves, and the mood with them: the engine
+// says it, so Casa is read again every `periodMs` while the page is visible (a hidden one
+// has nobody to look, and refreshHomeOnForeground reads when it comes back). Returns how
+// to stop.
+export function rereadHomeWhileVisible(page: VisibilitySource, queryClient: QueryClient, periodMs: number): () => void {
+  const timer = setInterval(() => {
+    if (page.visibilityState === "visible") void queryClient.invalidateQueries({ queryKey: HOME_KEY });
+  }, periodMs);
+  return () => {
+    clearInterval(timer);
+  };
+}
+
 // Until both people have signed up there is no pet to care for.
 export function homeHeadline(home: Home): string {
   return home.pet === null ? texts.care.petArrivesWithPartner : texts.care.caringFor(home.pet.name);

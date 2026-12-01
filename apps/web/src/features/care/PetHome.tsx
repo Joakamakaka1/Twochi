@@ -4,6 +4,8 @@ import type { MouseEvent, ReactNode } from "react";
 import { texts } from "../../shared";
 import type { CareAction, CareActionResult, Home, Turn } from "../../shared";
 import { bubbleKey, celebrating, chooseBubble } from "./bubble";
+import { CareDeltas } from "./CareDeltas";
+import type { CareFeedback } from "./CareDeltas";
 import { Celebration } from "./Celebration";
 import { ACTION_ICONS, ROOM_ICONS, SICK_ICON } from "./icons";
 import { needBars } from "./needBars";
@@ -58,6 +60,8 @@ export function PetHome({
   const [tray, setTray] = useState<{ action: TrayAction; opener: HTMLElement } | null>(null);
   // The chat's sheet, with the button that opened it.
   const [talking, setTalking] = useState<HTMLElement | null>(null);
+  // What the last care action raised, for the «+N» over the stage.
+  const [cared, setCared] = useState<CareFeedback | null>(null);
   const now = useNow(TICK_MS);
   const { attach, react, tickle, perform } = usePetStage(pet);
   const { last, luck, hear, hearTickle } = usePetBubble();
@@ -66,6 +70,7 @@ export function PetHome({
   const onOutcome = useCallback(
     (action: CareAction, result: CareActionResult) => {
       react(action, result);
+      setCared({ deltas: result.deltas, at: Date.now() });
       hear(action, result);
     },
     [react, hear],
@@ -125,6 +130,7 @@ export function PetHome({
         )}
         {/* Keyed by the outcome, so healing twice celebrates twice. */}
         {healing && last !== null && <Celebration key={last.at} />}
+        <CareDeltas care={cared} />
         {/* While the chat is open, its answers take the bubble's place. */}
         {talking === null && <PetBubble text={bubble} id={bubbleKey(last, now.getTime())} />}
         {chat !== undefined && (
