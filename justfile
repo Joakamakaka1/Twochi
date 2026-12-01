@@ -150,9 +150,11 @@ down:
     uv run --locked python scripts/emulator.py down
     supabase stop
 
-# The worker as a local process, reading the emulator's queue and folding conversations'
-# summaries with Haiku 5.5. Needs `just up` and the dev Anthropic key in ENV_FILE (the
-# gitignored .env; from a slot, the main folder's). It spends the dev workspace's budget.
+# The worker as a local process, reading the emulator's queue, folding conversations'
+# summaries with Haiku 5.5 and, after a sweep of the conversations left alone, extracting
+# their memories with Haiku 5.5 and Voyage. Needs `just up` and the dev Anthropic and
+# Voyage keys in ENV_FILE (the gitignored .env; from a slot, the main folder's). It
+# spends the dev workspaces' budget.
 worker env_file=".env":
     uv run --locked --env-file {{env_file}} python scripts/local_worker.py
 

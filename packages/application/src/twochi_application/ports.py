@@ -1,9 +1,9 @@
 """Ports: what the use cases need across a network, money or chance boundary."""
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from decimal import Decimal
 from enum import StrEnum
 from typing import Protocol
@@ -18,12 +18,14 @@ from twochi_domain.feedback import Feedback, FeedbackSource
 from twochi_domain.ids import (
     ConversationId,
     CoupleId,
+    MemoryId,
     PersonaVersionId,
     PetId,
     StyleSampleId,
     TraitId,
     UserId,
 )
+from twochi_domain.memory import MemoryCandidate, MemoryChoice, StoredMemory
 from twochi_domain.needs import Need
 from twochi_domain.persona import (
     PersonaTrait,
@@ -575,6 +577,112 @@ class SessionRepository(Protocol):
         ...
 
 
+@dataclass(frozen=True, slots=True)
+class TalkMessage:
+    """A message the extraction reads: one of the person, or an answer of the pet to one
+    that was not forgotten."""
+
+    id: int
+    role: MessageRole
+    text: str
+    created_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class MemoryTalk:
+    """A conversation as its memories are extracted: between whom, where and when, its
+    state and what the pet and the person said, oldest first."""
+
+    conversation_id: ConversationId
+    couple_id: CoupleId
+    pet_id: PetId
+    mode: ChatMode
+    speaker: UserId
+    speaker_name: str
+    partner: UserId
+    partner_name: str
+    timezone: str
+    last_message_at: datetime
+    extracted: bool
+    messages: tuple[TalkMessage, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class NewMemory:
+    """A memory to write: the candidate as the code kept it, its vector, who it is
+    about and, if it replaces one, which."""
+
+    candidate: MemoryCandidate
+    subject: UserId | None
+    occurred_at: datetime | None
+    embedding: tuple[float, ...]
+    supersedes: MemoryId | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class MemoryWrite:
+    """What the extraction of a conversation changes, all or nothing: the memories it
+    writes (private to `speaker`), the ones it retires and the mark that the
+    conversation is done. `last_message_at` is the one it read the conversation at."""
+
+    conversation_id: ConversationId
+    couple_id: CoupleId
+    pet_id: PetId
+    speaker: UserId
+    last_message_at: datetime
+    memories: tuple[NewMemory, ...]
+    deletions: tuple[MemoryId, ...]
+    embedding_model: str
+    extraction_version: str
+    at: datetime
+
+
+class MemoryRepository(Protocol):
+    """The pets' memories and the conversations they come from, for the worker's jobs
+    only: its role reads every couple's, so each query names whose it wants."""
+
+    async def due(
+        self, *, idle_before: datetime, limit: int, max_failures: int
+    ) -> Sequence[ConversationId]:
+        """The normal conversations whose memories were not extracted, whose last
+        message came before `idle_before` and whose extraction failed fewer than
+        `max_failures` times: those that never failed first, then the oldest first."""
+        ...
+
+    async def record_failure(
+        self, conversation_id: ConversationId, *, at: datetime, window: timedelta
+    ) -> None:
+        """Count a failed extraction of the conversation, only if the last one failed
+        more than `window` before: the retries of one job count once. Only the count
+        and the moment are kept, never what failed."""
+        ...
+
+    async def talk(self, conversation_id: ConversationId) -> MemoryTalk | None:
+        """The conversation with the messages the extraction may read: the person's
+        answered ones and the pet's answers to them, none forgotten; None if it does
+        not exist."""
+        ...
+
+    async def known_hashes(
+        self, pet_id: PetId, hashes: Collection[str]
+    ) -> frozenset[str]:
+        """Which of these content hashes the pet already has, kept, replaced or
+        deleted."""
+        ...
+
+    async def readable(self, pet_id: PetId, speaker: UserId) -> Sequence[StoredMemory]:
+        """The pet's active memories that `speaker` may read, their own and those shared
+        with the couple, never the other person's private ones."""
+        ...
+
+    async def store(self, write: MemoryWrite) -> bool:
+        """Write everything in one go, if the conversation is still as it was read and
+        not marked; False, and nothing written, if not. A memory whose hash the pet
+        already has is not written twice, and a memory retired or replaced meanwhile is
+        left as it is."""
+        ...
+
+
 class JobQueueError(TwochiError):
     """A job could not be enqueued. Its adapter translates the provider's errors."""
 
@@ -620,6 +728,121 @@ class SessionSummarizer(Protocol):
         ...
 
 
+@dataclass(frozen=True, slots=True)
+class ExtractionMessage:
+    """A message of the conversation as the extractor reads it, with when it was said
+    in the couple's time zone."""
+
+    id: int
+    role: MessageRole
+    text: str
+    sent_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class ExtractionRequest:
+    """What the extractor reads: who talked, the person their pet represents (the
+    names the memories use) and the conversation, oldest first."""
+
+    speaker_name: str
+    partner_name: str
+    messages: tuple[ExtractionMessage, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class ExtractionReply:
+    """The candidates the model proposes, the summary of the episode and what it cost.
+    The code filters the candidates; nothing here is yet a memory."""
+
+    candidates: tuple[MemoryCandidate, ...]
+    episode: str
+    model: str
+    usage: VoiceUsage
+
+
+@dataclass(frozen=True, slots=True)
+class ShownMemory:
+    """A memory the model sees next to a candidate."""
+
+    id: MemoryId
+    content: str
+
+
+@dataclass(frozen=True, slots=True)
+class ReconcileCase:
+    """A candidate and the memories most like it that the speaker may read."""
+
+    candidate: str
+    similar: tuple[ShownMemory, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class ReconcileRequest:
+    """The cases the model decides in one call: add, update, delete or nothing."""
+
+    speaker_name: str
+    partner_name: str
+    cases: tuple[ReconcileCase, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class ReconcileReply:
+    """One choice per case, in the order of the request, and what it cost."""
+
+    choices: tuple[MemoryChoice, ...]
+    model: str
+    usage: VoiceUsage
+
+
+class MemoryExtractorError(TwochiError):
+    """The extractor gave no usable answer. Its adapter translates the provider's errors
+    to it."""
+
+
+class MemoryExtractor(Protocol):
+    """Extracts memories from a conversation and decides what to do with them next to
+    what is remembered: across the network, it costs money and it varies. Haiku is on
+    the other side (spec TWO-60, «Agente»)."""
+
+    @property
+    def version(self) -> str:
+        """Which extraction this is: it changes with the prompts, the schemas and the
+        model, and every memory it writes keeps it."""
+        ...
+
+    async def extract(self, request: ExtractionRequest) -> ExtractionReply:
+        """The candidates of the conversation and its episode; MemoryExtractorError if
+        none came."""
+        ...
+
+    async def reconcile(self, request: ReconcileRequest) -> ReconcileReply:
+        """A choice for each case; MemoryExtractorError if none came."""
+        ...
+
+
+class EmbedderError(TwochiError):
+    """No vectors came. Its adapter translates the provider's errors to it."""
+
+
+@dataclass(frozen=True, slots=True)
+class EmbeddingReply:
+    """One vector per text, in the order of the texts, and what they cost."""
+
+    vectors: tuple[tuple[float, ...], ...]
+    model: str
+    tokens: int
+    cost_usd: Decimal
+
+
+class Embedder(Protocol):
+    """Turns text into vectors: across the network, and it costs money."""
+
+    async def embed_documents(self, texts: Sequence[str]) -> EmbeddingReply:
+        """The vectors of the texts, as the sentences to be searched later;
+        EmbedderError if they did not come."""
+        ...
+
+
 class Transaction(Protocol):
     """The repositories bound to one open transaction."""
 
@@ -646,6 +869,9 @@ class Transaction(Protocol):
 
     @property
     def sessions(self) -> SessionRepository: ...
+
+    @property
+    def memories(self) -> MemoryRepository: ...
 
     @property
     def history(self) -> MessageHistoryRepository: ...
