@@ -1,5 +1,5 @@
 import { useFrame } from "@react-three/fiber";
-import { useMemo, useRef } from "react";
+import { useRef, useState } from "react";
 import type { RefObject } from "react";
 import type { Group, Mesh } from "three";
 
@@ -30,7 +30,7 @@ export function PlaceholderPet({ playing, onTap, sick, sickColour, reducedMotion
   const leftEye = useRef<Mesh>(null);
   const rightEye = useRef<Mesh>(null);
   // Its own blinks and glances, on the running clock.
-  const eyeLife = useMemo(() => createEyeLife(Math.random), []);
+  const [eyeLife] = useState(() => createEyeLife(Math.random));
 
   useFrame(() => {
     const { animation, startedAt } = playing.current;
