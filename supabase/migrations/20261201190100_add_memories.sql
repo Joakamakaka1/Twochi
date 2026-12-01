@@ -75,16 +75,24 @@ grant select on app.memories to authenticated;
 
 -- When a conversation's memories were extracted and by which version of the extraction:
 -- both or neither, and never a mirror conversation's, which never makes memories. The
--- worker's sweep takes the normal conversations that have neither.
+-- worker's sweep takes the normal conversations that have neither. A failed extraction
+-- is only counted (how many sweeps failed and when the last one did), never described:
+-- past three, the sweep leaves the conversation alone.
 alter table app.conversations
   add column memory_extracted_at timestamptz,
   add column extraction_version text,
+  add column extraction_failures smallint not null default 0
+    check (extraction_failures >= 0),
+  add column extraction_failed_at timestamptz,
+  add constraint extraction_failures_and_their_moment_come_together
+    check ((extraction_failures = 0) = (extraction_failed_at is null)),
   add constraint extraction_and_its_mark_come_together
     check ((memory_extracted_at is null) = (extraction_version is null)),
   add constraint only_normal_conversations_are_extracted
     check (memory_extracted_at is null or mode = 'normal');
 
-create index conversations_to_extract on app.conversations (last_message_at)
+create index conversations_to_extract
+  on app.conversations (extraction_failures, last_message_at)
   where memory_extracted_at is null and mode = 'normal';
 
 -- The worker's part (migration 20261201170200 gave it the role). It reads every
@@ -125,13 +133,38 @@ create policy worker_write on app.memories
 -- mark, and only on a memory that is still active.
 grant update (superseded_by, deleted_at) on app.memories to twochi_worker;
 
+-- Only a private memory of the person whose conversation the job is extracting (the job
+-- says so with `twochi.speaker` at the start of its transaction), never one shared with
+-- the couple, and a replacement has to be another active memory of the same pet and the
+-- same speaker: a bug of the extraction cannot retire another person's memory, or
+-- another couple's, whatever its SQL says.
 create policy worker_retire on app.memories
   for update to twochi_worker
-  using (superseded_by is null and deleted_at is null)
-  with check (true);
+  using (
+    superseded_by is null and deleted_at is null
+    and visibility = 'speaker'
+    and speaker_user_id = nullif(current_setting('twochi.speaker', true), '')::uuid
+  )
+  with check (
+    visibility = 'speaker'
+    and speaker_user_id = nullif(current_setting('twochi.speaker', true), '')::uuid
+    and (
+      superseded_by is null
+      or exists (
+        select 1 from app.memories replacement
+        where replacement.id = memories.superseded_by
+          and replacement.id <> memories.id
+          and replacement.pet_id = memories.pet_id
+          and replacement.speaker_user_id = memories.speaker_user_id
+          and replacement.superseded_by is null
+          and replacement.deleted_at is null
+      )
+    )
+  );
 
-grant update (memory_extracted_at, extraction_version)
-  on app.conversations to twochi_worker;
+grant update (
+  memory_extracted_at, extraction_version, extraction_failures, extraction_failed_at
+) on app.conversations to twochi_worker;
 
 -- Who talked to whom, and when, to write the memories in the names of the people and in
 -- the dates of the couple: these columns only. The worker reads no tastes, no needs and

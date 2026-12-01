@@ -7,7 +7,7 @@ import hashlib
 import math
 from collections.abc import Collection, Sequence
 from dataclasses import dataclass, replace
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from enum import StrEnum
 
 from twochi_domain.chat import CONVERSATION_IDLE
@@ -21,6 +21,11 @@ SIMILAR_LIMIT = 5
 # What `voyage-4-large` returns by default, and the column's size.
 EMBEDDING_DIMENSIONS = 1024
 IMPORTANCE_RANGE = (1, 10)
+# A conversation whose extraction failed this many sweeps is not taken again: what fails
+# every time would pay the models every time. The failures of one job, which the queue
+# delivers up to three times within a minute or two, count as one.
+MAX_EXTRACTION_FAILURES = 3
+FAILURE_WINDOW = timedelta(minutes=10)
 
 
 class MemoryKind(StrEnum):
@@ -62,6 +67,9 @@ class StoredMemory:
     id: MemoryId
     content: str
     embedding: tuple[float, ...]
+    # Told by the person who is talking, and not shared by their partner: only these are
+    # theirs to replace or retire.
+    own: bool = True
 
 
 class MemoryAction(StrEnum):

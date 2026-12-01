@@ -36,6 +36,8 @@ from twochi_application.ports import (
 from twochi_domain.chat import CONVERSATION_IDLE, ChatMode
 from twochi_domain.ids import MemoryId
 from twochi_domain.memory import (
+    FAILURE_WINDOW,
+    MAX_EXTRACTION_FAILURES,
     MemoryAction,
     MemoryCandidate,
     MemoryChoice,
@@ -67,11 +69,15 @@ async def sweep(
     the chat keeps them open and not yet extracted, the oldest first; how many.
 
     A conversation the queue still holds from the last sweep is enqueued again: the
-    extraction of one already done does nothing.
+    extraction of one already done does nothing. One that failed three sweeps is left
+    alone, and the ones that failed before wait behind those that never did, so none
+    starves the newer.
     """
     async with db.transaction(SystemActor("sweep")) as tx:
         due = await tx.memories.due(
-            idle_before=clock.now() - CONVERSATION_IDLE, limit=limit
+            idle_before=clock.now() - CONVERSATION_IDLE,
+            limit=limit,
+            max_failures=MAX_EXTRACTION_FAILURES,
         )
     for conversation in due:
         await queue.enqueue(ExtractMemories(conversation))
@@ -105,6 +111,32 @@ async def extract_memories(
         or not conversation_closed(talk.last_message_at, now)
     ):
         return False
+    try:
+        return await _extract(talk, db, extractor, embedder, now)
+    except Exception:
+        await _record_failure(db, talk, now)
+        raise
+
+
+async def _record_failure(db: Database, talk: MemoryTalk, now: datetime) -> None:
+    """Count the failure on the conversation; if even that cannot be done, the job's own
+    error is the one that matters."""
+    try:
+        async with db.transaction(_ACTOR) as tx:
+            await tx.memories.record_failure(
+                talk.conversation_id, at=now, window=FAILURE_WINDOW
+            )
+    except Exception as error:
+        _log.warning("extraction failure not counted: %s", type(error).__name__)
+
+
+async def _extract(
+    talk: MemoryTalk,
+    db: Database,
+    extractor: MemoryExtractor,
+    embedder: Embedder,
+    now: datetime,
+) -> bool:
     messages = [
         ExtractionMessage(m.id, m.role, m.text, m.created_at.astimezone(_zone(talk)))
         for m in talk.messages
@@ -153,7 +185,7 @@ async def extract_memories(
         kept, vectors[: len(kept)], near, strict=True
     ):
         proposed = next(choices, _ADD) if similar else _ADD
-        choice = settle(proposed, [memory.id for memory in similar])
+        choice = settle(proposed, [memory.id for memory in similar if memory.own])
         if choice.action in {MemoryAction.ADD, MemoryAction.UPDATE}:
             additions.append(_new_memory(candidate, vector, talk, choice.target))
         elif choice.action is MemoryAction.DELETE and choice.target is not None:

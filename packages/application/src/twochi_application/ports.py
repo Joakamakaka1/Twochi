@@ -3,7 +3,7 @@
 from collections.abc import Collection, Mapping, Sequence
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from decimal import Decimal
 from enum import StrEnum
 from typing import Protocol
@@ -638,10 +638,19 @@ class MemoryRepository(Protocol):
     only: its role reads every couple's, so each query names whose it wants."""
 
     async def due(
-        self, *, idle_before: datetime, limit: int
+        self, *, idle_before: datetime, limit: int, max_failures: int
     ) -> Sequence[ConversationId]:
-        """The normal conversations whose memories were not extracted and whose last
-        message came before `idle_before`, the oldest first."""
+        """The normal conversations whose memories were not extracted, whose last
+        message came before `idle_before` and whose extraction failed fewer than
+        `max_failures` times: those that never failed first, then the oldest first."""
+        ...
+
+    async def record_failure(
+        self, conversation_id: ConversationId, *, at: datetime, window: timedelta
+    ) -> None:
+        """Count a failed extraction of the conversation, only if the last one failed
+        more than `window` before: the retries of one job count once. Only the count
+        and the moment are kept, never what failed."""
         ...
 
     async def talk(self, conversation_id: ConversationId) -> MemoryTalk | None:

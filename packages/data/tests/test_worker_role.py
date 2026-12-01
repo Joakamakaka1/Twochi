@@ -507,7 +507,7 @@ async def test_it_retires_only_what_the_speaker_of_the_job_told(
     elsewhere = await couples.admin.fetch(
         "insert into app.memories (couple_id, pet_id, speaker_user_id, kind, content, "
         "content_hash, importance, embedding, embedding_model, extraction_version) "
-        "values ($1, $2, $3, 'fact', 'Otra.', md5('Otra.' || $2::text), 5, $4, 'm', "
+        "values ($1, $2, $3, 'fact', 'Otra.', md5('Otra.'), 5, $4, 'm', "
         "'v') "
         "returning id",
         ours.id,
@@ -560,7 +560,7 @@ async def test_a_memory_is_replaced_only_by_one_of_the_same_pet_and_speaker(
     other_pet = await couples.admin.fetch(
         "insert into app.memories (couple_id, pet_id, speaker_user_id, kind, content, "
         "content_hash, importance, embedding, embedding_model, extraction_version) "
-        "values ($1, $2, $3, 'fact', 'Mascota.', md5('Mascota.' || $2::text), 5, $4, "
+        "values ($1, $2, $3, 'fact', 'Mascota.', md5('Mascota.'), 5, $4, "
         "'m', 'v') returning id",
         ours.id,
         ours.pet_of_bruno.id,

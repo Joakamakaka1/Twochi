@@ -8,7 +8,7 @@ prompt is only what that person may read.
 
 import json
 from collections.abc import Collection, Sequence
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import cast
 
 from twochi_application.ports import (
@@ -37,15 +37,33 @@ from twochi_domain.ids import (
 )
 from twochi_domain.memory import StoredMemory, content_hash
 
+# Those that never failed come first: a conversation that keeps failing cannot starve
+# the newer ones, and past `$3` failures it is not taken at all.
 _DUE = """
 select id
 from app.conversations
 where mode = 'normal'
   and memory_extracted_at is null
   and last_message_at < $1
-order by last_message_at, id
+  and extraction_failures < $3
+order by extraction_failures, last_message_at, id
 limit $2
 """
+
+_FAILED = """
+update app.conversations
+set extraction_failures = extraction_failures + 1, extraction_failed_at = $2
+where id = $1
+  and memory_extracted_at is null
+  and (
+    extraction_failed_at is null
+    or extraction_failed_at < $2::timestamptz - $3::interval
+  )
+"""
+
+# Whose conversation the job is extracting: the policies of the worker's role let it
+# retire only that person's own private memories.
+_SPEAKER = "select set_config('twochi.speaker', $1, true)"
 
 _TALK = """
 select c.id, c.couple_id, c.pet_id, c.mode, c.user_id, c.last_message_at,
@@ -88,7 +106,7 @@ where pet_id = $1 and content_hash = any($2::text[])
 # The speaker's own and the shared ones, active. The vector comes as text, `[0.1,...]`,
 # which is also JSON.
 _READABLE = """
-select id, content, embedding::text as embedding
+select id, content, embedding::text as embedding, speaker_user_id = $2 as own
 from app.memories
 where pet_id = $1
   and superseded_by is null and deleted_at is null
@@ -148,12 +166,18 @@ class PostgresMemoryRepository:
         self._connection = connection
 
     async def due(
-        self, *, idle_before: datetime, limit: int
+        self, *, idle_before: datetime, limit: int, max_failures: int
     ) -> Sequence[ConversationId]:
-        """The normal conversations whose memories were not extracted and whose last
-        message came before `idle_before`, the oldest first."""
-        rows = await self._connection.fetch(_DUE, idle_before, limit)
+        """The conversations to extract: those that never failed first, the oldest
+        first, and none that failed `max_failures` times."""
+        rows = await self._connection.fetch(_DUE, idle_before, limit, max_failures)
         return [ConversationId(uuid_at(row, "id")) for row in rows]
+
+    async def record_failure(
+        self, conversation_id: ConversationId, *, at: datetime, window: timedelta
+    ) -> None:
+        """Count a failed extraction, once per `window`."""
+        await self._connection.execute(_FAILED, conversation_id, at, window)
 
     async def talk(self, conversation_id: ConversationId) -> MemoryTalk | None:
         """The conversation with the messages the extraction may read; None if it does
@@ -194,6 +218,7 @@ class PostgresMemoryRepository:
                 id=MemoryId(uuid_at(row, "id")),
                 content=text_at(row, "content"),
                 embedding=_vector(text_at(row, "embedding")),
+                own=bool_at(row, "own"),
             )
             for row in rows
         ]
@@ -201,6 +226,7 @@ class PostgresMemoryRepository:
     async def store(self, write: MemoryWrite) -> bool:
         """Write everything of the extraction, or nothing if the conversation is no
         longer as it was read; whether it wrote."""
+        await self._connection.execute(_SPEAKER, str(write.speaker))
         locked = await self._connection.fetch(_LOCK, write.conversation_id)
         if not locked:
             return False
