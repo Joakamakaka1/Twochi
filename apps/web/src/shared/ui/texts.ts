@@ -1,11 +1,22 @@
 // Every text the interface shows, in one place: changing or translating them is
 // editing this file.
 
+const FAILURE = "Algo ha fallado. Inténtalo de nuevo.";
+
 export const texts = {
   appName: "Twochi",
   loading: "Cargando…",
-  failure: "Algo ha fallado. Inténtalo de nuevo.",
+  failure: FAILURE,
   retry: "Reintentar",
+  // The discreet notice in the frame while the device has no network.
+  offline: "Sin conexión",
+  // What a failed request says, by kind (`errorKind`): no network, the server down or slow, or
+  // the API's own error.
+  errors: {
+    offline: "Sin conexión. En cuanto vuelva la red, se recupera sola.",
+    server: "No hemos podido hablar con el servidor: puede estar caído o ir lento. Prueba en un rato.",
+    api: FAILURE,
+  },
   // «Tus gustos», a section of the Ficha: each person rates the pet that represents them
   // (GLOSSARY.md, «Afinidad»).
   tastes: {
@@ -111,6 +122,12 @@ export const texts = {
     waiting: "Esperando respuesta…",
     tooLong: "Tu mensaje es demasiado largo: acórtalo un poco.",
     unavailable: "El chat no está disponible ahora mismo.",
+    // A message that did not get through: it stays in the field.
+    errors: {
+      offline: "Sin conexión: tu mensaje no se ha enviado. Sigue en el campo para cuando vuelva la red.",
+      server:
+        "El servidor no responde y puede que tu mensaje no haya llegado. Mira la charla y, si no está, envíalo otra vez.",
+    },
     // Earlier messages of the history, read a page at a time.
     older: "Ver mensajes anteriores",
     olderLoading: "Cargando mensajes anteriores…",

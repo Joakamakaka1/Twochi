@@ -117,7 +117,7 @@ describe("sending a turn", () => {
       baseFetch: (request) =>
         new Promise((_resolve, reject) => {
           request.signal.addEventListener("abort", () => {
-            reject(request.signal.reason);
+            reject(request.signal.reason as Error);
           });
         }),
     });

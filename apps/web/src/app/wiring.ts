@@ -1,6 +1,6 @@
 // Composition: the only module that reads the build's configuration. Runs once per
 // page load and hands the adapters to App.
-import { QueryClient } from "@tanstack/react-query";
+import { onlineManager, QueryClient } from "@tanstack/react-query";
 
 import { createSupabaseAuth } from "../features";
 import type { AuthPort } from "../features";
@@ -27,5 +27,7 @@ export function wire(): Wiring {
   // /api is served from the page's own origin: CloudFront in production, Vite's proxy
   // in development.
   const api = createApi(auth.accessToken, { baseUrl: window.location.origin });
+  // Query assumes a network until the browser says otherwise: a page opened offline starts offline.
+  onlineManager.setOnline(navigator.onLine);
   return { auth, api, queryClient: new QueryClient() };
 }

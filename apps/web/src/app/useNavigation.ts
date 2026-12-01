@@ -1,38 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { RefObject } from "react";
 
-import { landing, moveTo, pathFor, screenAt, stateFor, texts, titleFor } from "../shared";
+import { focusHeading, landing, moveTo, pathFor, screenAt, stateFor, texts, titleFor } from "../shared";
 import type { HistoryStep, Screen } from "../shared";
 
 function applyStep(step: HistoryStep): void {
   const path = pathFor(step.screen);
   if (step.op === "push") history.pushState(stateFor(0), "", path);
   else history.replaceState(stateFor(0), "", path);
-}
-
-// The top heading of the screen, which takes the focus when the screen changes. A screen
-// that is still loading has none yet: wait for it, until the person does something else.
-function focusHeading(main: HTMLElement): () => void {
-  const focus = () => {
-    const heading = main.querySelector("h1");
-    if (heading === null) return false;
-    heading.tabIndex = -1;
-    heading.focus({ preventScroll: true });
-    return true;
-  };
-  if (focus()) return () => undefined;
-  const watching = new MutationObserver(() => {
-    if (focus()) stop();
-  });
-  const stop = () => {
-    watching.disconnect();
-    document.removeEventListener("keydown", stop);
-    document.removeEventListener("pointerdown", stop);
-  };
-  watching.observe(main, { childList: true, subtree: true });
-  document.addEventListener("keydown", stop);
-  document.addEventListener("pointerdown", stop);
-  return stop;
 }
 
 /**

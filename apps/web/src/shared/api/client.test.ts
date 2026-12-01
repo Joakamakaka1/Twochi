@@ -8,7 +8,7 @@ afterEach(() => {
   onlineManager.setOnline(true);
 });
 
-const refuses = (cause: unknown) => createApi(() => Promise.resolve(null), {
+const refuses = (cause: Error) => createApi(() => Promise.resolve(null), {
   baseUrl: "http://localhost",
   baseFetch: () => Promise.reject(cause),
 });
