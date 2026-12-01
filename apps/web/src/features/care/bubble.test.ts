@@ -202,6 +202,15 @@ describe("the bubble after a care action", () => {
     expect(chooseBubble(state, bathed, LAST)).toBe(phrases.full.bathe.at(-1));
   });
 
+  it("is full when the need rose by less than half a point: needs drift down, so «full» is never exactly 100", () => {
+    const state = stateOf({});
+    const rose = (hunger: number) =>
+      outcome("feed", { deltas: { hunger }, reaction: { item_key: "tortilla", affinity: 2 } });
+
+    expect(chooseBubble(state, rose(0.016_554), FIRST)).toBe(phrases.full.feed[0]);
+    expect(chooseBubble(state, rose(0.49), FIRST)).toBe(phrases.full.feed[0]);
+  });
+
   it("reacts to the item as ever when the need did rise, a little included", () => {
     const state = stateOf({});
     const fed = outcome("feed", { deltas: { hunger: 0.5 }, reaction: { item_key: "pizza", affinity: 1 } });
