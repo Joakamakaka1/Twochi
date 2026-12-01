@@ -21,16 +21,27 @@ export interface Viewport {
   scrollHeight: number;
 }
 
+/** The newest line's place in the list: its top from the list's own top, and its height. */
+export interface LastLine {
+  top: number;
+  height: number;
+}
+
 /**
  * Where the list scrolls once its lines changed, or null to leave it where it is: to the
  * newest line when it is first filled or a line arrives, and by what the older lines
- * added when they come above, so the line being read stays in sight.
+ * added when they come above, so the line being read stays in sight. A newest line taller
+ * than the list (a pet's answer with its marks, in a small sheet) is read from its start:
+ * what is at its end is a pair of buttons, not the text.
  */
 export function scrollTopAfter(
   before: Viewport,
-  after: Pick<Viewport, "firstKey" | "lastKey" | "scrollHeight">,
+  after: Pick<Viewport, "firstKey" | "lastKey" | "scrollHeight"> & { clientHeight?: number; last?: LastLine },
 ): number | null {
-  if (before.firstKey === null || after.lastKey !== before.lastKey) return after.scrollHeight;
+  if (before.firstKey === null || after.lastKey !== before.lastKey) {
+    const tall = after.clientHeight !== undefined && after.last !== undefined && after.last.height > after.clientHeight;
+    return tall ? (after.last?.top ?? after.scrollHeight) : after.scrollHeight;
+  }
   if (after.firstKey !== before.firstKey) return before.scrollTop + after.scrollHeight - before.scrollHeight;
   return null;
 }

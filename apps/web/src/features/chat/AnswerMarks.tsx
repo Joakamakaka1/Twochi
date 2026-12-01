@@ -14,6 +14,8 @@ export interface AnswerMarksProps {
   noteMaxLength: number;
   /** Sends the mark; rejects if the API did not keep it. */
   onMark: (mark: Mark) => Promise<unknown>;
+  /** Tells the sheet a note is being written (true) or is done with (false), so it can make room. */
+  onWriting: (writing: boolean) => void;
 }
 
 const VERDICTS = ["not_me", "love_it"] as const;
@@ -23,7 +25,7 @@ const VERDICTS = ["not_me", "love_it"] as const;
  * mark given. Tapping one opens the note, optional, and saving sends the mark, which
  * replaces the earlier one.
  */
-export function AnswerMarks({ petName, messageId, feedback, noteMaxLength, onMark }: AnswerMarksProps) {
+export function AnswerMarks({ petName, messageId, feedback, noteMaxLength, onMark, onWriting }: AnswerMarksProps) {
   const [verdict, setVerdict] = useState<Verdict | null>(null);
   const [note, setNote] = useState("");
   const [failed, setFailed] = useState(false);
@@ -37,6 +39,16 @@ export function AnswerMarks({ petName, messageId, feedback, noteMaxLength, onMar
   useEffect(() => {
     if (verdict !== null) field.current?.focus();
   }, [verdict]);
+
+  // The sheet grows while the note is open, and goes back when it closes or the line goes.
+  const writing = verdict !== null;
+  useEffect(() => {
+    if (!writing) return;
+    onWriting(true);
+    return () => {
+      onWriting(false);
+    };
+  }, [writing, onWriting]);
 
   const open = (next: Verdict) => {
     setVerdict(next);
@@ -89,7 +101,7 @@ export function AnswerMarks({ petName, messageId, feedback, noteMaxLength, onMar
             ref={field}
             className={styles.field}
             value={note}
-            rows={2}
+            rows={3}
             aria-describedby={countId}
             aria-invalid={draft.over || undefined}
             onChange={(event) => {
