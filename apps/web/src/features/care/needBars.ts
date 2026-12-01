@@ -12,7 +12,7 @@ export interface NeedBar {
 // a hint on screen, not an engine rule.
 const ASKS_BELOW = 30;
 
-const NEEDS: readonly Need[] = ["hunger", "energy", "hygiene", "fun", "affection"];
+export const NEEDS: readonly Need[] = ["hunger", "energy", "hygiene", "fun", "affection"];
 
 /** The five needs as Casa shows them at `now`, interpolated from the last API read. */
 export function needBars(pet: Pet, now: Date): NeedBar[] {
