@@ -49,11 +49,14 @@ class StreakOut(BaseModel):
     pet. Today does not break it while it has not ended.
 
     `best` is the longest streak the couple ever had, and `today` says, from the side
-    of the caller, whether today already counts or who still has to care."""
+    of the caller, whether today already counts or who still has to care. `ended` is
+    the length of the streak that broke yesterday (it ended the day before and
+    yesterday did not count), 0 when none did."""
 
     current: int
     best: int
     today: TodayState
+    ended: int
 
 
 class HomeOut(BaseModel):
@@ -70,7 +73,10 @@ class HomeOut(BaseModel):
 def home_out(home: Home, *, chat_available: bool) -> HomeOut:
     """Map the use case's result to the response."""
     streak = StreakOut(
-        current=home.streak.current, best=home.streak.best, today=home.streak.today
+        current=home.streak.current,
+        best=home.streak.best,
+        today=home.streak.today,
+        ended=home.streak.ended,
     )
     if home.pet is None:
         return HomeOut(pet=None, streak=streak, chat_available=chat_available)

@@ -29,7 +29,7 @@ const BRU_PET: Pet = {
   },
 };
 
-const BRU: Home = { pet: { ...BRU_PET, discovered: {} }, streak: { current: 0, best: 0, today: "both_missing" }, chat_available: false };
+const BRU: Home = { pet: { ...BRU_PET, discovered: {} }, streak: { current: 0, best: 0, today: "both_missing", ended: 0 }, chat_available: false };
 
 // The API as a function: records what it was sent and answers what the test says.
 function apiAnswering(answer: () => Response) {
@@ -120,7 +120,7 @@ describe("homeHeadline", () => {
   });
 
   it("says the pet will arrive when their partner joins", () => {
-    expect(homeHeadline({ pet: null, streak: { current: 0, best: 0, today: "both_missing" }, chat_available: false })).toBe(texts.care.petArrivesWithPartner);
+    expect(homeHeadline({ pet: null, streak: { current: 0, best: 0, today: "both_missing", ended: 0 }, chat_available: false })).toBe(texts.care.petArrivesWithPartner);
   });
 });
 
@@ -138,7 +138,7 @@ describe("refreshHomeOnForeground", () => {
   it("reads Casa again from the API when the page comes back from the background", async () => {
     const later: Home = {
       pet: { ...BRU_PET, asleep: true, mood: "normal", discovered: {} },
-      streak: { current: 0, best: 0, today: "both_missing" }, chat_available: false,
+      streak: { current: 0, best: 0, today: "both_missing", ended: 0 }, chat_available: false,
     };
     let answer: Home = BRU;
     const { api, sent } = apiAnswering(() => Response.json(answer));
@@ -235,13 +235,13 @@ describe("homeAfterCare", () => {
   });
   const caring = (discovered: NonNullable<Home["pet"]>["discovered"]): Home => ({
     pet: { ...BRU_PET, discovered },
-    streak: { current: 0, best: 0, today: "both_missing" }, chat_available: false,
+    streak: { current: 0, best: 0, today: "both_missing", ended: 0 }, chat_available: false,
   });
 
   it("brings the pet of the response, with the item given now discovered", () => {
     const after = homeAfterCare(caring({ sushi: 2 }), gave({ item_key: "broccoli", affinity: -2 }));
 
-    expect(after).toEqual({ pet: { ...fed, discovered: { sushi: 2, broccoli: -2 } }, streak: { current: 0, best: 0, today: "both_missing" }, chat_available: false });
+    expect(after).toEqual({ pet: { ...fed, discovered: { sushi: 2, broccoli: -2 } }, streak: { current: 0, best: 0, today: "both_missing", ended: 0 }, chat_available: false });
   });
 
   it("replaces what was seen with an item when it is given again", () => {
@@ -253,7 +253,7 @@ describe("homeAfterCare", () => {
   it("keeps what was discovered when the response brings no reaction", () => {
     const after = homeAfterCare(caring({ pizza: 2 }), { ...gave(null), applied: false, rejection: "asleep" });
 
-    expect(after).toEqual({ pet: { ...fed, discovered: { pizza: 2 } }, streak: { current: 0, best: 0, today: "both_missing" }, chat_available: false });
+    expect(after).toEqual({ pet: { ...fed, discovered: { pizza: 2 } }, streak: { current: 0, best: 0, today: "both_missing", ended: 0 }, chat_available: false });
   });
 
   it("leaves the cache alone when there was no Casa to update", () => {

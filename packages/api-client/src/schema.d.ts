@@ -639,7 +639,9 @@ export interface components {
          *     pet. Today does not break it while it has not ended.
          *
          *     `best` is the longest streak the couple ever had, and `today` says, from the side
-         *     of the caller, whether today already counts or who still has to care.
+         *     of the caller, whether today already counts or who still has to care. `ended` is
+         *     the length of the streak that broke yesterday (it ended the day before and
+         *     yesterday did not count), 0 when none did.
          */
         StreakOut: {
             /** Current */
@@ -647,6 +649,8 @@ export interface components {
             /** Best */
             best: number;
             today: components["schemas"]["TodayState"];
+            /** Ended */
+            ended: number;
         };
         StyleSampleContent: string;
         /**

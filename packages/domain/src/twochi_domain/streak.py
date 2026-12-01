@@ -20,11 +20,13 @@ class TodayState(StrEnum):
 class Streak:
     """How the couple's streak stands. `current` is the days in a row that both cared,
     ending yesterday or, once both have cared, today; `best` is the longest such run in
-    the whole history, never less than `current`; `today` says who still has to care."""
+    the whole history, never less than `current`; `today` says who still has to care;
+    `ended` is the length of the streak that broke yesterday, 0 when none did."""
 
     current: int
     best: int
     today: TodayState
+    ended: int = 0
 
 
 def local_day(instant: datetime, zone: tzinfo) -> date:
@@ -50,13 +52,15 @@ def couple_streak(
     streak, as it has not ended: it counts only once both have cared. There is no day
     of grace: a day already over on which either did not care ends it. Days after
     `today` are ignored.
+
+    `ended` is the streak that has just broken: the run that ended the day before
+    yesterday, when yesterday did not count. It does not wait for today, so it is the
+    same whether or not today counts yet.
     """
     both = {day for day in person & partner if day <= today}
-    day = today if today in both else today - timedelta(days=1)
-    current = 0
-    while day in both:
-        current += 1
-        day -= timedelta(days=1)
+    yesterday = today - timedelta(days=1)
+    current = _run_ending(both, today if today in both else yesterday)
+    ended = 0 if yesterday in both else _run_ending(both, yesterday - timedelta(days=1))
     best = 0
     run = 0
     previous: date | None = None
@@ -65,8 +69,20 @@ def couple_streak(
         best = max(best, run)
         previous = day
     return Streak(
-        current=current, best=best, today=_today_state(person, partner, today)
+        current=current,
+        best=best,
+        today=_today_state(person, partner, today),
+        ended=ended,
     )
+
+
+def _run_ending(days: AbstractSet[date], last: date) -> int:
+    """The days in a row in `days` that end on `last`; 0 when `last` is not in it."""
+    run = 0
+    while last in days:
+        run += 1
+        last -= timedelta(days=1)
+    return run
 
 
 def _today_state(
