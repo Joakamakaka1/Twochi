@@ -1,17 +1,45 @@
 import { phrases, texts } from "../../shared";
-import type { CareAction, CareActionResult, Mood, Need, Pet } from "../../shared";
+import type { CareAction, CareActionResult, Home, Mood, Need, Pet } from "../../shared";
 import { lowestNeed, mostUrgent } from "./needBars";
 import type { NeedBar } from "./needBars";
+import { trayFor } from "./tray";
 import { quietDuringTickles } from "./touch";
 
 /** How long the pet talks about what just happened before its state takes the bubble back. */
 export const BUBBLE_MS = 4000;
 
-/** The pet as Casa shows it at `now` (milliseconds since the epoch). */
+/**
+ * The pet as Casa shows it at `now` (milliseconds since the epoch). `round` is how many
+ * times the bubble at rest has moved on to another phrase since its luck was drawn, and
+ * `careFailed` that a care action failed and its error is still on screen.
+ */
 export interface BubbleState {
-  pet: Pick<Pet, "mood" | "asleep">;
+  pet: Pick<Pet, "mood" | "asleep"> & Pick<NonNullable<Home["pet"]>, "discovered">;
   bars: readonly NeedBar[];
   now: number;
+  round: number;
+  careFailed: boolean;
+}
+
+/** The part of the day at the device's local time. */
+export type DayPart = "morning" | "afternoon" | "night";
+
+/** Morning from 6 hours, afternoon from 12 and night from 20, in the device's local time. */
+export function dayPart(now: number): DayPart {
+  const hour = new Date(now).getHours();
+  if (hour >= 6 && hour < 12) return "morning";
+  return hour >= 12 && hour < 20 ? "afternoon" : "night";
+}
+
+// Awake from 22 hours to 5 with nothing urgent, it sometimes asks to go to bed.
+function lateAtNight(now: number): boolean {
+  const hour = new Date(now).getHours();
+  return hour >= 22 || hour < 5;
+}
+
+// Whether a tray (feeding or playing) still has something the caretaker never gave.
+function somethingUntried({ discovered }: BubbleState["pet"]): boolean {
+  return [...trayFor("feed", discovered), ...trayFor("play", discovered)].some((item) => item.seen === null);
 }
 
 /**
@@ -63,6 +91,22 @@ export function bubbleKey(last: LastOutcome | null, now: number): string {
 function pick<T>(list: readonly [T, ...T[]], random: () => number): T {
   const index = Math.min(Math.floor(random() * list.length), list.length - 1);
   return list[index] ?? list[0];
+}
+
+function gcd(a: number, b: number): number {
+  return b === 0 ? a : gcd(b, a % b);
+}
+
+// The phrase of `list` for this `round` of the bubble at rest. The luck (in [0, 1), as
+// Math.random) sets where it starts and how many it skips each round, a step that is
+// coprime with the list so every phrase comes up, and never the one just said.
+function rotated<T>(list: readonly [T, ...T[]], round: number, luck: number): T {
+  const size = list.length;
+  const scaled = Math.min(luck, 0.999_999_999) * size;
+  const start = Math.floor(scaled);
+  const steps = Array.from({ length: size - 1 }, (_, index) => index + 1).filter((step) => gcd(step, size) === 1);
+  const step = steps[Math.floor((scaled - start) * steps.length)] ?? 1;
+  return list[(start + round * step) % size] ?? list[0];
 }
 
 // The need each of these care actions raises: what a reply of «lleno» is about.
@@ -118,28 +162,41 @@ function outcomePhrase(outcome: LastOutcome, state: BubbleState, random: () => n
   if (action === "pet" && !rose(result, "affection")) {
     return pick(lacksAffection(state) ? phrases.petLater : phrases.enough, random);
   }
+  // Waking and sleeping greet the time of day.
+  if (action === "wake") return pick(phrases.woke[dayPart(state.now)], random);
+  if (action === "sleep") return pick(phrases.slept[dayPart(state.now)], random);
   return pick(phrases.applied[action], random);
 }
 
-function moodPhrase(mood: Exclude<Mood, "sick">, random: () => number): string {
-  return pick(phrases.moods[mood], random);
+// Nothing urgent: its mood, and sometimes, when it fits, a suggestion to go to bed or an
+// invitation to try something new among the phrases.
+function moodPhrase(mood: Exclude<Mood, "sick">, state: BubbleState, luck: number): string {
+  const pool = [
+    ...phrases.moods[mood],
+    ...(lateAtNight(state.now) ? phrases.bedtime : []),
+    ...(somethingUntried(state.pet) ? phrases.tryNew : []),
+  ] as const;
+  return rotated(pool, state.round, luck);
 }
 
-function statePhrase(state: BubbleState, random: () => number): string {
+function statePhrase(state: BubbleState, luck: number): string {
   const { pet, bars } = state;
-  if (pet.asleep) return pick(phrases.asleep, random);
-  if (pet.mood === "sick") return pick(phrases.sick[hintFor(lowestNeed(bars), bars)], random);
+  if (pet.asleep) return rotated(phrases.asleep[dayPart(state.now)], state.round, luck);
+  if (pet.mood === "sick") return rotated(phrases.sick[hintFor(lowestNeed(bars), bars)], state.round, luck);
   const urgent: Need | null = mostUrgent(bars);
-  if (urgent !== null) return pick(phrases.asks[hintFor(urgent, bars)], random);
-  return moodPhrase(pet.mood, random);
+  if (urgent !== null) return rotated(phrases.asks[hintFor(urgent, bars)], state.round, luck);
+  return moodPhrase(pet.mood, state, luck);
 }
 
 /**
- * What the pet says (GLOSSARY.md, «Bocadillo»), in order: the last outcome (tickles
- * included) for a few seconds, asleep, sick with a hint of what it lacks most, the most
- * urgent request under 30, and its mood. `random` picks among the phrases of that situation.
+ * What the pet says (GLOSSARY.md, «Bocadillo»), in order: something neutral while a care
+ * action has failed (unless it sleeps), the last outcome (tickles included) for a few
+ * seconds, asleep, sick with a hint of what it lacks most, the most urgent request under
+ * 30, and its mood. `random` picks among the phrases of that situation; at rest, the
+ * state's `round` moves it on to another one.
  */
 export function chooseBubble(state: BubbleState, last: LastOutcome | null, random: () => number): string {
+  if (state.careFailed && !state.pet.asleep) return rotated(phrases.careTrouble, state.round, random());
   const outcome = currentOutcome(last, state.now);
-  return outcome !== null ? outcomePhrase(outcome, state, random) : statePhrase(state, random);
+  return outcome !== null ? outcomePhrase(outcome, state, random) : statePhrase(state, random());
 }

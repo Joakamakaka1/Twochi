@@ -60,7 +60,7 @@ export function PetHome({
   const [talking, setTalking] = useState<HTMLElement | null>(null);
   const now = useNow(TICK_MS);
   const { attach, react, tickle, perform } = usePetStage(pet);
-  const { last, luck, hear, hearTickle } = usePetBubble();
+  const { last, luck, round, hear, hearTickle } = usePetBubble();
   // Each outcome the engine gives plays its reaction and takes the bubble for a while,
   // unless it adds nothing to a giggle in course.
   const onOutcome = useCallback(
@@ -81,7 +81,7 @@ export function PetHome({
   const actions = ROOMS.find((each) => each.room === room)?.actions ?? [];
   const backdrop = roomBackdrop(room, pet);
   const bars = needBars(pet, now);
-  const bubble = chooseBubble({ pet, bars, now: now.getTime() }, last, () => luck);
+  const bubble = chooseBubble({ pet, bars, now: now.getTime(), round, careFailed: care.failure !== null }, last, () => luck);
   const healing = celebrating(last, now.getTime());
   const sick = pet.mood === "sick";
 

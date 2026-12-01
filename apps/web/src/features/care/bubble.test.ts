@@ -262,14 +262,10 @@ describe("the bubble after a care action", () => {
     expect(chooseBubble(stateOf({}), fellSick, FIRST)).toBe(phrases.full.bathe[0]);
   });
 
-  it("has words for each action applied without an item", () => {
-    const applied = [
-      outcome("bathe", { deltas: { hygiene: 25 } }),
-    ] as const;
+  it("has words for a bath applied without an item", () => {
+    const bathed = outcome("bathe", { deltas: { hygiene: 25 } });
 
-    for (const each of applied) {
-      expect(chooseBubble(stateOf({}), each, FIRST)).toBe(phrases.applied[each.action][0]);
-    }
+    expect(chooseBubble(stateOf({}), bathed, FIRST)).toBe(phrases.applied.bathe[0]);
   });
 
   it("celebrates healing above the reaction to what healed it", () => {
@@ -447,6 +443,9 @@ const RESTING: readonly { name: string; state: Parameters<typeof stateOf>[0]; li
 
 const LUCKS = [0, 0.17, 0.5, 0.83, 0.999_999] as const;
 
+// The phrases are literal types; what the bubble says is a string.
+const asStrings = (list: readonly string[]): readonly string[] => list;
+
 describe("the bubble changing its words while nothing happens", () => {
   it.each(RESTING)("has at least six phrases when $name", ({ list }) => {
     expect(list.length).toBeGreaterThanOrEqual(6);
@@ -525,7 +524,7 @@ describe("the bubble by the time of day", () => {
   const bedtimeAt = (hour: number, extra: Parameters<typeof stateOf>[0] = {}) =>
     Array.from({ length: 12 }, (_, round) =>
       chooseBubble(stateOf({ mood: "normal", hour, round, ...extra }), null, FIRST),
-    ).some((said) => phrases.bedtime.includes(said));
+    ).some((said) => asStrings(phrases.bedtime).includes(said));
 
   it("sometimes suggests going to bed when it is awake from 22 hours until 5, with nothing urgent", () => {
     expect(bedtimeAt(22)).toBe(true);
@@ -549,7 +548,7 @@ describe("the bubble by the time of day", () => {
 describe("the bubble inviting to try something new", () => {
   const invitesWith = (extra: Parameters<typeof stateOf>[0]) =>
     Array.from({ length: 24 }, (_, round) => chooseBubble(stateOf({ ...extra, round }), null, FIRST)).some((said) =>
-      phrases.tryNew.includes(said),
+      asStrings(phrases.tryNew).includes(said),
     );
   // Every item tried but the ones named.
   const triedBut = (...keys: ItemKey[]): Discovered =>
