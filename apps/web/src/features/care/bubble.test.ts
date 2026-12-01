@@ -1,20 +1,33 @@
 import { describe, expect, it } from "vitest";
 
-import { phrases } from "../../shared";
+import { ACTIVITIES, FOODS, phrases } from "../../shared";
 import type { Affinity, CareAction, CareActionResult, ItemKey, Mood, Need, Pet, Rejection } from "../../shared";
-import { BUBBLE_MS, bubbleKey, celebrating, chooseBubble, heard, tickled } from "./bubble";
+import { BUBBLE_MS, bubbleKey, bubbleSituation, celebrating, chooseBubble, heard, spoken, tickled } from "./bubble";
 import type { BubbleState, LastOutcome } from "./bubble";
 import { needBars } from "./needBars";
+import type { Discovered } from "./tray";
 
-const NOW = Date.parse("2026-11-26T12:00:00Z");
+// The device's local time, as the day parts read it: noon of a day in November.
+const at = (hour: number) => new Date(2026, 10, 26, hour).getTime();
+const NOW = at(12);
 const FIRST = () => 0;
 const LAST = () => 0.999_999;
 
 type NeedValues = Record<Need, number>;
 const FULL: NeedValues = { hunger: 80, energy: 80, hygiene: 80, fun: 80, affection: 80 };
+// Every item of both trays given once: nothing left to try.
+const ALL_TRIED: Discovered = Object.fromEntries([...FOODS, ...ACTIVITIES].map((key) => [key, 0]));
 
-// The pet as Casa holds it, with its needs frozen at NOW.
-function stateOf(pet: { mood?: Mood; asleep?: boolean; needs?: Partial<NeedValues> }): BubbleState & { pet: Pet } {
+// The pet as Casa holds it, with its needs frozen at NOW (the clock `hour` overrides).
+function stateOf(pet: {
+  mood?: Mood;
+  asleep?: boolean;
+  needs?: Partial<NeedValues>;
+  hour?: number;
+  round?: number;
+  careFailed?: boolean;
+  discovered?: Discovered;
+}): BubbleState & { pet: Pet } {
   const values = { ...FULL, ...pet.needs };
   const needs = Object.fromEntries(
     Object.entries(values).map(([need, value]) => [
@@ -30,7 +43,13 @@ function stateOf(pet: { mood?: Mood; asleep?: boolean; needs?: Partial<NeedValue
     mood: pet.mood ?? "normal",
     needs,
   };
-  return { pet: full, bars: needBars(full, new Date(NOW)), now: NOW };
+  return {
+    pet: { ...full, discovered: pet.discovered ?? ALL_TRIED },
+    bars: needBars(full, new Date(NOW)),
+    now: pet.hour === undefined ? NOW : at(pet.hour),
+    round: pet.round ?? 0,
+    careFailed: pet.careFailed ?? false,
+  };
 }
 
 function outcome(
@@ -106,8 +125,8 @@ describe("the bubble at rest", () => {
   it("only says sleepy things while asleep, sick or asking", () => {
     const state = stateOf({ mood: "sick", asleep: true, needs: { hunger: 5 } });
 
-    expect(chooseBubble(state, null, FIRST)).toBe(phrases.asleep[0]);
-    expect(chooseBubble(state, null, LAST)).toBe(phrases.asleep.at(-1));
+    expect(chooseBubble(state, null, FIRST)).toBe(phrases.asleep.afternoon[0]);
+    expect(chooseBubble(state, null, LAST)).toBe(phrases.asleep.afternoon.at(-1));
   });
 });
 
@@ -243,16 +262,10 @@ describe("the bubble after a care action", () => {
     expect(chooseBubble(stateOf({}), fellSick, FIRST)).toBe(phrases.full.bathe[0]);
   });
 
-  it("has words for each action applied without an item", () => {
-    const applied = [
-      outcome("bathe", { deltas: { hygiene: 25 } }),
-      outcome("sleep", {}),
-      outcome("wake", {}),
-    ] as const;
+  it("has words for a bath applied without an item", () => {
+    const bathed = outcome("bathe", { deltas: { hygiene: 25 } });
 
-    for (const each of applied) {
-      expect(chooseBubble(stateOf({}), each, FIRST)).toBe(phrases.applied[each.action][0]);
-    }
+    expect(chooseBubble(stateOf({}), bathed, FIRST)).toBe(phrases.applied.bathe[0]);
   });
 
   it("celebrates healing above the reaction to what healed it", () => {
@@ -370,7 +383,12 @@ describe("the bubble's variety", () => {
       phrases.fellSick,
       phrases.enough,
       phrases.petLater,
-      phrases.asleep,
+      ...Object.values(phrases.asleep),
+      ...Object.values(phrases.woke),
+      ...Object.values(phrases.slept),
+      phrases.bedtime,
+      phrases.tryNew,
+      phrases.careTrouble,
       phrases.grumble,
       phrases.tickles,
       ...Object.values(phrases.reactions.food),
@@ -403,5 +421,253 @@ describe("the bubble's key", () => {
 
     expect(bubbleKey(fed, NOW + BUBBLE_MS)).toBe(bubbleKey(null, NOW + BUBBLE_MS));
     expect(bubbleKey(fed, NOW + BUBBLE_MS - 1)).not.toBe(bubbleKey(null, NOW));
+  });
+});
+
+// The state of each situation the bubble rotates through at rest, with its phrases.
+const RESTING: readonly { name: string; state: Parameters<typeof stateOf>[0]; list: readonly string[] }[] = [
+  { name: "happy", state: { mood: "happy" }, list: phrases.moods.happy },
+  { name: "normal", state: { mood: "normal" }, list: phrases.moods.normal },
+  { name: "sad", state: { mood: "sad" }, list: phrases.moods.sad },
+  { name: "asking for food", state: { needs: { hunger: 10 } }, list: phrases.asks.hunger },
+  { name: "asking for sleep", state: { needs: { energy: 10 } }, list: phrases.asks.energy },
+  { name: "asking for a bath", state: { needs: { hygiene: 10 } }, list: phrases.asks.hygiene },
+  { name: "asking for play", state: { needs: { fun: 10 } }, list: phrases.asks.fun },
+  { name: "asking for affection", state: { needs: { affection: 10 } }, list: phrases.asks.affection },
+  { name: "sick and hungry", state: { mood: "sick", needs: { hunger: 5 } }, list: phrases.sick.hunger },
+  { name: "sick and bored", state: { mood: "sick", needs: { fun: 5 } }, list: phrases.sick.fun },
+  { name: "asleep at night", state: { asleep: true, hour: 2 }, list: phrases.asleep.night },
+  { name: "asleep in the morning", state: { asleep: true, hour: 10 }, list: phrases.asleep.morning },
+  { name: "asleep in the afternoon", state: { asleep: true, hour: 15 }, list: phrases.asleep.afternoon },
+];
+
+const LUCKS = [0, 0.17, 0.5, 0.83, 0.999_999] as const;
+
+// The phrases are literal types; what the bubble says is a string.
+const asStrings = (list: readonly string[]): readonly string[] => list;
+
+describe("the bubble changing its words while nothing happens", () => {
+  it.each(RESTING)("has at least six phrases when $name", ({ list }) => {
+    expect(list.length).toBeGreaterThanOrEqual(6);
+  });
+
+  it.each(RESTING)("says another phrase of the same situation each round when $name", ({ state, list }) => {
+    for (const luck of LUCKS) {
+      let before: string | null = null;
+      for (let round = 0; round < 3 * list.length; round += 1) {
+        const said = chooseBubble(stateOf({ ...state, round }), null, () => luck);
+
+        expect(list).toContain(said);
+        expect(said).not.toBe(before);
+        before = said;
+      }
+    }
+  });
+
+  it.each(RESTING)("goes through every phrase of the situation when $name", ({ state, list }) => {
+    for (const luck of LUCKS) {
+      const said = new Set(list.map((_, round) => chooseBubble(stateOf({ ...state, round }), null, () => luck)));
+
+      expect([...said].sort()).toEqual([...list].sort());
+    }
+  });
+
+  it("keeps the phrase while the round does not change, however much time goes by", () => {
+    const state = stateOf({ mood: "happy", round: 4 });
+
+    expect(chooseBubble(state, null, () => 0.4)).toBe(chooseBubble({ ...state, now: state.now + 5000 }, null, () => 0.4));
+  });
+
+  it("does not rotate what it says about an outcome", () => {
+    const fed = took("feed", "pizza", 2);
+
+    expect(chooseBubble(stateOf({ round: 0 }), fed, FIRST)).toBe(chooseBubble(stateOf({ round: 7 }), fed, FIRST));
+  });
+});
+
+describe("the bubble by the time of day", () => {
+  it("sleeps with words for the morning, the afternoon and the night", () => {
+    expect(phrases.asleep.morning).toContain(chooseBubble(stateOf({ asleep: true, hour: 10 }), null, FIRST));
+    expect(phrases.asleep.afternoon).toContain(chooseBubble(stateOf({ asleep: true, hour: 15 }), null, FIRST));
+    expect(phrases.asleep.night).toContain(chooseBubble(stateOf({ asleep: true, hour: 23 }), null, FIRST));
+    expect(phrases.asleep.night).toContain(chooseBubble(stateOf({ asleep: true, hour: 3 }), null, FIRST));
+  });
+
+  it("changes its words at 6, 12 and 20 hours", () => {
+    const sleeping = (hour: number) => chooseBubble(stateOf({ asleep: true, hour }), null, FIRST);
+
+    expect(sleeping(5)).toBe(phrases.asleep.night[0]);
+    expect(sleeping(6)).toBe(phrases.asleep.morning[0]);
+    expect(sleeping(11)).toBe(phrases.asleep.morning[0]);
+    expect(sleeping(12)).toBe(phrases.asleep.afternoon[0]);
+    expect(sleeping(19)).toBe(phrases.asleep.afternoon[0]);
+    expect(sleeping(20)).toBe(phrases.asleep.night[0]);
+  });
+
+  it("greets the day when it wakes in the morning, not in the afternoon or at night", () => {
+    const woke = (hour: number) => chooseBubble(stateOf({ hour }), outcome("wake", {}, at(hour)), FIRST);
+
+    expect(woke(8)).toBe(phrases.woke.morning[0]);
+    expect(woke(17)).toBe(phrases.woke.afternoon[0]);
+    expect(woke(23)).toBe(phrases.woke.night[0]);
+    expect(phrases.woke.morning[0]).not.toBe(phrases.woke.afternoon[0]);
+  });
+
+  it("says goodnight when it goes to sleep at night, and something else by day", () => {
+    const slept = (hour: number) => chooseBubble(stateOf({ hour }), outcome("sleep", {}, at(hour)), FIRST);
+
+    expect(slept(23)).toBe(phrases.slept.night[0]);
+    expect(slept(10)).toBe(phrases.slept.morning[0]);
+    expect(slept(15)).toBe(phrases.slept.afternoon[0]);
+  });
+
+  const bedtimeAt = (hour: number, extra: Parameters<typeof stateOf>[0] = {}) =>
+    Array.from({ length: 12 }, (_, round) =>
+      chooseBubble(stateOf({ mood: "normal", hour, round, ...extra }), null, FIRST),
+    ).some((said) => asStrings(phrases.bedtime).includes(said));
+
+  it("sometimes suggests going to bed when it is awake from 22 hours until 5, with nothing urgent", () => {
+    expect(bedtimeAt(22)).toBe(true);
+    expect(bedtimeAt(23)).toBe(true);
+    expect(bedtimeAt(1)).toBe(true);
+    expect(bedtimeAt(4)).toBe(true);
+  });
+
+  it("does not suggest going to bed earlier or later", () => {
+    expect(bedtimeAt(21)).toBe(false);
+    expect(bedtimeAt(5)).toBe(false);
+    expect(bedtimeAt(14)).toBe(false);
+  });
+
+  it("does not suggest going to bed when it asks for something or is sick", () => {
+    expect(bedtimeAt(23, { needs: { hunger: 10 } })).toBe(false);
+    expect(bedtimeAt(23, { mood: "sick" })).toBe(false);
+  });
+});
+
+describe("the bubble inviting to try something new", () => {
+  const invitesWith = (extra: Parameters<typeof stateOf>[0]) =>
+    Array.from({ length: 24 }, (_, round) => chooseBubble(stateOf({ ...extra, round }), null, FIRST)).some((said) =>
+      asStrings(phrases.tryNew).includes(said),
+    );
+  // Every item tried but the ones named.
+  const triedBut = (...keys: ItemKey[]): Discovered =>
+    Object.fromEntries([...FOODS, ...ACTIVITIES].filter((key) => !keys.includes(key)).map((key) => [key, 0]));
+
+  it("sometimes invites when nothing is urgent and the trays have something untried", () => {
+    expect(invitesWith({ discovered: {} })).toBe(true);
+    expect(invitesWith({ discovered: triedBut("ball") })).toBe(true);
+    expect(invitesWith({ discovered: triedBut("pizza"), mood: "sad" })).toBe(true);
+  });
+
+  it("does not invite when every item was tried", () => {
+    expect(invitesWith({ discovered: ALL_TRIED })).toBe(false);
+  });
+
+  it("does not invite when something is urgent, it is sick or it is asleep", () => {
+    expect(invitesWith({ discovered: {}, needs: { fun: 10 } })).toBe(false);
+    expect(invitesWith({ discovered: {}, mood: "sick" })).toBe(false);
+    expect(invitesWith({ discovered: {}, asleep: true })).toBe(false);
+  });
+});
+
+describe("the bubble after a care action failed", () => {
+  const neutral = (extra: Parameters<typeof stateOf>[0]) =>
+    chooseBubble(stateOf({ ...extra, careFailed: true }), null, FIRST);
+
+  it("says something neutral instead of its mood", () => {
+    expect(phrases.careTrouble).toContain(neutral({ mood: "happy" }));
+    expect(phrases.careTrouble).toContain(neutral({ mood: "normal", discovered: {}, hour: 23 }));
+  });
+
+  it("keeps quiet about what it asks for or feels while the failure is there", () => {
+    expect(phrases.careTrouble).toContain(neutral({ needs: { hunger: 10 } }));
+    expect(phrases.careTrouble).toContain(neutral({ mood: "sick" }));
+  });
+
+  it("does not go on about the last outcome", () => {
+    const state = stateOf({ careFailed: true });
+
+    expect(phrases.careTrouble).toContain(chooseBubble(state, took("feed", "pizza", 2), FIRST));
+  });
+
+  it("is neutral in every round, never repeating the previous one", () => {
+    let before: string | null = null;
+    for (let round = 0; round < 8; round += 1) {
+      const said = chooseBubble(stateOf({ careFailed: true, round }), null, FIRST);
+
+      expect(phrases.careTrouble).toContain(said);
+      expect(said).not.toBe(before);
+      before = said;
+    }
+  });
+
+  it("goes back to normal once the failure is gone", () => {
+    expect(chooseBubble(stateOf({ mood: "happy", careFailed: false }), null, FIRST)).toBe(phrases.moods.happy[0]);
+  });
+
+  it("goes on sleeping when it is asleep", () => {
+    expect(phrases.asleep.afternoon).toContain(neutral({ asleep: true }));
+  });
+});
+
+describe("bubbleSituation: what the bubble is about, whichever phrase of it comes up", () => {
+  const about = (state: Parameters<typeof stateOf>[0], last: LastOutcome | null = null) =>
+    bubbleSituation(stateOf(state), last);
+
+  it("stays the same while only the round or the clock moves", () => {
+    for (const mood of ["happy", "normal", "sad"] as const) {
+      expect(about({ mood, round: 5 })).toBe(about({ mood, round: 0 }));
+    }
+    expect(about({ needs: { hunger: 10 }, round: 3 })).toBe(about({ needs: { hunger: 10 }, round: 0 }));
+    expect(about({ asleep: true, round: 2, hour: 3 })).toBe(about({ asleep: true, round: 0, hour: 14 }));
+    expect(about({ mood: "normal", hour: 23 })).toBe(about({ mood: "normal", hour: 14 }));
+    expect(about({ mood: "normal", discovered: {} })).toBe(about({ mood: "normal" }));
+  });
+
+  it("changes when its mood, its sleep, what it asks for or its sickness do", () => {
+    const situations = [
+      about({ mood: "happy" }),
+      about({ mood: "sad" }),
+      about({ asleep: true }),
+      about({ needs: { hunger: 10 } }),
+      about({ needs: { fun: 10 } }),
+      about({ mood: "sick", needs: { hunger: 5 } }),
+      about({ mood: "sick", needs: { fun: 5 } }),
+      about({ careFailed: true }),
+    ];
+
+    expect(new Set(situations).size).toBe(situations.length);
+  });
+
+  it("is each outcome's own, even the same one twice", () => {
+    const first = outcome("pet", { deltas: { affection: 0 } }, NOW);
+    const second = outcome("pet", { deltas: { affection: 0 } }, NOW + 1500);
+
+    expect(bubbleSituation({ ...stateOf({}), now: NOW + 1500 }, second)).not.toBe(bubbleSituation(stateOf({}), first));
+  });
+
+  it("is the failure's while a care action has failed, and the state's again after", () => {
+    expect(about({ careFailed: true })).toBe(about({ careFailed: true, mood: "happy", round: 4 }));
+    expect(about({ careFailed: false })).not.toBe(about({ careFailed: true }));
+  });
+});
+
+describe("spoken: what a screen reader is told", () => {
+  it("tells the first phrase", () => {
+    expect(spoken(null, "mood:happy", "¡Hola!")).toEqual({ situation: "mood:happy", text: "¡Hola!" });
+  });
+
+  it("keeps what it told while the situation is the same, whatever phrase comes up", () => {
+    const told = spoken(null, "mood:happy", "¡Hola!");
+
+    expect(spoken(told, "mood:happy", "¡Qué bien!")).toBe(told);
+  });
+
+  it("tells the new phrase when the situation changes, or comes from a new outcome", () => {
+    const told = spoken(null, "mood:happy", "¡Hola!");
+
+    expect(spoken(told, "asks:hunger", "¡Tengo hambre!")).toEqual({ situation: "asks:hunger", text: "¡Tengo hambre!" });
+    expect(spoken(told, "failure", "Vaya…")).toEqual({ situation: "failure", text: "Vaya…" });
   });
 });
