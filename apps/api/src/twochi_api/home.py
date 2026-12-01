@@ -9,6 +9,7 @@ from twochi_api.catalogue import AffinityByItem
 from twochi_application.home import Home
 from twochi_domain.needs import Need
 from twochi_domain.pet import Mood, NeedReading, PetReading
+from twochi_domain.streak import Today
 
 
 class NeedOut(BaseModel):
@@ -45,9 +46,14 @@ class HomePetOut(PetOut):
 
 class StreakOut(BaseModel):
     """The couple's streak: the days in a row on which both people cared for their
-    pet. Today does not break it while it has not ended."""
+    pet. Today does not break it while it has not ended.
+
+    `best` is the longest streak the couple ever had, and `today` says, from the side
+    of the caller, whether today already counts or who still has to care."""
 
     current: int
+    best: int
+    today: Today
 
 
 class HomeOut(BaseModel):
@@ -63,7 +69,9 @@ class HomeOut(BaseModel):
 
 def home_out(home: Home, *, chat_available: bool) -> HomeOut:
     """Map the use case's result to the response."""
-    streak = StreakOut(current=home.streak.current)
+    streak = StreakOut(
+        current=home.streak.current, best=home.streak.best, today=home.streak.today
+    )
     if home.pet is None:
         return HomeOut(pet=None, streak=streak, chat_available=chat_available)
     pet = pet_out(home.pet)

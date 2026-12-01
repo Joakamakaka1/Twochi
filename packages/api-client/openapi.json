@@ -1591,14 +1591,23 @@
           "current": {
             "type": "integer",
             "title": "Current"
+          },
+          "best": {
+            "type": "integer",
+            "title": "Best"
+          },
+          "today": {
+            "$ref": "#/components/schemas/Today"
           }
         },
         "type": "object",
         "required": [
-          "current"
+          "current",
+          "best",
+          "today"
         ],
         "title": "StreakOut",
-        "description": "The couple's streak: the days in a row on which both people cared for their\npet. Today does not break it while it has not ended."
+        "description": "The couple's streak: the days in a row on which both people cared for their\npet. Today does not break it while it has not ended.\n\n`best` is the longest streak the couple ever had, and `today` says, from the side\nof the caller, whether today already counts or who still has to care."
       },
       "StyleSampleContent": {
         "type": "string",
@@ -1781,6 +1790,17 @@
         ],
         "title": "TastesOut",
         "description": "What the caller rated for the pet that represents them; `pet_id` is null and\n`tastes` empty until the pet is born. What was never rated is neutral."
+      },
+      "Today": {
+        "type": "string",
+        "enum": [
+          "counted",
+          "you_missing",
+          "partner_missing",
+          "both_missing"
+        ],
+        "title": "Today",
+        "description": "Whether today counts for the streak, said from the side of the person looking."
       },
       "TraitAction": {
         "type": "string",
