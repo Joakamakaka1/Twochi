@@ -177,6 +177,9 @@ export const texts = {
     awake: "Está despierta",
     needsTitle: "Necesidades",
     needs: { hunger: "Hambre", energy: "Energía", hygiene: "Higiene", fun: "Diversión", affection: "Cariño" },
+    // After a care action: what it raised, read out once (the «+N» over the stage are drawing).
+    raisedNeed: (need: string, amount: number) => `${need} +${String(amount)}`,
+    raisedNeeds: (list: string) => `Sube: ${list}`,
     // Next to a need under 30: the pet asks for it.
     asksFor: "la pide",
     // Read out with the need the pet asks for most, the one Casa highlights.
