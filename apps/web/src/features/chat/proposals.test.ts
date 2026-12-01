@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 
-import { ApiError, phrases } from "../../shared";
+import { ApiError } from "../../shared";
 import type { CareActionResult } from "../../shared";
-import { outcomePhrase, proposalId, proposalLabel, proposalTaps } from "./proposals";
+import { proposalId, proposalLabel, proposalTaps } from "./proposals";
 import type { Proposal, ProposalTap } from "./proposals";
 
 const tortilla: Proposal = { action: "feed", item_key: "tortilla" };
@@ -104,40 +104,5 @@ describe("tapping a proposed action", () => {
     expect(taps.tap(sleep)).toBeUndefined();
     await first;
     expect(sent).toHaveLength(1);
-  });
-});
-
-describe("what the pet says after a tap", () => {
-  const first = () => 0;
-
-  it("says why it did not, in the words the room uses", () => {
-    const refused = result({ applied: false, rejection: "too_tired", deltas: {} });
-
-    expect(outcomePhrase(refused, ball, first)).toBe(phrases.rejections.too_tired[0]);
-  });
-
-  it("says how it took what it was given, by its affinity", () => {
-    const loved = result({ reaction: { item_key: "tortilla", affinity: 2 } });
-
-    expect(outcomePhrase(loved, tortilla, first)).toBe(phrases.reactions.food[2][0]("Tortilla"));
-  });
-
-  it("takes an activity's reaction from the activities", () => {
-    const hated = result({ reaction: { item_key: "ball", affinity: -2 }, deltas: { fun: 5 } });
-
-    expect(outcomePhrase(hated, ball, first)).toBe(phrases.reactions.activity[-2][0]("Pelota"));
-  });
-
-  it("says a plain thanks for an action without an item", () => {
-    expect(outcomePhrase(result({ deltas: {} }), { action: "pet", item_key: null }, first)).toBe(phrases.applied.pet[0]);
-  });
-
-  it("says going to bed and waking up by the time of day", () => {
-    const done = result({ deltas: {} });
-
-    expect(outcomePhrase(done, sleep, first, new Date(2026, 11, 1, 23))).toBe(phrases.slept.night[0]);
-    expect(outcomePhrase(done, { action: "wake", item_key: null }, first, new Date(2026, 11, 1, 8))).toBe(
-      phrases.woke.morning[0],
-    );
   });
 });

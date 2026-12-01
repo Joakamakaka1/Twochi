@@ -1,4 +1,5 @@
 import { texts } from "../../shared";
+import type { CareAction, CareActionResult } from "../../shared";
 import styles from "./ProposalButtons.module.css";
 import { proposalId, proposalLabel } from "./proposals";
 import type { Proposal, SendCare } from "./proposals";
@@ -6,12 +7,20 @@ import { useProposalTaps } from "./useProposalTaps";
 
 /**
  * The pet's proposed actions as buttons under its answer (ADR 0016): a tap runs the care
- * route Casa's buttons use, under a key of its own, and the pet says how it went. The
- * turn applied nothing: the engine decides on the tap, and it may refuse what it would
- * have accepted when the buttons came.
+ * route Casa's buttons use, under a key of its own, and Casa's pet reacts and says how it
+ * went (`onCare`). The turn applied nothing: the engine decides on the tap, and it may
+ * refuse what it would have accepted when the buttons came.
  */
-export function ProposalButtons({ proposals, send }: { proposals: readonly Proposal[]; send: SendCare }) {
-  const { tapped, busy, tap } = useProposalTaps(send);
+export function ProposalButtons({
+  proposals,
+  send,
+  onCare,
+}: {
+  proposals: readonly Proposal[];
+  send: SendCare;
+  onCare: (action: CareAction, result: CareActionResult) => void;
+}) {
+  const { tapped, busy, tap } = useProposalTaps(send, onCare);
 
   if (proposals.length === 0) return null;
   return (
@@ -22,7 +31,9 @@ export function ProposalButtons({ proposals, send }: { proposals: readonly Propo
         if (now?.state === "answered") {
           return (
             <li key={id} className={styles.said} role="status">
-              {now.said}
+              {now.applied
+                ? texts.chat.proposals.done(proposalLabel(proposal))
+                : texts.chat.proposals.refused(proposalLabel(proposal))}
             </li>
           );
         }

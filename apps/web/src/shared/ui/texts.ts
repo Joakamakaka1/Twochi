@@ -140,6 +140,9 @@ export const texts = {
       bathe: "Bañarle",
       sleep: "A dormir",
       wake: "Despertarle",
+      // What a button says once tapped; the pet's own words come from Casa's bubble.
+      done: (label: string) => `${label}: hecho`,
+      refused: (label: string) => `${label}: ahora no puede ser`,
     },
     // «Eso no lo diría» and «me encanta» on the pet's answers.
     marks: {

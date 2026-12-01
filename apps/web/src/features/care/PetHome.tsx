@@ -37,6 +37,8 @@ export interface ChatSlotProps {
   opener: HTMLElement | null;
   /** Each turn of the pet: Casa plays its clip. */
   onTurn: (turn: Turn) => void;
+  /** Each care the chat's buttons ran, applied or refused: Casa reacts as to a tap in a room. */
+  onCare: (action: CareAction, result: CareActionResult) => void;
   onClose: () => void;
 }
 
@@ -131,8 +133,9 @@ export function PetHome({
         {/* Keyed by the outcome, so healing twice celebrates twice. */}
         {healing && last !== null && <Celebration key={last.at} />}
         <CareDeltas care={cared} />
-        {/* While the chat is open, its answers take the bubble's place. */}
-        {talking === null && <PetBubble text={bubble} id={bubbleKey(last, now.getTime())} situation={bubbleSituation(bubbleState, last)} />}
+        {/* While the chat is open, its answers take the bubble's place, except for what a care
+            from its buttons just gave. */}
+        {(talking === null || bubbleKey(last, now.getTime()) !== "state") && <PetBubble text={bubble} id={bubbleKey(last, now.getTime())} situation={bubbleSituation(bubbleState, last)} />}
         {chat !== undefined && (
           <button
             type="button"
@@ -212,6 +215,7 @@ export function PetHome({
           petName: pet.name,
           opener: talking,
           onTurn,
+          onCare: onOutcome,
           onClose: () => {
             setTalking(null);
           },

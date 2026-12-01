@@ -7,7 +7,7 @@ import type { Proposal } from "./proposals";
 const send = () => Promise.reject(new Error("not tapped"));
 
 const markup = (proposals: readonly Proposal[]) =>
-  renderToStaticMarkup(<ProposalButtons proposals={proposals} send={send} />);
+  renderToStaticMarkup(<ProposalButtons proposals={proposals} send={send} onCare={() => undefined} />);
 
 describe("the pet's proposed actions under its answer", () => {
   it("shows one button for each, named as the pet asks", () => {
