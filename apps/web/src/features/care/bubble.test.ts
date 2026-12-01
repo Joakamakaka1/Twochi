@@ -51,8 +51,12 @@ function outcome(
 
 const refused = (rejection: Rejection, asleep = false) =>
   outcome("feed", { applied: false, rejection, pet: { ...stateOf({}).pet, asleep } });
+// What it was given raised its need, as the engine does unless it was already full.
 const took = (action: "feed" | "play", item_key: ItemKey, affinity: Affinity) =>
-  outcome(action, { reaction: { item_key, affinity } });
+  outcome(action, {
+    deltas: action === "feed" ? { hunger: 30 } : { fun: 25, energy: -8 },
+    reaction: { item_key, affinity },
+  });
 
 describe("the bubble at rest", () => {
   it("says something of its mood when nothing is urgent", () => {
@@ -234,7 +238,11 @@ describe("the bubble after a care action", () => {
   });
 
   it("says how it took what it was given, even when that left it sick", () => {
-    const fellSick = outcome("play", { reaction: { item_key: "ball", affinity: 2 }, sickness: "fell_sick" });
+    const fellSick = outcome("play", {
+      deltas: { fun: 40, energy: -8 },
+      reaction: { item_key: "ball", affinity: 2 },
+      sickness: "fell_sick",
+    });
 
     expect(chooseBubble(stateOf({ mood: "sick" }), fellSick, FIRST)).toBe(phrases.reactions.activity[2][0]("Pelota"));
   });

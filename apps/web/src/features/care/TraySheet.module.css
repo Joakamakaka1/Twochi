@@ -102,6 +102,14 @@
   line-height: 1;
 }
 
+/* What was never given says so in words, under the name: the pet's taste stays hidden. */
+.untried {
+  color: var(--color-ink-soft);
+  font-size: var(--text-sm);
+  font-style: italic;
+  line-height: 1.2;
+}
+
 @keyframes rise {
   from {
     transform: translateY(100%);

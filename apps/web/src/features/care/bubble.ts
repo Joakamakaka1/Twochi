@@ -65,13 +65,41 @@ function pick<T>(list: readonly [T, ...T[]], random: () => number): T {
   return list[index] ?? list[0];
 }
 
-function outcomePhrase(outcome: LastOutcome, random: () => number): string {
+// Below this energy the pet cannot play. The engine's number (MIN_PLAY_ENERGY): the API
+// does not send it, and a hint that sends the pet to play it cannot do would be a loop.
+const MIN_PLAY_ENERGY = 10;
+
+// The need each of these care actions raises: what a reply of «lleno» is about.
+const RAISES = { feed: "hunger", play: "fun", bathe: "hygiene" } as const satisfies Partial<Record<CareAction, Need>>;
+
+/**
+ * The need the bubble hints at for `need`: the same, except fun when there is no energy
+ * to play, as sleeping is what lets it play again.
+ */
+function hintFor(need: Need, bars: readonly NeedBar[]): Need {
+  const energy = bars.find((bar) => bar.need === "energy");
+  return need === "fun" && energy !== undefined && energy.value < MIN_PLAY_ENERGY ? "energy" : need;
+}
+
+// Whether the state's bubble asks for affection: sick, when it is what it lacks most, and
+// otherwise when it is under 30 (the same threshold as every request).
+function asksForAffection({ pet, bars }: BubbleState): boolean {
+  if (pet.mood === "sick") return lowestNeed(bars) === "affection";
+  return bars.some((bar) => bar.need === "affection" && bar.asks);
+}
+
+function outcomePhrase(outcome: LastOutcome, state: BubbleState, random: () => number): string {
   if (outcome.action === "tickle") return pick(phrases.tickles, random);
   const { action, result } = outcome;
   if (result.sickness === "healed") return pick(phrases.healed, random);
   // Touched or petted asleep, it grumbles and goes on sleeping.
   if (action === "pet" && result.rejection === "asleep") return pick(phrases.grumble, random);
   if (result.rejection !== null) return pick(phrases.rejections[result.rejection], random);
+  // The action was applied but raised nothing, as the API's deltas say: the need was
+  // already full, and it says so instead of reacting to what it was given.
+  if ((action === "feed" || action === "play" || action === "bathe") && (result.deltas[RAISES[action]] ?? 0) <= 0) {
+    return pick(phrases.full[action], random);
+  }
   // What it was given goes before falling sick: the sick look already shows, and the
   // sick bubble comes once this one is over.
   if (result.reaction !== null) {
@@ -81,7 +109,10 @@ function outcomePhrase(outcome: LastOutcome, random: () => number): string {
   }
   if (result.sickness === "fell_sick") return pick(phrases.fellSick, random);
   // The API's deltas say whether the petting raised the affection; the engine decides.
-  if (action === "pet" && (result.deltas.affection ?? 0) <= 0) return pick(phrases.enough, random);
+  // When it did not and the pet still lacks affection, it is the hour's limit: later.
+  if (action === "pet" && (result.deltas.affection ?? 0) <= 0) {
+    return pick(asksForAffection(state) ? phrases.petLater : phrases.enough, random);
+  }
   return pick(phrases.applied[action], random);
 }
 
@@ -89,11 +120,12 @@ function moodPhrase(mood: Exclude<Mood, "sick">, random: () => number): string {
   return pick(phrases.moods[mood], random);
 }
 
-function statePhrase({ pet, bars }: BubbleState, random: () => number): string {
+function statePhrase(state: BubbleState, random: () => number): string {
+  const { pet, bars } = state;
   if (pet.asleep) return pick(phrases.asleep, random);
-  if (pet.mood === "sick") return pick(phrases.sick[lowestNeed(bars)], random);
+  if (pet.mood === "sick") return pick(phrases.sick[hintFor(lowestNeed(bars), bars)], random);
   const urgent: Need | null = mostUrgent(bars);
-  if (urgent !== null) return pick(phrases.asks[urgent], random);
+  if (urgent !== null) return pick(phrases.asks[hintFor(urgent, bars)], random);
   return moodPhrase(pet.mood, random);
 }
 
@@ -104,5 +136,5 @@ function statePhrase({ pet, bars }: BubbleState, random: () => number): string {
  */
 export function chooseBubble(state: BubbleState, last: LastOutcome | null, random: () => number): string {
   const outcome = currentOutcome(last, state.now);
-  return outcome !== null ? outcomePhrase(outcome, random) : statePhrase(state, random);
+  return outcome !== null ? outcomePhrase(outcome, state, random) : statePhrase(state, random);
 }
