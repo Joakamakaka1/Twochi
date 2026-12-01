@@ -43,13 +43,14 @@ export function ChatSheet({ petId, petName, opener, onTurn, onClose }: ChatSheet
   const countId = useId();
   const [text, setText] = useState("");
   // The notes being written under the pet's answers: while there is one the sheet grows.
-  const [notes, setNotes] = useState(0);
+  const [openNotes, setOpenNotes] = useState(0);
   const onWriting = useCallback((writing: boolean) => {
-    setNotes((open) => open + (writing ? 1 : -1));
+    setOpenNotes((open) => open + (writing ? 1 : -1));
   }, []);
   // Enlarged by the person with the handle, or by a note being written.
   const [tall, setTall] = useState(false);
-  const box = useSheetBox(tall || notes > 0);
+  const enlarged = tall || openNotes > 0;
+  const box = useSheetBox(enlarged);
   const chat = useChat(petId, onTurn);
   const max = chat.maxLength;
   const draft = max === null ? null : draftOf(text, max);
@@ -63,7 +64,7 @@ export function ChatSheet({ petId, petName, opener, onTurn, onClose }: ChatSheet
       // The focus starts on the heading, not on the field: on a phone, focusing the field
       // raises the keyboard over the history before the person means to write. The heading
       // is named by the dialog and read first by a screen reader; the field is a tap or a
-      // Tab away. showModal would focus its first button, Cerrar.
+      // Tab away. showModal would focus the first button, the handle.
       heading.current?.focus();
     }
     return () => {
@@ -135,7 +136,7 @@ export function ChatSheet({ petId, petName, opener, onTurn, onClose }: ChatSheet
           type="button"
           className={styles.grabber}
           aria-label={texts.chat.expand}
-          aria-expanded={tall}
+          aria-expanded={enlarged}
           onClick={() => {
             setTall((open) => !open);
           }}

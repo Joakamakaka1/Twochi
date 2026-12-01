@@ -6,14 +6,18 @@ import type { SheetBox, VisibleViewport } from "./sheetBox";
 function read(): VisibleViewport {
   const visual = window.visualViewport;
   const width = visual?.width ?? window.innerWidth;
+  // iOS Safari before 16.4 has no screen.orientation.
+  const orientation = window.screen.orientation as ScreenOrientation | undefined;
+  const layoutHeight = document.documentElement.clientHeight;
   return {
     width,
     height: visual?.height ?? window.innerHeight,
-    layoutHeight: window.innerHeight,
+    // The layout viewport, which pinching to zoom does not shrink as it does innerHeight on iOS.
+    layoutHeight,
     offsetTop: visual?.offsetTop ?? 0,
     // The device's own orientation, so a keyboard that shrinks a portrait phone's window
     // below its width does not turn it on its side.
-    landscape: window.screen.orientation.type.startsWith("landscape") && width > window.innerHeight,
+    landscape: (orientation?.type.startsWith("landscape") ?? true) && width > layoutHeight,
   };
 }
 
