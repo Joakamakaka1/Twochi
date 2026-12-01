@@ -364,10 +364,8 @@ describe("careTaps", () => {
   });
 });
 
-// Casa as the API reads it, with the couple's streak as the engine says it at that moment.
 const casa = (streak: Home["streak"]): Home => ({ pet: { ...BRU, discovered: { sushi: 2 } }, streak, chat_available: true });
 
-// The streak badge as Casa draws it from the cache.
 function badgeOf(queryClient: QueryClient): string {
   const home = queryClient.getQueryData<Home>(HOME_KEY);
   if (home === undefined) throw new Error("no Casa in the cache");
@@ -440,6 +438,27 @@ describe("the streak badge after a care action", () => {
 
     expect(sent).toHaveLength(1);
     expect(badgeOf(queryClient)).toBe(before);
+  });
+
+  it("still reads Casa again when a second care, refused, cut short the read the first one began", async () => {
+    const slowRead = lateAnswer();
+    const { api, sent } = apiAnswering(
+      () => Response.json(applied),
+      slowRead.answer,
+      () => Response.json(tooTired),
+      () => Response.json(casa({ ...youMissing, today: "partner_missing" })),
+    );
+    const { queryClient, observer } = careWithCasaOnScreen(api, youMissing);
+    await observer.mutate(careTap("feed"));
+    await vi.waitFor(() => {
+      expect(sent).toHaveLength(2);
+    });
+
+    await observer.mutate(careTap("play"));
+
+    await vi.waitFor(() => {
+      expect(badgeOf(queryClient)).toContain("A tu pareja le falta cuidar hoy");
+    });
   });
 
   it("does not read Casa of a person who left while the care was in flight", async () => {
