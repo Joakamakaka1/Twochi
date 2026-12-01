@@ -81,7 +81,15 @@ export function ChatSheet({ petId, petName, opener, onTurn, onClose }: ChatSheet
   useLayoutEffect(() => {
     const list = log.current;
     if (list === null) return;
-    const after = { firstKey, lastKey, scrollHeight: list.scrollHeight };
+    const lastLine = list.lastElementChild;
+    const last =
+      lastLine instanceof HTMLElement
+        ? {
+            top: lastLine.getBoundingClientRect().top - list.getBoundingClientRect().top + list.scrollTop,
+            height: lastLine.offsetHeight,
+          }
+        : undefined;
+    const after = { firstKey, lastKey, scrollHeight: list.scrollHeight, clientHeight: list.clientHeight, last };
     const before = seen.current === null ? null : { ...seen.current, scrollTop: list.scrollTop };
     seen.current = after;
     if (firstKey === null) return;

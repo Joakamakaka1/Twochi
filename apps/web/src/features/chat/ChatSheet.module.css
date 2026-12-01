@@ -147,6 +147,8 @@
 
 .line[data-from="pet"] {
   align-self: flex-start;
+  /* Wider than yours, so its marks fit in one row on a 320 px phone. */
+  max-width: 92%;
   background: var(--color-secondary);
 }
 

@@ -10,12 +10,14 @@
   gap: var(--space-2);
 }
 
+/* Slim enough for the two marks to sit in one row of a 320 px phone's bubble, each still
+   a target of 32 px (WCAG 2.5.8 asks 24). */
 .verdict,
 .cancel {
   --button-fill: var(--color-quiet);
   --button-edge: var(--color-quiet-edge);
-  min-height: var(--tap-size-small);
-  padding: var(--space-1) var(--space-3);
+  min-height: var(--space-6);
+  padding: var(--space-1) var(--space-2);
   font-size: var(--text-sm);
 }
 
