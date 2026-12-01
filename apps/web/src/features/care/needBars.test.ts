@@ -96,3 +96,23 @@ describe("mostUrgent", () => {
     expect(urgentAt({ hunger: 50, energy: 10, hygiene: 80, fun: 10, affection: 10 })).toBe("energy");
   });
 });
+
+describe("the energy of a pet asleep", () => {
+  const asleepWith = (asleep: boolean) => ({
+    ...petWith({ hunger: [10, 0], energy: [10, 0], hygiene: [10, 0], fun: [80, 0], affection: [80, 0] }),
+    asleep,
+  });
+  const asking = (pet: Pet) =>
+    needBars(pet, at(READ_AT))
+      .filter((bar) => bar.asks)
+      .map((bar) => bar.need);
+
+  it("does not ask for rest while it sleeps: the energy is rising", () => {
+    expect(asking(asleepWith(true))).toEqual(["hunger", "hygiene"]);
+    expect(mostUrgent(needBars(asleepWith(true), at(READ_AT)))).toBe("hunger");
+  });
+
+  it("asks for rest while it is awake", () => {
+    expect(asking(asleepWith(false))).toEqual(["hunger", "energy", "hygiene"]);
+  });
+});
