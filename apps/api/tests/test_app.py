@@ -279,7 +279,11 @@ async def test_home_has_no_pet_until_both_people_arrive(
     response = home(game, token_of(couple, couple.bruno))
 
     assert response.status_code == 200
-    assert response.json() == {"pet": None, "chat_available": False}
+    assert response.json() == {
+        "pet": None,
+        "streak": {"current": 0},
+        "chat_available": False,
+    }
 
 
 def test_home_needs_a_token(game: TestClient) -> None:
@@ -326,7 +330,11 @@ async def test_home_never_shows_another_couples_pet(
     response = home(game, forged_mix)
 
     assert response.status_code == 200
-    assert response.json() == {"pet": None, "chat_available": False}
+    assert response.json() == {
+        "pet": None,
+        "streak": {"current": 0},
+        "chat_available": False,
+    }
 
 
 def collections_of(paths: Iterable[str]) -> set[str]:
@@ -2104,3 +2112,150 @@ def test_the_history_contract_names_the_routes_the_verdicts_and_the_mark() -> No
         "verdict",
         "note",
     }
+
+
+# The streak in Casa: the days in a row on which both people cared. NOW is noon UTC on
+# the 22nd, 13:00 in Madrid, the zone of every couple the tests create.
+
+
+async def cared(
+    couples: Couples,
+    couple: TestCouple,
+    person: uuid.UUID,
+    days_ago: int,
+    *,
+    source: str = "ui",
+    action: str = "feed",
+) -> None:
+    """One event written as the admin, at noon UTC `days_ago` days before NOW."""
+    pet = couple.pet_of_alice if person == couple.bruno else couple.pet_of_bruno
+    await couples.admin.execute(
+        "insert into app.pet_events (couple_id, pet_id, actor_user_id, source, action,"
+        " rules_version, idempotency_key, created_at)"
+        " values ($1, $2, $3, $4, $5, 'test', $6, $7)",
+        couple.id,
+        pet.id,
+        person,
+        source,
+        action,
+        str(uuid.uuid4()),
+        NOW - timedelta(days=days_ago),
+    )
+
+
+def streak_of(client: TestClient, auth: str) -> int:
+    response = home(client, auth)
+    assert response.status_code == 200
+    streak: int = response.json()["streak"]["current"]
+    return streak
+
+
+@pytest.mark.anyio
+async def test_home_counts_the_days_in_which_both_people_cared(
+    couples: Couples, game: TestClient
+) -> None:
+    couple = await couples.create(updated_at=NOW)
+    for days_ago in (1, 2, 3):
+        await cared(couples, couple, couple.bruno, days_ago)
+        await cared(couples, couple, couple.alice, days_ago)
+
+    assert streak_of(game, token_of(couple, couple.bruno)) == 3
+    # The same couple streak for each of them.
+    assert streak_of(game, token_of(couple, couple.alice)) == 3
+
+
+@pytest.mark.anyio
+async def test_home_adds_today_when_both_have_cared_through_the_app(
+    couples: Couples, game: TestClient
+) -> None:
+    couple = await couples.create(needs_of_alices_pet={Need.HUNGER: 20}, updated_at=NOW)
+    await cared(couples, couple, couple.bruno, 1)
+    await cared(couples, couple, couple.alice, 1)
+    bruno = token_of(couple, couple.bruno)
+    alice = token_of(couple, couple.alice)
+
+    care(game, bruno, couple.pet_of_alice.id, feed("tap-bruno"))
+    assert streak_of(game, bruno) == 1
+
+    care(game, alice, couple.pet_of_bruno.id, feed("tap-alice"))
+    assert streak_of(game, bruno) == 2
+
+
+@pytest.mark.anyio
+async def test_home_starts_at_zero_without_cares(
+    couples: Couples, game: TestClient
+) -> None:
+    couple = await couples.create(updated_at=NOW)
+
+    assert streak_of(game, token_of(couple, couple.bruno)) == 0
+
+
+@pytest.mark.anyio
+async def test_home_has_a_zero_streak_before_both_people_arrive(
+    couples: Couples, game: TestClient
+) -> None:
+    couple = await couples.create(with_pets=False)
+
+    response = home(game, token_of(couple, couple.bruno))
+
+    assert response.json()["streak"] == {"current": 0}
+
+
+@pytest.mark.anyio
+async def test_a_refused_care_action_does_not_count(
+    couples: Couples, game: TestClient
+) -> None:
+    couple = await couples.create(updated_at=NOW)
+    await cared(couples, couple, couple.bruno, 0)
+    # Alice is the person her own pet represents: the engine refuses her and writes no
+    # event, so today has only Bruno.
+    refused = care(
+        game, token_of(couple, couple.alice), couple.pet_of_alice.id, feed("tap-1")
+    )
+
+    assert refused.json()["rejection"] == "not_caretaker"
+    assert streak_of(game, token_of(couple, couple.bruno)) == 0
+
+
+@pytest.mark.anyio
+async def test_what_the_system_does_does_not_count(
+    couples: Couples, game: TestClient
+) -> None:
+    couple = await couples.create(updated_at=NOW)
+    await cared(couples, couple, couple.bruno, 1)
+    await cared(couples, couple, couple.alice, 1, source="system")
+    await cared(couples, couple, couple.alice, 2, action="fell_sick", source="system")
+    # Not even from the interface does an event that is not a care action count.
+    await cared(couples, couple, couple.alice, 1, action="birth")
+
+    assert streak_of(game, token_of(couple, couple.bruno)) == 0
+
+
+@pytest.mark.anyio
+async def test_a_care_from_the_chat_counts_as_one_from_the_interface(
+    couples: Couples, game: TestClient
+) -> None:
+    couple = await couples.create(updated_at=NOW)
+    await cared(couples, couple, couple.bruno, 1)
+    await cared(couples, couple, couple.alice, 1, source="chat")
+
+    assert streak_of(game, token_of(couple, couple.bruno)) == 1
+
+
+@pytest.mark.anyio
+async def test_the_streak_of_another_couple_neither_counts_nor_shows(
+    couples: Couples, game: TestClient
+) -> None:
+    ours = await couples.create(updated_at=NOW)
+    theirs = await couples.create(updated_at=NOW)
+    for days_ago in (1, 2, 3, 4):
+        await cared(couples, theirs, theirs.bruno, days_ago)
+        await cared(couples, theirs, theirs.alice, days_ago)
+    await cared(couples, ours, ours.bruno, 1)
+    await cared(couples, ours, ours.alice, 1)
+
+    assert streak_of(game, token_of(ours, ours.bruno)) == 1
+    assert streak_of(game, token_of(theirs, theirs.bruno)) == 4
+    # Our caretaker's id with the other couple's claim sees neither couple's streak.
+    forged_mix = token(sub=str(ours.bruno), couple_id=str(theirs.id))
+    assert streak_of(game, forged_mix) == 0

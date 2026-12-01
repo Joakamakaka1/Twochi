@@ -15,6 +15,7 @@ from twochi_domain.chat import ChatMode
 from twochi_domain.errors import TwochiError
 from twochi_domain.ids import (
     ConversationId,
+    CoupleId,
     PersonaVersionId,
     PetId,
     StyleSampleId,
@@ -51,6 +52,11 @@ class PetRepository(Protocol):
 
     async def representing(self, user_id: UserId) -> PetId | None:
         """The pet that represents this person, or None if not born yet or hidden."""
+        ...
+
+    async def timezone_of(self, couple_id: CoupleId) -> str:
+        """The IANA time zone of the couple. Its pet is visible to the actor, so the
+        couple is too."""
         ...
 
     async def people(self, pet_id: PetId) -> PetPeople | None:
@@ -423,6 +429,14 @@ class PetEventRepository(Protocol):
     async def last_reactions(self, pet_id: PetId) -> Mapping[ItemKey, Affinity]:
         """The affinity seen the last time each item was given to the pet, skipping
         items the catalogue no longer holds."""
+        ...
+
+    async def care_instants(
+        self, couple_id: CoupleId
+    ) -> Mapping[UserId, Sequence[datetime]]:
+        """When each person of the couple cared for their pet: the care actions
+        applied from the interface or the chat. Neither a refusal, which leaves no
+        event, nor what the system does counts. A person who never cared is absent."""
         ...
 
 

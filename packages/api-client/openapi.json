@@ -1305,6 +1305,9 @@
               }
             ]
           },
+          "streak": {
+            "$ref": "#/components/schemas/StreakOut"
+          },
           "chat_available": {
             "type": "boolean",
             "title": "Chat Available",
@@ -1313,10 +1316,11 @@
         },
         "type": "object",
         "required": [
-          "pet"
+          "pet",
+          "streak"
         ],
         "title": "HomeOut",
-        "description": "The pet the caller cares for, or null until both people have arrived."
+        "description": "The pet the caller cares for, or null until both people have arrived, and the\ncouple's streak, zero until they have cared."
       },
       "HomePetOut": {
         "properties": {
@@ -1941,6 +1945,20 @@
         ],
         "title": "SicknessChange",
         "description": "An action that left the pet sick, or healed it; the event keeps it."
+      },
+      "StreakOut": {
+        "properties": {
+          "current": {
+            "type": "integer",
+            "title": "Current"
+          }
+        },
+        "type": "object",
+        "required": [
+          "current"
+        ],
+        "title": "StreakOut",
+        "description": "The couple's streak: the days in a row on which both people cared for their\npet. Today does not break it while it has not ended."
       },
       "StyleSampleContent": {
         "type": "string",

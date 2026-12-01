@@ -1,0 +1,11 @@
+.badge {
+  padding: var(--space-1) var(--space-3);
+  border-radius: var(--radius-pill);
+  background: var(--color-quiet);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-strong);
+}
+
+.badge[data-started] {
+  background: var(--color-highlight);
+}

@@ -13,6 +13,7 @@ import styles from "./PetHome.module.css";
 import { roomBackdrop } from "./roomBackdrop";
 import { ROOMS } from "./rooms";
 import type { Room } from "./rooms";
+import { StreakBadge } from "./StreakBadge";
 import { opensTray } from "./tray";
 import type { TrayAction } from "./tray";
 import { TraySheet } from "./TraySheet";
@@ -42,7 +43,15 @@ export type ChatSlot = (props: ChatSlotProps) => ReactNode;
 
 // Casa with a pet, upright for the phone: its name, mood and needs on top; the room's
 // backdrop, the pet and its bubble in the middle; the room's care above the room bar.
-export function PetHome({ pet, chat }: { pet: NonNullable<Home["pet"]>; chat?: ChatSlot | undefined }) {
+export function PetHome({
+  pet,
+  streak,
+  chat,
+}: {
+  pet: NonNullable<Home["pet"]>;
+  streak: Home["streak"];
+  chat?: ChatSlot | undefined;
+}) {
   const [room, setRoom] = useState<Room>("kitchen");
   // Feeding and playing first open a tray to choose what to give; the button that opened
   // it gets the focus back when it goes.
@@ -95,6 +104,7 @@ export function PetHome({ pet, chat }: { pet: NonNullable<Home["pet"]>; chat?: C
           <span className={styles.chip} data-asleep={pet.asleep || undefined}>
             {pet.asleep ? texts.care.asleep : texts.care.awake}
           </span>
+          <StreakBadge streak={streak} />
         </p>
       </header>
 

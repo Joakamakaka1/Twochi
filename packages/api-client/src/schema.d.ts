@@ -377,10 +377,12 @@ export interface components {
         };
         /**
          * HomeOut
-         * @description The pet the caller cares for, or null until both people have arrived.
+         * @description The pet the caller cares for, or null until both people have arrived, and the
+         *     couple's streak, zero until they have cared.
          */
         HomeOut: {
             pet: components["schemas"]["HomePetOut"] | null;
+            streak: components["schemas"]["StreakOut"];
             /**
              * Chat Available
              * @default false
@@ -631,6 +633,15 @@ export interface components {
          * @enum {string}
          */
         SicknessChange: "fell_sick" | "healed";
+        /**
+         * StreakOut
+         * @description The couple's streak: the days in a row on which both people cared for their
+         *     pet. Today does not break it while it has not ended.
+         */
+        StreakOut: {
+            /** Current */
+            current: number;
+        };
         StyleSampleContent: string;
         /**
          * StyleSampleIn
