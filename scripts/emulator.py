@@ -15,6 +15,7 @@ Usage:
 """
 
 import argparse
+import json
 import os
 import shutil
 import ssl
@@ -42,13 +43,9 @@ JOBS_QUEUE_NAME = "twochi-worker"
 # A job gets this long before the queue shows it again: the longest a job may run.
 JOBS_VISIBILITY_TIMEOUT = 60
 
-# What could sign requests with a real account: never inherited by what runs here.
-_REAL_CREDENTIALS = (
-    "AWS_ACCESS_KEY_ID",
-    "AWS_SECRET_ACCESS_KEY",
-    "AWS_SESSION_TOKEN",
-    "AWS_PROFILE",
-)
+# A job is tried this many times before the queue sets it aside, as the cloud's will.
+JOBS_MAX_RECEIVES = 3
+JOBS_DEAD_LETTER_NAME = "twochi-worker-dead"
 _HEALTH_ATTEMPTS = 60
 
 
@@ -182,20 +179,35 @@ def _wait_until_ready(port: int, home: Path) -> None:
     )
 
 
-def _environment(port: int, home: Path) -> dict[str, str]:
-    inherited = {k: v for k, v in os.environ.items() if k not in _REAL_CREDENTIALS}
-    return {**inherited, **aws_environment(port, home)}
+def clean_environment(base: Mapping[str, str], port: int, home: Path) -> dict[str, str]:
+    """`base` with the emulator's variables and nothing else of AWS's: any other `AWS_`
+    variable (keys, a profile, a role, another endpoint) could send what runs here to a
+    real account."""
+    kept = {k: v for k, v in base.items() if not k.upper().startswith("AWS_")}
+    return {**kept, **aws_environment(port, home)}
 
 
 def _create_jobs_queue(port: int, home: Path) -> None:
-    """The worker's queue; in the cloud, Terraform makes it. Making it twice changes
-    nothing."""
-    os.environ.update(_environment(port, home))
+    """The worker's queue and the one that keeps the jobs it gave up on; in the cloud,
+    Terraform makes them. Making them twice changes nothing."""
+    cleaned = clean_environment(os.environ, port, home)
+    os.environ.clear()
+    os.environ.update(cleaned)
     from twochi_messaging.sqs import sqs_client
 
-    sqs_client().create_queue(
+    client = sqs_client()
+    dead_url = client.create_queue(QueueName=JOBS_DEAD_LETTER_NAME)["QueueUrl"]
+    dead = client.get_queue_attributes(QueueUrl=dead_url, AttributeNames=["QueueArn"])[
+        "Attributes"
+    ]["QueueArn"]
+    client.create_queue(
         QueueName=JOBS_QUEUE_NAME,
-        Attributes={"VisibilityTimeout": str(JOBS_VISIBILITY_TIMEOUT)},
+        Attributes={
+            "VisibilityTimeout": str(JOBS_VISIBILITY_TIMEOUT),
+            "RedrivePolicy": json.dumps(
+                {"deadLetterTargetArn": dead, "maxReceiveCount": JOBS_MAX_RECEIVES}
+            ),
+        },
     )
 
 
@@ -234,7 +246,7 @@ def down(port: int) -> None:
 
 def run_with(command: Sequence[str], checkout: Path = ROOT) -> int:
     """Run `command` with an SDK pointed at this checkout's emulator."""
-    environment: Mapping[str, str] = _environment(emulator_port(checkout), Path.home())
+    environment = clean_environment(os.environ, emulator_port(checkout), Path.home())
     executable = shutil.which(command[0])
     if executable is None:
         raise EmulatorError(f"`{command[0]}` is not on PATH.")

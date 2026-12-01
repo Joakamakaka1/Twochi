@@ -17,7 +17,7 @@ from pathlib import Path
 from uuid import uuid4
 
 import pytest
-from emulator import aws_environment, emulator_port
+from emulator import clean_environment, emulator_port
 from migration_drift import migration_drift
 from slot import require_own_config
 
@@ -272,8 +272,13 @@ def queue(monkeypatch: pytest.MonkeyPatch) -> Iterator[TestQueue]:
     """A queue in the emulator `just up` starts, as the worker's own, with its messages
     hidden for one second once read. Each test gets its own: nothing to clean up."""
     port = emulator_port(_CHECKOUT)
-    for name, value in aws_environment(port, Path.home()).items():
-        monkeypatch.setenv(name, value)
+    cleaned = clean_environment(os.environ, port, Path.home())
+    # Nothing of AWS's but the emulator's, so no real account can sign these requests.
+    for name in [name for name in os.environ if name.upper().startswith("AWS_")]:
+        monkeypatch.delenv(name)
+    for name, value in cleaned.items():
+        if name.upper().startswith("AWS_") or name == "TWOCHI_JOBS_QUEUE_URL":
+            monkeypatch.setenv(name, value)
     client = sqs_client()
     try:
         url = client.create_queue(

@@ -31,6 +31,8 @@ class SqsClient(Protocol):
 
     def delete_queue(self, **kwargs: Any) -> dict[str, Any]: ...
 
+    def get_queue_attributes(self, **kwargs: Any) -> dict[str, Any]: ...
+
 
 def sqs_client(
     *, endpoint_url: str | None = None, read_timeout: float = 2.0

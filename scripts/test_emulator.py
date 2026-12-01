@@ -8,6 +8,7 @@ from emulator import (
     CONTAINER_PREFIX,
     DEFAULT_PORT,
     aws_environment,
+    clean_environment,
     container_name,
     docker_run_command,
     emulator_port,
@@ -93,3 +94,24 @@ def test_on_windows_the_files_are_shared_with_the_containers_home() -> None:
     mount = command[command.index("-v") + 1]
     assert mount.endswith(":/home/emulator/.aws/emulator")
     assert ".aws" in mount
+
+
+def test_nothing_of_a_real_aws_account_survives_in_the_environment() -> None:
+    inherited = {
+        "PATH": "/bin",
+        "ANTHROPIC_API_KEY": "k",
+        "AWS_ACCESS_KEY_ID": "AKIA",
+        "AWS_SESSION_TOKEN": "t",
+        "AWS_DEFAULT_PROFILE": "work",
+        "AWS_ROLE_ARN": "arn:aws:iam::1:role/x",
+        "AWS_ENDPOINT_URL_SQS": "https://sqs.eu-west-1.amazonaws.com",
+        "aws_web_identity_token_file": "token-file",
+    }
+
+    environment = clean_environment(inherited, 9297, HOME)
+
+    assert environment["PATH"] == "/bin"
+    assert environment["ANTHROPIC_API_KEY"] == "k"
+    assert environment["AWS_ENDPOINT_URL"] == "https://127.0.0.1:9297"
+    survivors = {name for name in environment if name.upper().startswith("AWS_")}
+    assert survivors == set(aws_environment(9297, HOME)) - {"TWOCHI_JOBS_QUEUE_URL"}

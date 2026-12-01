@@ -9,7 +9,7 @@ import tomllib
 from collections.abc import Mapping
 from pathlib import Path
 
-from emulator import aws_environment, emulator_port
+from emulator import clean_environment, emulator_port
 
 ROOT = Path(__file__).resolve().parent.parent
 # The seed's dev password for twochi_worker: only local Postgres has it.
@@ -24,8 +24,7 @@ def worker_environment(
     gives, without TLS, which local Postgres does not serve."""
     port = tomllib.loads(config)["db"]["port"]
     return {
-        **base,
-        **aws_environment(emulator_port(checkout), home),
+        **clean_environment(base, emulator_port(checkout), home),
         "TWOCHI_DATABASE_URL": f"postgresql://{_LOCAL_LOGIN}@127.0.0.1:{port}/postgres",
         "TWOCHI_DATABASE_REQUIRE_TLS": "false",
     }
