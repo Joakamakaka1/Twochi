@@ -479,6 +479,101 @@ def test_a_favourite_stops_at_one_hundred() -> None:
     assert outcome.deltas == {Need.HUNGER: 10, Need.AFFECTION: 5}
 
 
+# Seconds are enough: needs fall all the time, so a «full» need is always a hair under
+# 100 by the next tap, and that hair must not pay affection (TWO-119).
+FOUR_SECONDS = timedelta(seconds=4)
+
+
+@pytest.mark.parametrize(
+    ("action", "need"),
+    [(CareAction.FEED, Need.HUNGER), (CareAction.PLAY, Need.FUN)],
+)
+@pytest.mark.parametrize("affinity", [Affinity.LIKES, Affinity.LOVES])
+def test_a_favourite_given_four_seconds_after_filling_the_need_gives_no_affection(
+    action: CareAction, need: Need, affinity: Affinity
+) -> None:
+    filled = pet(values={need: 100, Need.AFFECTION: 50})
+
+    outcome = apply(filled, action, affinity=affinity, now=T0 + FOUR_SECONDS)
+
+    assert Need.AFFECTION not in outcome.deltas
+    assert 0 < outcome.deltas[need] < 0.01
+
+
+@pytest.mark.parametrize(
+    ("action", "need"),
+    [(CareAction.FEED, Need.HUNGER), (CareAction.PLAY, Need.FUN)],
+)
+def test_five_favourites_four_seconds_apart_never_raise_the_affection(
+    action: CareAction, need: Need
+) -> None:
+    subject = pet(values={need: 100, Need.AFFECTION: 40})
+    now = T0
+    for _ in range(5):
+        now += FOUR_SECONDS
+        subject = apply(subject, action, affinity=Affinity.LOVES, now=now).pet
+
+    # Only the fall of four seconds a tap, never the +10 a tap.
+    assert values_of(read_pet(subject, now=now))[Need.AFFECTION] < 40
+
+
+@pytest.mark.parametrize("rise", [0.01, 0.5, 0.99])
+def test_a_favourite_that_raises_a_need_less_than_a_point_gives_no_affection(
+    rise: float,
+) -> None:
+    nearly_full = pet(values={Need.HUNGER: 100 - rise, Need.AFFECTION: 50})
+
+    outcome = apply(nearly_full, CareAction.FEED, affinity=Affinity.LOVES)
+
+    assert Need.AFFECTION not in outcome.deltas
+    assert outcome.deltas[Need.HUNGER] == pytest.approx(rise)
+
+
+def test_a_petting_that_raises_the_affection_less_than_a_point_has_no_effect() -> None:
+    full = pet(values={Need.AFFECTION: 100})
+
+    outcome = apply(full, CareAction.PET, now=T0 + FOUR_SECONDS)
+
+    assert not outcome.effective
+    assert outcome.deltas == {Need.AFFECTION: 0}
+    assert values_of(outcome.pet)[Need.AFFECTION] < 100
+
+
+def test_a_petting_that_raises_the_affection_a_point_has_effect() -> None:
+    nearly_full = pet(values={Need.AFFECTION: 99})
+
+    outcome = apply(nearly_full, CareAction.PET)
+
+    assert outcome.effective
+    assert outcome.deltas == {Need.AFFECTION: 1}
+
+
+def test_pettings_with_the_affection_full_never_spend_the_hourly_limit() -> None:
+    subject = pet(values={Need.AFFECTION: 100})
+    effective = 0
+    now = T0
+    for _ in range(5):
+        now += FOUR_SECONDS
+        outcome = apply(
+            subject, CareAction.PET, now=now, recent_effective_pets=effective
+        )
+        subject = outcome.pet
+        effective += outcome.effective
+
+    assert effective == 0
+
+    # Half an hour later the affection has fallen: the next one counts and works.
+    later = apply(
+        subject,
+        CareAction.PET,
+        now=now + timedelta(minutes=30),
+        recent_effective_pets=effective,
+    )
+
+    assert later.effective
+    assert later.deltas[Need.AFFECTION] == pytest.approx(2, abs=0.01)
+
+
 @pytest.mark.parametrize("action", [CareAction.PET, CareAction.BATHE, CareAction.SLEEP])
 def test_actions_without_an_item_have_no_reaction(action: CareAction) -> None:
     assert apply(pet(), action).reaction is None
@@ -623,3 +718,53 @@ def test_bathing_always_leaves_hygiene_exactly_full(
     outcome = apply(pet(values=values), CareAction.BATHE, now=T0 + passed)
 
     assert outcome.pet.needs[Need.HYGIENE].value == 100
+
+
+@given(
+    values=need_values,
+    action=st.sampled_from([CareAction.FEED, CareAction.PLAY]),
+    affinity=st.sampled_from([Affinity.LIKES, Affinity.LOVES]),
+    passed=some_time,
+)
+def test_a_taste_pays_affection_only_with_a_point_of_rise_in_its_need(
+    values: dict[Need, float],
+    action: CareAction,
+    affinity: Affinity,
+    passed: timedelta,
+) -> None:
+    outcome = apply_care(
+        pet(values=values),
+        action,
+        item=ITEM[action],
+        affinity=affinity,
+        actor=BRUNO,
+        now=T0 + passed,
+        recent_effective_pets=0,
+    )
+    assume(isinstance(outcome, Applied))
+    assert isinstance(outcome, Applied)
+
+    need = Need.HUNGER if action is CareAction.FEED else Need.FUN
+    assert (Need.AFFECTION in outcome.deltas) == (outcome.deltas[need] >= 1)
+
+
+@given(
+    values=need_values,
+    passed=some_time,
+    recent_effective_pets=st.integers(0, 10),
+)
+def test_a_petting_is_effective_only_with_a_point_of_rise_and_otherwise_does_nothing(
+    values: dict[Need, float], passed: timedelta, recent_effective_pets: int
+) -> None:
+    outcome = apply(
+        pet(values=values),
+        CareAction.PET,
+        now=T0 + passed,
+        recent_effective_pets=recent_effective_pets,
+    )
+
+    if outcome.effective:
+        assert recent_effective_pets < 3
+        assert outcome.deltas[Need.AFFECTION] >= 1
+    else:
+        assert outcome.deltas == {Need.AFFECTION: 0}
