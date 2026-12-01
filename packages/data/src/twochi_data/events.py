@@ -49,16 +49,17 @@ where pet_id = $1
 order by payload ->> 'item_key', id desc
 """
 
-# What counts as care: the actions the caretaker applies, from the interface or the
-# chat. A refusal leaves no event; the system's own events have another source.
+# What counts as care: the actions the caretaker applies to the pet they care for, from
+# the interface or the chat. A refusal leaves no event; the system's own events have
+# another source.
 _CARE_INSTANTS = """
-select actor_user_id, created_at
-from app.pet_events
-where couple_id = $1
-  and source in ('ui', 'chat')
-  and action = any($2::text[])
-  and actor_user_id is not null
-order by created_at
+select e.actor_user_id, e.created_at
+from app.pet_events e
+join app.pets p on p.id = e.pet_id and p.caretaker_user_id = e.actor_user_id
+where e.couple_id = $1
+  and e.source in ('ui', 'chat')
+  and e.action = any($2::text[])
+order by e.created_at
 """
 
 _RECORD_CARE = """

@@ -1976,6 +1976,8 @@ async def test_what_the_system_does_does_not_count(
     await cared(couples, couple, couple.bruno, 1)
     await cared(couples, couple, couple.alice, 1, source="system")
     await cared(couples, couple, couple.alice, 2, action="fell_sick", source="system")
+    # Not even from the interface does an event that is not a care action count.
+    await cared(couples, couple, couple.alice, 1, action="birth")
 
     assert streak_of(game, token_of(couple, couple.bruno)) == 0
 

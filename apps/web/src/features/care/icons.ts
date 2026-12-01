@@ -33,3 +33,7 @@ export const SICK_ICON = "🤒";
 
 // The confetti of a pet that healed.
 export const CELEBRATION_ICONS: readonly string[] = ["🎉", "✨", "💖", "⭐", "🎊", "✨"];
+
+// The couple's streak badge: lit once they have one, a seedling to invite them to start.
+export const STREAK_ICON = "🔥";
+export const STREAK_START_ICON = "🌱";
