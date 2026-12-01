@@ -167,7 +167,7 @@ _Evitar_: mensaje, nota
 Un objeto de la tienda que una persona envía a la mascota de su pareja.
 
 **Racha** (`streak`):
-Días seguidos en que los dos han cuidado a su mascota. Un día cuenta para una persona si hizo al menos una acción de cuidado aplicada ese día, desde la interfaz o el chat: ni los rechazos ni lo que hace el sistema cuentan. El día es el natural de la pareja, en su zona horaria y con corte a medianoche; el cambio de hora no lo parte ni lo repite. No hay día de gracia: un día ya terminado en que uno de los dos no cuidó rompe la racha. El día de hoy no la rompe mientras no termine: la racha actual es la que acaba ayer, y suma hoy cuando los dos ya han cuidado. Se calcula al leer, de los eventos.
+Días seguidos en que los dos han cuidado a su mascota. Un día cuenta para una persona si hizo al menos una acción de cuidado aplicada ese día, desde la interfaz o el chat: ni los rechazos ni lo que hace el sistema cuentan. El día es el natural de la pareja, en su zona horaria y con corte a medianoche; el cambio de hora no lo parte ni lo repite. No hay día de gracia: un día ya terminado en que uno de los dos no cuidó rompe la racha. El día de hoy no la rompe mientras no termine: la racha actual es la que acaba ayer, y suma hoy cuando los dos ya han cuidado. La mejor racha es la más larga que ha tenido la pareja en todo su historial, nunca menor que la actual. El estado de hoy se dice desde quien mira: hoy ya cuenta, te falta a ti, le falta a tu pareja o os falta a los dos (`counted`, `you_missing`, `partner_missing`, `both_missing`). Se calcula al leer, de los eventos.
 
 **Monedas** (`coins`):
 La moneda del juego, que se gana cuidando, jugando y con misiones.
