@@ -46,6 +46,7 @@ from twochi_application.actors import UserActor
 from twochi_application.care import apply_care_action
 from twochi_application.chat import list_open_messages, take_turn
 from twochi_application.home import get_home
+from twochi_application.jobs import Job
 from twochi_application.persona import (
     DeletePersonaTrait,
     DeleteStyleSample,
@@ -56,10 +57,18 @@ from twochi_application.persona import (
     delete_style_sample,
     get_persona,
 )
-from twochi_application.ports import Clock, Database, PetVoice
+from twochi_application.ports import Clock, Database, JobQueue, PetVoice
 from twochi_application.tastes import get_my_tastes, rate_taste
 from twochi_domain.catalog import ActivityKey, FoodKey
 from twochi_domain.ids import PetId, StyleSampleId, TraitId, UserId
+
+
+class NoJobQueue:
+    """The `JobQueue` of an API with no worker wired: it drops every job."""
+
+    async def enqueue(self, job: Job) -> None:
+        """Do nothing."""
+        del job
 
 
 class Health(BaseModel):
@@ -81,11 +90,14 @@ def create_app(
     db: Database,
     clock: Clock,
     voice: PetVoice | None = None,
+    queue: JobQueue | None = None,
 ) -> FastAPI:
     """Build the API around a configured token verifier and the adapters it needs.
 
-    Without a voice, the chat answers 503 and every other route still works.
+    Without a voice, the chat answers 503 and every other route still works. Without a
+    queue, the slow work a turn leaves behind is dropped: no worker is wired yet.
     """
+    jobs: JobQueue = queue if queue is not None else NoJobQueue()
     app = FastAPI(
         title="Twochi API",
         openapi_url="/api/openapi.json",
@@ -230,7 +242,9 @@ def create_app(
         if voice is None:
             raise ChatUnavailableError
         command = turn_command(_actor(who), pet_id, body)
-        return turn_out(await take_turn(command, db=db, voice=voice, clock=clock))
+        return turn_out(
+            await take_turn(command, db=db, voice=voice, queue=jobs, clock=clock)
+        )
 
     # Only the caller's open conversation; the full history comes with TWO-68.
     @app.get("/api/pets/{pet_id}/messages")

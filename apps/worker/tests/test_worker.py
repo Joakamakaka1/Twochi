@@ -11,12 +11,9 @@ from uuid import UUID, uuid4
 
 import pytest
 from conftest import API_URL, WORKER_URL, Couples, TestCouple, TestQueue
-from twochi_application.jobs import TurnRecorded
-from twochi_messaging.sqs import SqsJobQueue
-from twochi_worker.handler import handle_body
-from twochi_worker.poller import poll_once
 
 from twochi_application.chat import TakeTurn, take_turn
+from twochi_application.jobs import TurnRecorded
 from twochi_application.testing import (
     FakePetVoice,
     FakeSessionSummarizer,
@@ -26,6 +23,9 @@ from twochi_data.database import PostgresDatabase
 from twochi_data.sql import int_at, optional_text_at
 from twochi_domain.ids import ConversationId
 from twochi_domain.turn import Animation, Emotion, Turn
+from twochi_messaging.sqs import SqsJobQueue
+from twochi_worker.handler import handle_body
+from twochi_worker.poller import poll_once
 
 pytestmark = pytest.mark.anyio
 
@@ -76,8 +76,8 @@ async def long_conversation(couples: Couples, couple: TestCouple, pairs: int) ->
         )
         await couples.admin.execute(
             "insert into app.messages (couple_id, conversation_id, user_id, role, "
-            "content, reply_to, emotion, animation) "
-            "values ($1, $2, $3, 'pet', $4, $5, 'happy', 'happy')",
+            "content, reply_to, emotion, animation, model) "
+            "values ($1, $2, $3, 'pet', $4, $5, 'happy', 'happy', 'test-model')",
             couple.id,
             conversation,
             couple.bruno,
