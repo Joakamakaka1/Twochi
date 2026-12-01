@@ -150,6 +150,60 @@ def test_the_best_streak_ignores_days_after_today_state() -> None:
     assert best(both | tomorrow, both | tomorrow) == 1
 
 
+# The streak that just ended: the one that broke yesterday, by ending the day before.
+
+
+def ended(person: frozenset[date], partner: frozenset[date]) -> int:
+    return couple_streak(person, partner, today=TODAY).ended
+
+
+def test_a_couple_that_never_cared_has_no_ended_streak() -> None:
+    assert ended(frozenset(), frozenset()) == 0
+
+
+def test_the_streak_that_ended_the_day_before_yesterday_broke_yesterday() -> None:
+    both = days_back(2, 3, 4, 5, 6, 7, 8)
+
+    assert streak(both, both) == 0
+    assert ended(both, both) == 7
+
+
+def test_a_streak_that_broke_before_yesterday_is_no_longer_the_one_that_ended() -> None:
+    assert ended(days_back(3, 4, 5), days_back(3, 4, 5)) == 0
+
+
+def test_a_streak_still_going_has_not_ended() -> None:
+    both = days_back(1, 2, 3)
+
+    assert ended(both, both) == 0
+
+
+def test_the_ended_streak_counts_only_the_days_both_cared_on() -> None:
+    assert ended(days_back(2, 3, 4), days_back(2, 3)) == 2
+
+
+def test_the_ended_streak_is_said_whether_or_not_today_counts_yet() -> None:
+    both = days_back(2, 3, 4)
+
+    assert ended(both, both) == 3
+    assert ended(both | days_back(0), both) == 3
+    assert ended(both | days_back(0), both | days_back(0)) == 3
+
+
+def test_the_ended_streak_ignores_days_after_today() -> None:
+    tomorrow = frozenset({TODAY + timedelta(days=1), TODAY + timedelta(days=2)})
+    both = days_back(2, 3)
+
+    assert ended(both | tomorrow, both | tomorrow) == 2
+
+
+def test_the_ended_streak_is_the_run_that_ended_not_the_best_one() -> None:
+    both = days_back(2, 3, 5, 6, 7, 8)
+
+    assert ended(both, both) == 2
+    assert best(both, both) == 4
+
+
 # Today, said from the side of whoever looks: it counts, they miss it, their partner
 # misses it or both do.
 

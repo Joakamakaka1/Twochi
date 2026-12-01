@@ -80,6 +80,24 @@ async def test_a_new_day_of_the_couples_zone_does_not_break_the_streak(
     assert await streak_at(db, couple, datetime(2026, 11, 24, 8, 0, tzinfo=UTC)) == 0
 
 
+async def test_the_streak_that_ended_the_day_before_yesterday_is_in_the_home(
+    couples: Couples, db: PostgresDatabase
+) -> None:
+    couple = await couples.create(updated_at=datetime(2026, 11, 17, tzinfo=UTC))
+    # Both cared on the 18th, 19th and 20th; nobody on the 21st, which broke it.
+    for day in (18, 19, 20):
+        await pets(db, couple, couple.alice, datetime(2026, 11, day, 10, 0, tzinfo=UTC))
+        await pets(db, couple, couple.bruno, datetime(2026, 11, day, 11, 0, tzinfo=UTC))
+
+    day_after = FixedClock(datetime(2026, 11, 22, 12, 0, tzinfo=UTC))
+    later = FixedClock(datetime(2026, 11, 23, 12, 0, tzinfo=UTC))
+    broke_yesterday = await get_home(couple.actor(couple.bruno), db=db, clock=day_after)
+    broke_before = await get_home(couple.actor(couple.bruno), db=db, clock=later)
+
+    assert broke_yesterday.streak.ended == 3
+    assert broke_before.streak.ended == 0
+
+
 async def test_today_and_the_best_streak_are_said_from_the_callers_side(
     couples: Couples, db: PostgresDatabase
 ) -> None:

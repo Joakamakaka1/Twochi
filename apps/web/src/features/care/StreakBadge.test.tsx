@@ -7,7 +7,7 @@ import { StreakBadge } from "./StreakBadge";
 type Streak = Home["streak"];
 
 const badge = (streak: Partial<Streak> = {}) =>
-  renderToStaticMarkup(<StreakBadge streak={{ current: 0, best: 0, today: "both_missing", ...streak }} />);
+  renderToStaticMarkup(<StreakBadge streak={{ current: 0, best: 0, today: "both_missing", ended: 0, ...streak }} />);
 
 describe("StreakBadge", () => {
   it("shows the days in a row the couple has cared", () => {
@@ -42,6 +42,35 @@ describe("StreakBadge", () => {
 
     expect(html).toContain("A por otra racha · récord 7");
     expect(html).not.toContain("Empezad vuestra racha");
+  });
+
+  it("says that the streak that broke yesterday is over, and invites the couple to start another", () => {
+    const html = badge({ current: 0, best: 9, ended: 7, today: "both_missing" });
+
+    expect(html).toContain("Se acabó la racha de 7 días · ¡a por otra! · récord 9");
+    expect(html).not.toContain("A por otra racha");
+  });
+
+  it("says the day, not the days, for an ended streak of one", () => {
+    expect(badge({ current: 0, best: 1, ended: 1 })).toContain("Se acabó la racha de 1 día ·");
+  });
+
+  it("does not say the ended streak once the current one is going", () => {
+    const html = badge({ current: 1, best: 7, ended: 7, today: "counted" });
+
+    expect(html).toContain("1 día seguido");
+    expect(html).not.toContain("Se acabó");
+  });
+
+  it("shows the plain invitation, as before, once the break is older than yesterday", () => {
+    const html = badge({ current: 0, best: 7, ended: 0 });
+
+    expect(html).toContain("A por otra racha · récord 7");
+    expect(html).not.toContain("Se acabó");
+  });
+
+  it("has a live region for the moments, empty until one happens", () => {
+    expect(badge({ current: 4, best: 4, today: "counted" })).toMatch(/<span[^>]*role="status"[^>]*><\/span>/);
   });
 
   it("shows no record before the couple has ever had a streak", () => {
