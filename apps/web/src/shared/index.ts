@@ -1,6 +1,9 @@
 export { needValueAt } from "./lib/needs";
 export type { NeedReading } from "./lib/needs";
 export { onForeground } from "./lib/foreground";
+export { landing, moveTo, pathFor, screenAt, SCREENS, stateFor, titleFor } from "./lib/navigation";
+export type { HistoryStep, Screen } from "./lib/navigation";
+export { useCloseOnBack } from "./lib/useCloseOnBack";
 export { dropInvisible, hasSomethingToRead, JOINER, LINE_BREAK } from "./lib/text";
 export type { VisibilitySource } from "./lib/foreground";
 export {
