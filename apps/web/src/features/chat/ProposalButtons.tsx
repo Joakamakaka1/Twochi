@@ -1,15 +1,8 @@
-import { useMemo, useState } from "react";
-
-import { isAuthFailure, texts } from "../../shared";
+import { texts } from "../../shared";
 import styles from "./ProposalButtons.module.css";
-import { outcomePhrase, proposalId, proposalLabel, proposalTaps } from "./proposals";
+import { proposalId, proposalLabel } from "./proposals";
 import type { Proposal, SendCare } from "./proposals";
-
-// What a button shows after a tap: waiting for the engine, failed (tap again, same key), or
-// answered with what the pet says. No entry, or idle: not tapped.
-type Tapped = { state: "idle" } | { state: "pending" } | { state: "failed" } | { state: "answered"; said: string };
-
-const IDLE: Tapped = { state: "idle" };
+import { useProposalTaps } from "./useProposalTaps";
 
 /**
  * The pet's proposed actions as buttons under its answer (ADR 0016): a tap runs the care
@@ -18,30 +11,7 @@ const IDLE: Tapped = { state: "idle" };
  * have accepted when the buttons came.
  */
 export function ProposalButtons({ proposals, send }: { proposals: readonly Proposal[]; send: SendCare }) {
-  const taps = useMemo(() => proposalTaps(send), [send]);
-  const [tapped, setTapped] = useState<Readonly<Record<string, Tapped>>>({});
-  const mark = (id: string, to: Tapped) => {
-    setTapped((now) => ({ ...now, [id]: to }));
-  };
-  // One care at a time, as in Casa: the others wait for the answer.
-  const busy = Object.values(tapped).some((each) => each.state === "pending");
-
-  const tap = (proposal: Proposal) => {
-    const flight = taps.tap(proposal);
-    // Another tap is in flight, perhaps in this same task, before a render disables the buttons.
-    if (flight === undefined) return;
-    const id = proposalId(proposal);
-    mark(id, { state: "pending" });
-    flight.then(
-      (result) => {
-        mark(id, { state: "answered", said: outcomePhrase(result, proposal, Math.random) });
-      },
-      (error: unknown) => {
-        // After an auth failure the gate takes over: nothing to say here.
-        mark(id, isAuthFailure(error) ? IDLE : { state: "failed" });
-      },
-    );
-  };
+  const { tapped, busy, tap } = useProposalTaps(send);
 
   if (proposals.length === 0) return null;
   return (
