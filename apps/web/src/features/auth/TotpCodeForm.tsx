@@ -5,18 +5,22 @@ import styles from "./TotpCodeForm.module.css";
 import { CODE_LENGTH, normalizeCode } from "./totp";
 import { useTotpCode } from "./useAuth";
 
-export function TotpCodeForm({ factorId }: { factorId: string }) {
+interface TotpCodeFormProps {
+  factorId: string;
+  // The keyboard opens on the field. Not where steps come first (the enrollment screen).
+  focusOnOpen?: boolean;
+}
+
+export function TotpCodeForm({ factorId, focusOnOpen = false }: TotpCodeFormProps) {
   const [input, setInput] = useState("");
   const code = useTotpCode(factorId);
   const field = useRef<HTMLInputElement>(null);
   const problemId = useId();
   const problem = code.problem === null ? null : texts.auth.codeProblems[code.problem];
 
-  // The person came to type the code: the keyboard opens on it. Without scrolling, so on
-  // the enrollment screen they still see the key and the QR first.
   useEffect(() => {
-    field.current?.focus({ preventScroll: true });
-  }, []);
+    if (focusOnOpen) field.current?.focus();
+  }, [focusOnOpen]);
 
   return (
     <form

@@ -10,7 +10,7 @@ export function EnrollTotpScreen() {
   const enrollment = useTotpEnrollment();
   const appLink = enrollment.data === undefined ? null : authenticatorUri(enrollment.data.uri);
   return (
-    <AuthScreen title={texts.auth.enrollTitle} signOut>
+    <AuthScreen title={texts.auth.enrollTitle} signOut focusTitle>
       {enrollment.data !== undefined ? (
         <>
           <p>{texts.auth.enrollSteps}</p>

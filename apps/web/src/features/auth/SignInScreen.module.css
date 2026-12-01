@@ -53,6 +53,20 @@
   text-align: center;
 }
 
+/* Empty until the notice goes in, and never display: none: a hidden live region is not announced. */
+.notice[data-shown] {
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-md);
+  background: var(--color-alert-soft);
+  color: var(--color-alert);
+  font-weight: var(--weight-strong);
+}
+
+/* Empty, it must not add a gap of its own above the button. */
+.notice:not([data-shown]) {
+  margin-bottom: calc(var(--space-5) * -1);
+}
+
 .actions {
   display: flex;
   flex-direction: column;
