@@ -8,7 +8,13 @@ from twochi_application.actors import UserActor
 from twochi_application.ports import Clock, Database
 from twochi_domain.catalog import Affinity, ItemKey
 from twochi_domain.pet import PetReading, read_pet
-from twochi_domain.streak import Streak, couple_streak, local_day, local_days
+from twochi_domain.streak import (
+    Streak,
+    TodayState,
+    couple_streak,
+    local_day,
+    local_days,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -21,14 +27,17 @@ class Home:
     once that item is given again. No use case shows the caretaker the tastes themselves
     (ADR 0015).
 
-    `streak` is the couple's (GLOSSARY.md, «Racha»); zero until there is a pet.
+    `streak` is the couple's (GLOSSARY.md, «Racha»); zero until there is a pet. Its
+    `today` is said from the caretaker's side, who is the one looking.
     """
 
     pet: PetReading | None
     discovered: Mapping[ItemKey, Affinity] = field(
         default_factory=dict[ItemKey, Affinity]
     )
-    streak: Streak = field(default_factory=lambda: Streak(current=0))
+    streak: Streak = field(
+        default_factory=lambda: Streak(current=0, best=0, today=TodayState.BOTH_MISSING)
+    )
 
 
 async def get_home(actor: UserActor, *, db: Database, clock: Clock) -> Home:

@@ -637,10 +637,16 @@ export interface components {
          * StreakOut
          * @description The couple's streak: the days in a row on which both people cared for their
          *     pet. Today does not break it while it has not ended.
+         *
+         *     `best` is the longest streak the couple ever had, and `today` says, from the side
+         *     of the caller, whether today already counts or who still has to care.
          */
         StreakOut: {
             /** Current */
             current: number;
+            /** Best */
+            best: number;
+            today: components["schemas"]["TodayState"];
         };
         StyleSampleContent: string;
         /**
@@ -717,6 +723,12 @@ export interface components {
                 puzzle?: components["schemas"]["Affinity"];
             };
         };
+        /**
+         * TodayState
+         * @description Whether today counts for the streak, said from the side of the person looking.
+         * @enum {string}
+         */
+        TodayState: "counted" | "you_missing" | "partner_missing" | "both_missing";
         /**
          * TraitAction
          * @description What a person may do with a trait they see: edit it (and delete it), switch it
