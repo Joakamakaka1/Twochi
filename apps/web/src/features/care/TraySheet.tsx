@@ -82,7 +82,7 @@ export function TraySheet({ action, discovered, opener, onChoose, onClose }: Tra
                 </span>
                 {item.name}
                 {item.seen === null ? (
-                  // Text, not only a colour or a face; the name above already says it.
+                  // Words, not only a colour or a face; the button's label says it too.
                   <span className={styles.untried} aria-hidden="true">
                     {texts.care.untried}
                   </span>

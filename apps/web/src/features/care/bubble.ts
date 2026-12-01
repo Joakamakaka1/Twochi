@@ -65,27 +65,34 @@ function pick<T>(list: readonly [T, ...T[]], random: () => number): T {
   return list[index] ?? list[0];
 }
 
-// Below this energy the pet cannot play. The engine's number (MIN_PLAY_ENERGY): the API
-// does not send it, and a hint that sends the pet to play it cannot do would be a loop.
-const MIN_PLAY_ENERGY = 10;
-
 // The need each of these care actions raises: what a reply of «lleno» is about.
 const RAISES = { feed: "hunger", play: "fun", bathe: "hygiene" } as const satisfies Partial<Record<CareAction, Need>>;
 
-/**
- * The need the bubble hints at for `need`: the same, except fun when there is no energy
- * to play, as sleeping is what lets it play again.
- */
-function hintFor(need: Need, bars: readonly NeedBar[]): Need {
-  const energy = bars.find((bar) => bar.need === "energy");
-  return need === "fun" && energy !== undefined && energy.value < MIN_PLAY_ENERGY ? "energy" : need;
+function raisesANeed(action: CareAction): action is keyof typeof RAISES {
+  return action in RAISES;
 }
 
-// Whether the state's bubble asks for affection: sick, when it is what it lacks most, and
-// otherwise when it is under 30 (the same threshold as every request).
-function asksForAffection({ pet, bars }: BubbleState): boolean {
-  if (pet.mood === "sick") return lowestNeed(bars) === "affection";
-  return bars.some((bar) => bar.need === "affection" && bar.asks);
+// Whether the API's deltas say `need` rose. Needs drift down all the time, so a full one
+// is a hair under 100 and its delta a hair over 0: a rise that rounds to 0 is no rise.
+function rose(result: CareActionResult, need: Need): boolean {
+  return Math.round(result.deltas[need] ?? 0) > 0;
+}
+
+/**
+ * The need the bubble hints at for `need`: the same, except fun when the energy asks for
+ * rest too. Playing costs energy, and a pet with none cannot play (the engine refuses),
+ * so sleeping is what lets it play again.
+ */
+function hintFor(need: Need, bars: readonly NeedBar[]): Need {
+  const tired = bars.some((bar) => bar.need === "energy" && bar.asks);
+  return need === "fun" && tired ? "energy" : need;
+}
+
+// Whether the pet still lacks affection: it asks for it, or it is sick and it is what it
+// lacks most (the sick bubble then asks for it).
+function lacksAffection({ pet, bars }: BubbleState): boolean {
+  const asks = bars.some((bar) => bar.need === "affection" && bar.asks);
+  return asks || (pet.mood === "sick" && lowestNeed(bars) === "affection");
 }
 
 function outcomePhrase(outcome: LastOutcome, state: BubbleState, random: () => number): string {
@@ -95,16 +102,9 @@ function outcomePhrase(outcome: LastOutcome, state: BubbleState, random: () => n
   // Touched or petted asleep, it grumbles and goes on sleeping.
   if (action === "pet" && result.rejection === "asleep") return pick(phrases.grumble, random);
   if (result.rejection !== null) return pick(phrases.rejections[result.rejection], random);
-  // The action was applied but raised nothing, as the API's deltas say: the need was
-  // already full, and it says so instead of reacting to what it was given. Needs drift
-  // down all the time, so a full one is a hair under 100 and the delta a hair over 0: a
-  // rise that rounds to 0 is no rise.
-  if (
-    (action === "feed" || action === "play" || action === "bathe") &&
-    Math.round(result.deltas[RAISES[action]] ?? 0) <= 0
-  ) {
-    return pick(phrases.full[action], random);
-  }
+  // Applied but it raised nothing: the need was already full, and it says so instead of
+  // reacting to what it was given.
+  if (raisesANeed(action) && !rose(result, RAISES[action])) return pick(phrases.full[action], random);
   // What it was given goes before falling sick: the sick look already shows, and the
   // sick bubble comes once this one is over.
   if (result.reaction !== null) {
@@ -115,8 +115,8 @@ function outcomePhrase(outcome: LastOutcome, state: BubbleState, random: () => n
   if (result.sickness === "fell_sick") return pick(phrases.fellSick, random);
   // The API's deltas say whether the petting raised the affection; the engine decides.
   // When it did not and the pet still lacks affection, it is the hour's limit: later.
-  if (action === "pet" && (result.deltas.affection ?? 0) <= 0) {
-    return pick(asksForAffection(state) ? phrases.petLater : phrases.enough, random);
+  if (action === "pet" && !rose(result, "affection")) {
+    return pick(lacksAffection(state) ? phrases.petLater : phrases.enough, random);
   }
   return pick(phrases.applied[action], random);
 }
