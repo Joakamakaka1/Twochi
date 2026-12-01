@@ -8,6 +8,7 @@ import { ApiProvider, texts, useCloseOnBack } from "../shared";
 import type { Screen } from "../shared";
 import styles from "./App.module.css";
 import { BottomBar } from "./BottomBar";
+import { OfflineNotice } from "./OfflineNotice";
 import { useNavigation } from "./useNavigation";
 import type { Wiring } from "./wiring";
 
@@ -77,7 +78,8 @@ function ScreenView({ screen }: { screen: Screen }) {
   }
 }
 
-// The frame around the screens: the name on top and the tabs at the bottom, both pinned.
+// The frame around the screens: the name on top (with the «sin conexión» notice) and the tabs
+// at the bottom, both pinned.
 // Inside the gate, so the next person who signs in does not inherit the one on screen.
 function Shell() {
   const main = useRef<HTMLElement>(null);
@@ -86,6 +88,7 @@ function Shell() {
     <div className={styles.shell}>
       <header className={styles.header}>
         <p className={styles.brand}>{texts.appName}</p>
+        <OfflineNotice />
       </header>
       <main ref={main} className={styles.main}>
         <ScreenView screen={screen} />
