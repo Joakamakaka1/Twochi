@@ -8,9 +8,10 @@ import { quietDuringTickles } from "./touch";
 /** How long the pet talks about what just happened before its state takes the bubble back. */
 export const BUBBLE_MS = 4000;
 
-// Under this a need is lacking enough for a soft request, or for a petting that raised
-// nothing to be the hour's limit and not a pet that was full. The API gives no such value:
-// it is a hint on screen, as the 30 of the rings (needBars.ts).
+// Under this a need is lacking enough for a soft request, and the affection low enough for
+// a petting that raised nothing to be remembered as the hour's limit (above it, nobody asks
+// for mimos anyway). The API gives no such value: it is a hint on screen, as the 30 of the
+// rings (needBars.ts).
 const SOFT_ASK_BELOW = 60;
 
 /**
@@ -18,7 +19,7 @@ const SOFT_ASK_BELOW = 60;
  * engine counts the effective pettings of the last hour, so it ends within it, and the
  * front cannot tell when: no mimos for the whole hour is the safe side.
  */
-export const SPENT_PETTINGS_MS = 3_600_000;
+const SPENT_PETTINGS_MS = 3_600_000;
 
 /**
  * The pet as Casa shows it at `now` (milliseconds since the epoch). `round` is how many
@@ -88,13 +89,18 @@ function spentUntilAfter(
   const before = last?.pettingsSpentUntil;
   if (action !== "pet" || !result.applied) return before;
   if (rose(result, "affection")) return undefined;
-  // With the affection high, nothing to raise is a pet that was full, not the limit.
+  // With the affection high nobody asks for mimos, so there is nothing to remember.
   return needValueAt(result.pet.needs.affection, new Date(at)) < SOFT_ASK_BELOW ? at + SPENT_PETTINGS_MS : before;
 }
 
 /** The last outcome while the pet still talks about it, or null once it is over. */
 export function currentOutcome(last: LastOutcome | null, now: number): LastOutcome | null {
   return last !== null && now < last.at + BUBBLE_MS ? last : null;
+}
+
+/** Whether two outcomes are the same event: only what the bubble remembers may differ. */
+export function sameOutcome(before: LastOutcome | null, after: LastOutcome | null): boolean {
+  return before !== null && after !== null && before.at === after.at && before.action === after.action;
 }
 
 /**
@@ -215,11 +221,10 @@ function sickHint(bars: readonly NeedBar[], spent: boolean): Hint {
 // The need it is softly lacking, when nothing asks and it is not happy: the lowest under 60.
 function softNeed(state: BubbleState, spent: boolean): Need | null {
   if (state.pet.mood === "happy") return null;
-  let lowest: NeedBar | null = null;
-  for (const bar of givable(state.bars, spent)) {
-    if (lowest === null || bar.value < lowest.value) lowest = bar;
-  }
-  return lowest !== null && lowest.value < SOFT_ASK_BELOW ? lowest.need : null;
+  const open = givable(state.bars, spent);
+  const lowest = lowestNeed(open);
+  const value = open.find((bar) => bar.need === lowest)?.value ?? 100;
+  return value < SOFT_ASK_BELOW ? lowest : null;
 }
 
 // Whether the pet still lacks affection: it asks for it, or it is sick and it is what it
