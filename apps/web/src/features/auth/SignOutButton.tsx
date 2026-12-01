@@ -13,6 +13,7 @@ export function SignOutButton() {
   const cancel = useRef<HTMLButtonElement>(null);
   const asked = useRef(false);
   const questionId = useId();
+  const warningId = useId();
 
   useEffect(() => {
     if (asking) {
@@ -26,11 +27,21 @@ export function SignOutButton() {
   return (
     <div className={styles.signOut}>
       {asking ? (
-        <div role="group" aria-labelledby={questionId} className={styles.ask}>
+        <div
+          role="group"
+          aria-labelledby={questionId}
+          aria-describedby={warningId}
+          className={styles.ask}
+          onKeyDown={(event) => {
+            if (event.key === "Escape") setAsking(false);
+          }}
+        >
           <p id={questionId} className={styles.question}>
             {texts.auth.signOutAsk}
           </p>
-          <p className={styles.warning}>{texts.auth.signOutWarning}</p>
+          <p id={warningId} className={styles.warning}>
+            {texts.auth.signOutWarning}
+          </p>
           <div className={styles.answers}>
             <button
               type="button"

@@ -16,7 +16,7 @@ La persona que cuida una mascota: siempre la pareja de la persona representada.
 _Evitar_: dueño
 
 **Ficha** (`Persona`):
-Lo que el juego sabe de una persona para que su mascota hable como ella: rasgos, gustos y muestras de estilo. Es también la pantalla donde cada persona la escribe, desde la cabecera, con dos pestañas: «Cómo soy yo» y «Cómo te veo».
+Lo que el juego sabe de una persona para que su mascota hable como ella: rasgos, gustos y muestras de estilo. Es también la pantalla donde cada persona la escribe, desde la barra inferior, con dos pestañas: «Cómo soy yo» y «Cómo te veo».
 _Evitar_: perfil, persona
 
 **Rasgo** (`PersonaTrait`):

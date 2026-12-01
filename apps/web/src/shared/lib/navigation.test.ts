@@ -70,8 +70,8 @@ describe("landing", () => {
     ]);
   });
 
-  it("drops the sheet a reload closed, so the next back still leaves the screen", () => {
-    expect(landing("/ficha", stateFor(1))).toEqual([{ op: "replace", screen: "persona" }]);
+  it("steps back over the sheet a reload closed, so the next back leaves the screen", () => {
+    expect(landing("/ficha", stateFor(1))).toEqual([{ op: "back" }]);
   });
 });
 

@@ -1,5 +1,6 @@
 import { QueryClientProvider } from "@tanstack/react-query";
-import { Suspense, useRef } from "react";
+import { Component, Suspense, useRef } from "react";
+import type { ReactNode } from "react";
 
 import { AuthGate, ChatSheet, HomeScreen, PersonaScreen, SignOutButton, TastesSection } from "../features";
 import type { ChatSlot } from "../features";
@@ -31,17 +32,47 @@ function ChatThatBackCloses(props: Parameters<ChatSlot>[0]) {
   return <ChatSheet {...props} />;
 }
 
+// A screen's chunk that fails to load (offline, or a build that has since been replaced) would
+// take the whole app down with it: this keeps the failure to that screen. The tabs stay, and a
+// reload fetches the current build.
+class ChunkBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
+  override state = { failed: false };
+
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+
+  override render() {
+    if (!this.state.failed) return this.props.children;
+    return (
+      <div>
+        <p role="alert">{texts.failure}</p>
+        <button
+          type="button"
+          onClick={() => {
+            window.location.reload();
+          }}
+        >
+          {texts.retry}
+        </button>
+      </div>
+    );
+  }
+}
+
 // What each screen shows, with «Tus gustos» and the way out inside the Ficha. The Ficha
 // loads on its own the first time it opens.
-function Current({ screen }: { screen: Screen }) {
+function ScreenView({ screen }: { screen: Screen }) {
   switch (screen) {
     case "home":
       return <HomeScreen chat={chat} />;
     case "persona":
       return (
-        <Suspense fallback={<p>{texts.loading}</p>}>
-          <PersonaScreen tastes={<TastesSection />} signOut={<SignOutButton />} />
-        </Suspense>
+        <ChunkBoundary>
+          <Suspense fallback={<p>{texts.loading}</p>}>
+            <PersonaScreen tastes={<TastesSection />} signOut={<SignOutButton />} />
+          </Suspense>
+        </ChunkBoundary>
       );
   }
 }
@@ -57,7 +88,7 @@ function Shell() {
         <p className={styles.brand}>{texts.appName}</p>
       </header>
       <main ref={main} className={styles.main}>
-        <Current screen={screen} />
+        <ScreenView screen={screen} />
       </main>
       <BottomBar screen={screen} go={go} />
     </div>
