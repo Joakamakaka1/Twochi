@@ -53,7 +53,7 @@ def test_reading_gives_each_need_at_now_with_its_awake_rate() -> None:
     assert hunger.value == 68
     assert hunger.updated_at == T0 + hours(2)
     assert hunger.rate_per_hour == -6
-    assert reading.needs[Need.ENERGY].rate_per_hour == -5
+    assert reading.needs[Need.ENERGY].rate_per_hour == -4
 
 
 @pytest.mark.parametrize(

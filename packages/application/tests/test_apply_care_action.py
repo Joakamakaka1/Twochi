@@ -99,7 +99,7 @@ async def needs_seen_by_bruno(
     ("action", "deltas"),
     [
         (CareAction.FEED, {Need.HUNGER: 30}),
-        (CareAction.PLAY, {Need.FUN: 25, Need.ENERGY: -8}),
+        (CareAction.PLAY, {Need.FUN: 25, Need.ENERGY: -5}),
         (CareAction.PET, {Need.AFFECTION: 15}),
         (CareAction.BATHE, {Need.HYGIENE: 50}),
         (CareAction.SLEEP, {}),
@@ -427,11 +427,11 @@ async def test_a_food_feeds_by_the_pets_affinity_with_it(
 @pytest.mark.parametrize(
     ("affinity", "deltas"),
     [
-        (Affinity.HATES, {Need.FUN: 5, Need.ENERGY: -8}),
-        (Affinity.DISLIKES, {Need.FUN: 15, Need.ENERGY: -8}),
-        (Affinity.NEUTRAL, {Need.FUN: 25, Need.ENERGY: -8}),
-        (Affinity.LIKES, {Need.FUN: 30, Need.ENERGY: -8, Need.AFFECTION: 5}),
-        (Affinity.LOVES, {Need.FUN: 40, Need.ENERGY: -8, Need.AFFECTION: 10}),
+        (Affinity.HATES, {Need.FUN: 5, Need.ENERGY: -5}),
+        (Affinity.DISLIKES, {Need.FUN: 15, Need.ENERGY: -5}),
+        (Affinity.NEUTRAL, {Need.FUN: 25, Need.ENERGY: -5}),
+        (Affinity.LIKES, {Need.FUN: 30, Need.ENERGY: -5, Need.AFFECTION: 5}),
+        (Affinity.LOVES, {Need.FUN: 40, Need.ENERGY: -5, Need.AFFECTION: 10}),
     ],
 )
 async def test_an_activity_entertains_by_the_pets_affinity_with_it(

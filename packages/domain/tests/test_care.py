@@ -28,7 +28,7 @@ from twochi_domain.catalog import (
 )
 from twochi_domain.ids import CoupleId, PetId, UserId
 from twochi_domain.needs import Need, NeedState
-from twochi_domain.pet import Pet, read_pet
+from twochi_domain.pet import SAD_FROM, Pet, read_pet
 
 T0 = datetime(2026, 11, 22, 12, 0, tzinfo=UTC)
 ALICE = UserId(UUID("00000000-0000-4000-8000-00000000000a"))
@@ -109,12 +109,12 @@ def values_of(subject: Pet) -> dict[Need, float]:
     return {need: state.value for need, state in subject.needs.items()}
 
 
-def test_playing_adds_twenty_five_fun_and_costs_eight_energy() -> None:
+def test_playing_adds_twenty_five_fun_and_costs_five_energy() -> None:
     outcome = apply(pet(values={Need.FUN: 50, Need.ENERGY: 50}), CareAction.PLAY)
 
     assert values_of(outcome.pet)[Need.FUN] == 75
-    assert values_of(outcome.pet)[Need.ENERGY] == 42
-    assert outcome.deltas == {Need.FUN: 25, Need.ENERGY: -8}
+    assert values_of(outcome.pet)[Need.ENERGY] == 45
+    assert outcome.deltas == {Need.FUN: 25, Need.ENERGY: -5}
 
 
 def test_petting_adds_fifteen_affection() -> None:
@@ -163,7 +163,7 @@ def test_feeding_a_nearly_full_pet_stops_at_one_hundred() -> None:
 def test_playing_with_exactly_ten_energy_is_allowed() -> None:
     outcome = apply(pet(values={Need.ENERGY: 10}), CareAction.PLAY)
 
-    assert values_of(outcome.pet)[Need.ENERGY] == 2
+    assert values_of(outcome.pet)[Need.ENERGY] == 5
 
 
 def test_needs_are_brought_to_now_before_the_effect() -> None:
@@ -275,16 +275,16 @@ def test_a_pet_already_sick_keeps_the_moment_it_fell_sick() -> None:
     assert outcome.pet.sick_since == since
 
 
-def test_a_sick_pet_heals_when_every_need_is_back_to_forty() -> None:
-    values = dict.fromkeys(Need, 40.0) | {Need.HYGIENE: 0.0}
+def test_a_sick_pet_heals_when_every_need_is_back_to_thirty() -> None:
+    values = dict.fromkeys(Need, 30.0) | {Need.HYGIENE: 0.0}
     outcome = apply(pet(values=values, sick_since=T0 - hours(5)), CareAction.BATHE)
 
     assert outcome.pet.sick_since is None
 
 
-def test_a_sick_pet_stays_sick_while_one_need_is_below_forty() -> None:
-    # Average 76, but fun is still at 39.
-    values = dict.fromkeys(Need, 100.0) | {Need.FUN: 39.0, Need.HUNGER: 41.0}
+def test_a_sick_pet_stays_sick_while_one_need_is_below_thirty() -> None:
+    # Average 79, but fun is still at 29.
+    values = dict.fromkeys(Need, 100.0) | {Need.FUN: 29.0, Need.HUNGER: 31.0}
     outcome = apply(pet(values=values, sick_since=T0 - hours(5)), CareAction.FEED)
 
     assert outcome.pet.sick_since == T0 - hours(5)
@@ -297,7 +297,7 @@ def test_falling_sick_is_noted_on_the_action() -> None:
 
 
 def test_healing_is_noted_on_the_action() -> None:
-    values = dict.fromkeys(Need, 40.0) | {Need.HYGIENE: 0.0}
+    values = dict.fromkeys(Need, 30.0) | {Need.HYGIENE: 0.0}
     outcome = apply(pet(values=values, sick_since=T0 - hours(5)), CareAction.BATHE)
 
     assert outcome.sickness is SicknessChange.HEALED
@@ -357,8 +357,8 @@ def test_a_stored_key_names_its_item_while_the_catalogue_holds_it() -> None:
     assert item_key("caviar") is None
 
 
-def test_the_rules_version_moved_on_with_the_tastes() -> None:
-    assert RULES_VERSION == "2026-11-26"
+def test_the_rules_version_moved_on_with_the_game_numbers() -> None:
+    assert RULES_VERSION == "2026-12-01"
 
 
 @pytest.mark.parametrize(
@@ -403,7 +403,7 @@ def test_an_activity_raises_fun_by_how_much_the_pet_likes_it(
         pet(values=dict.fromkeys(Need, 50)), CareAction.PLAY, affinity=affinity
     )
 
-    expected = {Need.FUN: fun, Need.ENERGY: -8}
+    expected = {Need.FUN: fun, Need.ENERGY: -5}
     if affection is not None:
         expected[Need.AFFECTION] = affection
     assert outcome.deltas == expected
@@ -438,6 +438,35 @@ def test_disgust_is_applied_not_refused() -> None:
 
     assert isinstance(outcome, Applied)
     assert values_of(outcome.pet)[Need.HUNGER] == 60
+
+
+def test_a_favourite_given_to_a_full_need_is_accepted_without_affection() -> None:
+    full = pet(values={Need.HUNGER: 100, Need.AFFECTION: 50})
+
+    outcome = apply(full, CareAction.FEED, affinity=Affinity.LOVES)
+
+    assert values_of(outcome.pet)[Need.HUNGER] == 100
+    assert values_of(outcome.pet)[Need.AFFECTION] == 50
+    assert outcome.deltas == {Need.HUNGER: 0}
+    assert outcome.reaction == Reaction(item=FoodKey.PIZZA, affinity=Affinity.LOVES)
+
+
+def test_a_favourite_with_full_fun_gives_no_affection_but_still_costs_energy() -> None:
+    full = pet(values={Need.FUN: 100, Need.AFFECTION: 50, Need.ENERGY: 50})
+
+    outcome = apply(full, CareAction.PLAY, affinity=Affinity.LOVES)
+
+    assert values_of(outcome.pet)[Need.FUN] == 100
+    assert values_of(outcome.pet)[Need.AFFECTION] == 50
+    assert outcome.deltas == {Need.FUN: 0, Need.ENERGY: -5}
+
+
+def test_a_favourite_that_raises_a_need_a_little_still_gives_affection() -> None:
+    nearly_full = pet(values={Need.HUNGER: 99, Need.AFFECTION: 50})
+
+    outcome = apply(nearly_full, CareAction.FEED, affinity=Affinity.LIKES)
+
+    assert outcome.deltas == {Need.HUNGER: 1, Need.AFFECTION: 5}
 
 
 def test_a_favourite_stops_at_one_hundred() -> None:
@@ -558,28 +587,33 @@ def average_at(subject: Pet, moment: datetime) -> float:
     return fmean(r.value for r in read_pet(subject, now=moment).needs.values())
 
 
-@given(values=need_values, asleep=st.booleans(), first=some_time, then=some_time)
-def test_the_average_never_rises_between_two_actions(
-    values: dict[Need, float], asleep: bool, first: timedelta, then: timedelta
+@given(values=need_values, first=some_time, then=some_time)
+def test_awake_the_average_never_rises_between_two_actions(
+    values: dict[Need, float], first: timedelta, then: timedelta
 ) -> None:
-    subject = pet(values=values, asleep=asleep)
+    subject = pet(values=values)
     earlier, later = T0 + first, T0 + first + then
-    falling = [n for n in Need if n is not Need.ENERGY]
-    # Asleep, energy gains 12 per hour while the other four lose 13.5 together, but a
-    # need that reached 0 stops losing: past that point the average may rise (below).
-    assume(
-        not asleep
-        or all(read_pet(subject, now=later).needs[n].value > 0 for n in falling)
-    )
 
     assert average_at(subject, later) <= average_at(subject, earlier) + 1e-9
 
 
-def test_asleep_with_needs_at_zero_the_average_rises_with_energy() -> None:
-    # The known exception to the property above, kept visible on purpose.
-    subject = pet(values=dict.fromkeys(Need, 0), asleep=True)
+def test_asleep_the_average_rises_while_energy_is_not_full() -> None:
+    # Energy gains 12 an hour and the other four lose 8.5 together.
+    subject = pet(values=dict.fromkeys(Need, 50), asleep=True)
 
-    assert average_at(subject, T0 + hours(1)) == pytest.approx(12 / 5)
+    assert average_at(subject, T0 + hours(1)) == pytest.approx(50 + 3.5 / 5)
+
+
+@given(values=need_values, passed=some_time)
+def test_asleep_the_average_never_drops_below_the_sick_level_from_above(
+    values: dict[Need, float], passed: timedelta
+) -> None:
+    # Between two actions a pet never dips below the sick level and comes back up, so
+    # the action that follows is where it is marked sick.
+    subject = pet(values=values, asleep=True)
+    assume(average_at(subject, T0) >= SAD_FROM)
+
+    assert average_at(subject, T0 + passed) >= SAD_FROM - 1e-9
 
 
 @given(values=need_values, passed=some_time)

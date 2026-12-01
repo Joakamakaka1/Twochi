@@ -29,10 +29,10 @@ def test_there_are_five_needs() -> None:
     ("need", "awake", "asleep"),
     [
         (Need.HUNGER, -6, -3),
-        (Need.ENERGY, -5, 12),
-        (Need.HYGIENE, -3, -3),
-        (Need.FUN, -7, -3.5),
-        (Need.AFFECTION, -4, -4),
+        (Need.ENERGY, -4, 12),
+        (Need.HYGIENE, -3, -1.5),
+        (Need.FUN, -7, -2),
+        (Need.AFFECTION, -4, -2),
     ],
 )
 def test_hourly_rates_follow_the_starting_numbers(
