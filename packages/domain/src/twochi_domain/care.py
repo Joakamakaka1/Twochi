@@ -48,9 +48,10 @@ class SicknessChange(StrEnum):
 class Applied:
     """The action took place: the pet after it and the change of each need it touched.
 
-    `effective` is False only for a petting past the hourly limit, which applies with no
-    effect; the limit counts the effective ones. `reaction` comes with feeding and
-    playing; `sickness` when the action changed whether the pet is sick.
+    `effective` is False only for a petting that raised the affection less than
+    `MIN_RISE` (past the hourly limit, or with the affection already full), which
+    applies with no effect; the limit counts the effective ones. `reaction` comes with
+    feeding and playing; `sickness` when the action changed whether the pet is sick.
     """
 
     pet: Pet
@@ -82,7 +83,7 @@ type CareOutcome = Applied | Rejected
 
 # Stored in every event, so a later change of a number never rewrites history. Bump it
 # whenever a number below, a rate or a rejection rule changes.
-RULES_VERSION = "2026-12-01"
+RULES_VERSION = "2026-12-01.2"
 
 # Starting numbers («Números de partida»). What a food adds to hunger and an activity
 # to fun, by affinity; what the pet loves or likes adds affection on top.
@@ -111,6 +112,11 @@ MIN_PLAY_ENERGY = 10.0
 # A sick pet heals only when every need is back to at least this: the level at which
 # it stops asking for things.
 HEALED_FROM = 30.0
+# The least a need must rise for the action to count: what a taste pays affection for,
+# and what a petting must raise the affection by to take one of the hour's pettings.
+# Needs fall all the time, so a «full» one is a hair under 100 and a tap raises it by a
+# hair: that is no rise.
+MIN_RISE = 1.0
 # Pettings with effect allowed in the last hour; the next ones apply with no effect.
 EFFECTIVE_PETS_PER_HOUR = 3
 PETTING_WINDOW = timedelta(hours=1)
@@ -169,7 +175,12 @@ def apply_care(
             effects[Need.FUN] = ACTIVITY_FUN[affinity]
             effects[Need.ENERGY] = PLAY_ENERGY
         case CareAction.PET:
-            effective = recent_effective_pets < EFFECTIVE_PETS_PER_HOUR
+            # Past the limit, or with the affection already full, it applies with no
+            # effect: the hair a full affection would rise by is not worth one of them.
+            effective = (
+                recent_effective_pets < EFFECTIVE_PETS_PER_HOUR
+                and _rise(before[Need.AFFECTION], PET_AFFECTION) >= MIN_RISE
+            )
             effects[Need.AFFECTION] = PET_AFFECTION if effective else 0.0
         case CareAction.BATHE:
             effects[Need.HYGIENE] = MAX_VALUE - before[Need.HYGIENE]
@@ -179,8 +190,9 @@ def apply_care(
             asleep = False
     if item is not None and affinity in TASTE_AFFECTION:
         taste_need = _ITEM_NEED[type(item)]
-        # What the pet likes pays affection only if it really raised the need it is for.
-        if _clamp(before[taste_need] + effects[taste_need]) > before[taste_need]:
+        # What the pet likes pays affection only if it really raised the need it is for:
+        # by a point, not by the hair a need that is full again has fallen.
+        if _rise(before[taste_need], effects[taste_need]) >= MIN_RISE:
             effects[Need.AFFECTION] = TASTE_AFFECTION[affinity]
     after = dict(before)
     deltas: dict[Need, float] = {}
@@ -254,6 +266,11 @@ def _materialized(pet: Pet, now: datetime) -> dict[Need, float]:
         need: current_value(need, state, now=now, asleep=pet.asleep)
         for need, state in pet.needs.items()
     }
+
+
+def _rise(value: float, effect: float) -> float:
+    """How much `effect` raises `value` once the need stops at its limits."""
+    return _clamp(value + effect) - value
 
 
 def _clamp(value: float) -> float:

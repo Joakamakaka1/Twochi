@@ -261,6 +261,26 @@ async def test_pettings_without_effect_do_not_count_toward_the_limit(
     assert later.deltas == {Need.AFFECTION: 15}
 
 
+async def test_pettings_that_raise_nothing_do_not_count_toward_the_limit(
+    couples: Couples, db: PostgresDatabase
+) -> None:
+    couple = await couples.create(
+        needs_of_alices_pet={Need.AFFECTION: 100}, updated_at=T0
+    )
+    # Four taps seconds apart on a full affection: each raises it by a hair.
+    for seconds in [4, 8, 12, 16]:
+        hair = await bruno_cares(
+            db, couple, CareAction.PET, at=T0 + timedelta(seconds=seconds)
+        )
+        assert hair.applied
+        assert hair.deltas == {Need.AFFECTION: 0}
+
+    # Half an hour later the affection has fallen and the limit is untouched.
+    later = await bruno_cares(db, couple, CareAction.PET, at=T0 + timedelta(minutes=30))
+
+    assert later.deltas[Need.AFFECTION] == pytest.approx(2, abs=0.1)
+
+
 async def test_two_actions_at_once_on_the_same_pet_both_apply(
     couples: Couples,
 ) -> None:
