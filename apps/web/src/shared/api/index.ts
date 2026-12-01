@@ -1,14 +1,8 @@
 export { ApiProvider, useApi } from "./ApiProvider";
-export {
-  ApiError,
-  apiError,
-  createApi,
-  isAuthFailure,
-  isStillWanted,
-  LeftBehindError,
-  retryApiRead,
-  retryApiWrite,
-} from "./client";
+export { createApi, isStillWanted, LeftBehindError, retryApiRead, retryApiWrite } from "./client";
+export { ApiError, apiError, errorKind, isAuthFailure, NetworkError } from "./errors";
+export type { ErrorKind } from "./errors";
+export { useOnline } from "./useOnline";
 export type {
   ActivityKey,
   Affinity,

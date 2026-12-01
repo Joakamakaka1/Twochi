@@ -36,3 +36,13 @@
     scale: 0.8;
   }
 }
+
+/* What a screen reader is told, apart from the bubble: there, not seen. */
+.announcement {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  opacity: 0;
+  pointer-events: none;
+  user-select: none;
+}

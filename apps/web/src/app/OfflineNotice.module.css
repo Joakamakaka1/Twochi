@@ -1,0 +1,11 @@
+/* A pill beside the name, in the header's own line: it comes and goes without moving anything. */
+.notice {
+  display: inline-block;
+  padding: var(--space-1) var(--space-3);
+  border-radius: var(--radius-pill);
+  background: var(--color-alert-soft);
+  color: var(--color-alert);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-strong);
+  line-height: 1;
+}
