@@ -15,6 +15,36 @@ export interface SupabaseAuthConfig {
 // or the person was removed.
 const SESSION_GONE = [401, 403, 404];
 
+// Set while the device holds a session and cleared only by the person signing out, so a
+// session that is gone is told apart from one that was ended: also across a reload, which
+// is when a stored session found expired is dropped.
+const HAD_SESSION_KEY = "twochi.had-session";
+
+// Storage can be missing or refuse (a private window): the notice is then simply not shown.
+function rememberSession(): void {
+  try {
+    localStorage.setItem(HAD_SESSION_KEY, "1");
+  } catch {
+    // Nothing to do without storage.
+  }
+}
+
+function forgetSession(): void {
+  try {
+    localStorage.removeItem(HAD_SESSION_KEY);
+  } catch {
+    // Nothing to do without storage.
+  }
+}
+
+function hadSession(): boolean {
+  try {
+    return localStorage.getItem(HAD_SESSION_KEY) !== null;
+  } catch {
+    return false;
+  }
+}
+
 function isSessionGone(error: unknown): boolean {
   return isAuthSessionMissingError(error) || (isAuthApiError(error) && SESSION_GONE.includes(error.status));
 }
@@ -23,6 +53,10 @@ export function createSupabaseAuth(config: SupabaseAuthConfig): AuthPort {
   // The session is kept in localStorage, so opening the app again does not ask for the
   // code. PKCE keeps tokens out of the redirect URL: Google returns a one-use code.
   const { auth } = createClient(config.url, config.publishableKey, { auth: { flowType: "pkce" } });
+  // Subscribed before Auth reads the stored session, so the stored one is seen as well.
+  auth.onAuthStateChange((_event, session) => {
+    if (session !== null) rememberSession();
+  });
 
   return {
     assurance: async () => {
@@ -68,7 +102,7 @@ export function createSupabaseAuth(config: SupabaseAuthConfig): AuthPort {
       }
       const { data, error } = await auth.mfa.enroll({ factorType: "totp", issuer: "Twochi" });
       if (error !== null) throw error;
-      return { factorId: data.id, qrCode: data.totp.qr_code, secret: data.totp.secret };
+      return { factorId: data.id, qrCode: data.totp.qr_code, secret: data.totp.secret, uri: data.totp.uri };
     },
 
     verifyTotp: async (factorId, code) => {
@@ -79,9 +113,13 @@ export function createSupabaseAuth(config: SupabaseAuthConfig): AuthPort {
     },
 
     signOut: async () => {
+      // Before Auth's event reaches the gate, which would read it as a lost session.
+      forgetSession();
       const { error } = await auth.signOut({ scope: "local" });
       if (error !== null) throw error;
     },
+
+    endedWithoutSignOut: hadSession,
 
     onChange: (listener) => {
       // Supabase calls back while it holds its session lock: the listener runs in a

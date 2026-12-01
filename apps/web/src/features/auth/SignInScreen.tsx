@@ -3,15 +3,17 @@ import { DevSignInForm } from "./DevSignInForm";
 import styles from "./SignInScreen.module.css";
 import { useAuth, useGoogleSignIn } from "./useAuth";
 
-export function SignInScreen() {
+export function SignInScreen({ sessionExpired }: { sessionExpired: boolean }) {
   const auth = useAuth();
   const google = useGoogleSignIn();
   return (
     <main className={styles.screen}>
       <div className={styles.hero}>
         <h1 className={styles.wordmark}>{texts.appName}</h1>
+        <p className={styles.tagline}>{texts.auth.tagline}</p>
       </div>
       <div className={styles.actions}>
+        {sessionExpired && <p role="alert">{texts.auth.sessionExpired}</p>}
         <button
           type="button"
           className={styles.google}

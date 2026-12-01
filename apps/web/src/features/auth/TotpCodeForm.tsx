@@ -1,12 +1,23 @@
-import { useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 
 import { texts } from "../../shared";
 import styles from "./TotpCodeForm.module.css";
+import { CODE_LENGTH } from "./totp";
 import { useTotpCode } from "./useAuth";
 
 export function TotpCodeForm({ factorId }: { factorId: string }) {
   const [input, setInput] = useState("");
   const code = useTotpCode(factorId);
+  const field = useRef<HTMLInputElement>(null);
+  const problemId = useId();
+  const problem = code.problem === null ? null : texts.auth.codeProblems[code.problem];
+
+  // The person came to type the code: the keyboard opens on it. Without scrolling, so on
+  // the enrollment screen they still see the key and the QR first.
+  useEffect(() => {
+    field.current?.focus({ preventScroll: true });
+  }, []);
+
   return (
     <form
       className={styles.form}
@@ -18,20 +29,36 @@ export function TotpCodeForm({ factorId }: { factorId: string }) {
       <label className={styles.field}>
         {texts.auth.code}
         <input
+          ref={field}
           className={styles.code}
           inputMode="numeric"
           autoComplete="one-time-code"
+          maxLength={CODE_LENGTH}
           required
+          aria-invalid={problem !== null}
+          aria-describedby={problem === null ? undefined : problemId}
           value={input}
           onChange={(event) => {
             setInput(event.target.value);
+          }}
+          // Authenticator apps show «123 456»: pasted as it is, the space would push the
+          // last digit past the length.
+          onPaste={(event) => {
+            const pasted = event.clipboardData.getData("text").replace(/\s/g, "");
+            if (pasted === "") return;
+            event.preventDefault();
+            setInput(pasted.slice(0, CODE_LENGTH));
           }}
         />
       </label>
       <button type="submit" disabled={code.isPending}>
         {texts.auth.submitCode}
       </button>
-      {code.problem !== null && <p role="alert">{texts.auth.codeProblems[code.problem]}</p>}
+      {problem !== null && (
+        <p id={problemId} role="alert">
+          {problem}
+        </p>
+      )}
       {code.failed && <p role="alert">{texts.failure}</p>}
     </form>
   );
