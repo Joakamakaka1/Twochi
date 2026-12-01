@@ -23,7 +23,8 @@ from app.pet_events
 where pet_id = $1 and idempotency_key = $2
 """
 
-# `effective` is false only for a petting past the hourly limit.
+# `effective` is false only for a petting that raised the affection less than a point:
+# past the hourly limit, or with the affection already full. Those do not count here.
 _EFFECTIVE_PETS_SINCE = """
 select count(*) as value
 from app.pet_events

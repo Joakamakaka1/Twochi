@@ -79,7 +79,7 @@ _Evitar_: interacción
 Por qué el motor no aplica una acción de cuidado: no eres el cuidador (`not_caretaker`), está dormida (`asleep`), ya duerme (`already_asleep`), ya está despierta (`already_awake`) o está demasiado cansada para jugar (`too_tired`). No es un error: la mascota lo anima.
 
 **Caricia efectiva** (`effective`):
-Una caricia que sube el cariño. Con tres caricias efectivas en la última hora, la siguiente se acepta pero no sube nada y no cuenta como efectiva.
+Una caricia que sube el cariño al menos un punto. Con tres caricias efectivas en la última hora, la siguiente se acepta pero no sube nada y no cuenta como efectiva; con el cariño ya lleno pasa lo mismo.
 
 **Acción** (`Action`):
 Un cambio de estado que el motor valida y aplica. Siempre lo pide el cuidador: desde la interfaz o tocando el botón de una acción propuesta en el chat.
@@ -96,7 +96,7 @@ Un objeto del catálogo con el que se juega en el salón y sube la diversión.
 _Evitar_: juego (es el juego entero)
 
 **Afinidad** (`affinity`):
-Cuánto le gusta a una mascota una comida o una actividad, de −2 a 2. La pone la persona a la que representa; lo que no ha puntuado vale 0. Cuanto más le gusta, más sube la necesidad, y lo que le gusta o le encanta también le da cariño, pero solo si la necesidad sube de verdad: con ella ya a 100 la acción se acepta y no da cariño.
+Cuánto le gusta a una mascota una comida o una actividad, de −2 a 2. La pone la persona a la que representa; lo que no ha puntuado vale 0. Cuanto más le gusta, más sube la necesidad, y lo que le gusta o le encanta también le da cariño, pero solo si la necesidad sube de verdad, **al menos un punto**: con ella ya a 100, o a menos de un punto de 100 (una necesidad «llena» siempre baja un poco), la acción se acepta y no da cariño. Una caricia que sube el cariño menos de un punto se aplica sin efecto y no gasta una de las 3 de la hora.
 _Evitar_: preferencia, valoración
 
 **Tus gustos** (`tastes`):
