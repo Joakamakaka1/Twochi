@@ -21,7 +21,7 @@ def streak(person: frozenset[date], partner: frozenset[date]) -> int:
 
 def test_a_couple_that_never_cared_has_no_streak() -> None:
     assert couple_streak(frozenset(), frozenset(), today=TODAY) == Streak(
-        current=0, best=0, today=TodayState.BOTH_MISSING
+        current=0, best=0, today=TodayState.BOTH_MISSING, ended=0
     )
 
 

@@ -26,7 +26,7 @@ class Streak:
     current: int
     best: int
     today: TodayState
-    ended: int = 0
+    ended: int
 
 
 def local_day(instant: datetime, zone: tzinfo) -> date:

@@ -112,5 +112,9 @@ async def test_today_and_the_best_streak_are_said_from_the_callers_side(
     bruno = await get_home(couple.actor(couple.bruno), db=db, clock=now)
     alice = await get_home(couple.actor(couple.alice), db=db, clock=now)
 
-    assert bruno.streak == Streak(current=2, best=2, today=TodayState.YOU_MISSING)
-    assert alice.streak == Streak(current=2, best=2, today=TodayState.PARTNER_MISSING)
+    assert bruno.streak == Streak(
+        current=2, best=2, today=TodayState.YOU_MISSING, ended=0
+    )
+    assert alice.streak == Streak(
+        current=2, best=2, today=TodayState.PARTNER_MISSING, ended=0
+    )

@@ -13,9 +13,10 @@ export type StreakMoment = "counted" | "record" | null;
  * The moment that Casa read again brings, from the streak seen before and the one seen
  * now. Today counts the moment the current streak grows with today counted, which is the
  * second care of the day (or the first one that finds the other already done). The record
- * is beaten when, with it, the best grows over one the couple already had: the first
- * streak has none to beat. With nothing seen before (the first read of Casa) or nothing
- * that moved, there is no moment.
+ * is beaten when, with it, the best grows over one the couple already had, so every day
+ * that a streak is its own record is a beaten one; the very first day of the first streak
+ * has none to beat. With nothing seen before (the first read of Casa) or nothing that
+ * moved, there is no moment.
  */
 export function streakMoment(before: Streak | undefined, after: Streak): StreakMoment {
   if (before === undefined) return null;

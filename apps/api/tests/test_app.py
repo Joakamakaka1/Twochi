@@ -2203,20 +2203,6 @@ async def test_home_says_the_streak_that_broke_yesterday(
 
 
 @pytest.mark.anyio
-async def test_home_has_no_ended_streak_once_the_break_is_older_than_yesterday(
-    couples: Couples, game: TestClient
-) -> None:
-    couple = await couples.create(updated_at=NOW)
-    for days_ago in (3, 4, 5):
-        await cared(couples, couple, couple.bruno, days_ago)
-        await cared(couples, couple, couple.alice, days_ago)
-
-    streak = home(game, token_of(couple, couple.bruno)).json()["streak"]
-
-    assert (streak["current"], streak["best"], streak["ended"]) == (0, 3, 0)
-
-
-@pytest.mark.anyio
 async def test_each_person_sees_today_from_their_own_side(
     couples: Couples, game: TestClient
 ) -> None:

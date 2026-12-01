@@ -36,7 +36,9 @@ class Home:
         default_factory=dict[ItemKey, Affinity]
     )
     streak: Streak = field(
-        default_factory=lambda: Streak(current=0, best=0, today=TodayState.BOTH_MISSING)
+        default_factory=lambda: Streak(
+            current=0, best=0, today=TodayState.BOTH_MISSING, ended=0
+        )
     )
 
 
