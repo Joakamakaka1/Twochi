@@ -10,11 +10,12 @@ from datetime import datetime
 from twochi_application.actors import UserActor
 from twochi_application.care import IdempotencyKeyReusedError, PetNotFoundError
 from twochi_application.fallbacks import FallbackReason, fallback_turn
+from twochi_application.jobs import TurnRecorded
 from twochi_application.ports import (
-    ChatMessage,
     Claim,
     Clock,
     Database,
+    JobQueue,
     MessageRole,
     MessageStatus,
     PetVoice,
@@ -27,6 +28,7 @@ from twochi_application.ports import (
 )
 from twochi_domain.chat import (
     CONVERSATION_IDLE,
+    ENQUEUE_TIMEOUT,
     HISTORY_LIMIT,
     TURN_BUDGET,
     ChatMode,
@@ -67,7 +69,7 @@ class TurnInProgressError(TwochiError):
 
 
 async def take_turn(
-    cmd: TakeTurn, *, db: Database, voice: PetVoice, clock: Clock
+    cmd: TakeTurn, *, db: Database, voice: PetVoice, queue: JobQueue, clock: Clock
 ) -> TurnResult:
     """Answer the caretaker's message with the pet's voice, once per key.
 
@@ -75,7 +77,8 @@ async def take_turn(
     waits there and then finds the claim. The voice answers with no transaction open,
     and the third transaction stores its turn, or the fixed phrase, if the message still
     waits. The turn never changes the pet, and its proposals are never applied (ADR
-    0016).
+    0016). Once an answer is stored, the slow work is enqueued for the worker; a queue
+    that fails never breaks the turn.
     """
     user = cmd.actor.user_id
     async with db.transaction(cmd.actor) as tx:
@@ -96,7 +99,7 @@ async def take_turn(
             await tx.style_samples.for_turn(pet.id),
         )
         version = await tx.persona_versions.resolve(pet.id, persona, at=now)
-        history = await tx.chat.recent(conversation, limit=HISTORY_LIMIT)
+        history = await tx.chat.history(conversation, limit=HISTORY_LIMIT)
         setting = await tx.chat.setting(pet.id)
         if setting is None:
             raise PetNotFoundError
@@ -109,12 +112,15 @@ async def take_turn(
     request = VoiceRequest(
         pet=read_pet(pet, now=now),
         persona=persona,
-        history=history,
+        history=history.lines,
         message=cmd.text,
         now=now,
         setting=setting,
+        summary=history.summary,
     )
     answer = await _ask(voice, request, deadline=now + TURN_BUDGET, clock=clock)
+    # Only returned once the answer is stored: every other way out returns inside.
+    result = _fallback(FallbackReason.VOICE_FAILED)
     async with db.transaction(cmd.actor) as tx:
         faults = (
             ()
@@ -127,7 +133,11 @@ async def take_turn(
                 # Only what the speaker said: the pet's own lines are not theirs.
                 heard=(
                     cmd.text,
-                    *(line.text for line in history if line.role is MessageRole.USER),
+                    *(
+                        line.text
+                        for line in history.lines
+                        if line.role is MessageRole.USER
+                    ),
                 ),
             )
         )
@@ -141,6 +151,7 @@ async def take_turn(
             # The code criteria (1 to 4) are checked here too, whatever the voice is.
             reason = FallbackReason.VOICE_FAILED
         else:
+            reason = None
             if turn_over_budget(answer.latency_ms, answer.usage.cost_usd):
                 # Criterion 6: the turn is kept, as it is already paid for.
                 _log.warning(
@@ -151,40 +162,21 @@ async def take_turn(
             # Proposals become buttons with TWO-67, filtered by the engine; none yet.
             turn = replace(answer.turn, proposed_actions=())
             kept = replace(answer, turn=turn)
-            if await tx.chat.complete(claim, user, kept, version, at=clock.now()):
-                return TurnResult(turn=turn, mode=ChatMode.NORMAL)
-            # Given up as lost while the voice answered: its retry got the fixed phrase.
-            return _fallback(FallbackReason.VOICE_FAILED)
-        # Why is only logged, without content: a column the speaker reads would tell
-        # them they touched a sensitive topic (ADR 0018).
-        _log.info("pet turn fell back: %s", reason.value)
-        fixed = fallback_turn(reason)
-        await tx.chat.fail(claim, user, fixed, version, at=clock.now())
-    return _fallback(reason)
-
-
-async def list_open_messages(
-    actor: UserActor, pet_id: PetId, *, db: Database, clock: Clock
-) -> tuple[ChatMessage, ...]:
-    """The messages of the caretaker's open conversation with the pet, oldest first;
-    none once it closed. A message pending past its timeout shows as failed."""
-    user = actor.user_id
-    async with db.transaction(actor) as tx:
-        people = await tx.pets.people(pet_id)
-        if people is None or chat_mode(people, user) is not ChatMode.NORMAL:
-            raise PetNotFoundError
-        now = clock.now()
-        conversation = await tx.chat.open_conversation(
-            pet_id, user, ChatMode.NORMAL, since=now - CONVERSATION_IDLE
-        )
-        found = () if conversation is None else await tx.chat.messages(conversation)
-    return tuple(_as_seen(message, now) for message in found)
-
-
-def _as_seen(message: ChatMessage, now: datetime) -> ChatMessage:
-    if message.status is MessageStatus.PENDING and claim_stale(message.created_at, now):
-        return replace(message, status=MessageStatus.FAILED)
-    return message
+            if not await tx.chat.complete(claim, user, kept, version, at=clock.now()):
+                # Given up as lost while the voice answered: its retry got the fixed
+                # phrase.
+                return _fallback(FallbackReason.VOICE_FAILED)
+            result = TurnResult(turn=turn, mode=ChatMode.NORMAL)
+        if reason is not None:
+            # Why is only logged, without content: a column the speaker reads would
+            # tell them they touched a sensitive topic (ADR 0018).
+            _log.info("pet turn fell back: %s", reason.value)
+            fixed = fallback_turn(reason)
+            await tx.chat.fail(claim, user, fixed, version, at=clock.now())
+            return _fallback(reason)
+    # The answer is committed: now the worker may read it.
+    await _enqueue(queue, TurnRecorded(claim.conversation_id))
+    return result
 
 
 async def _replay(
@@ -211,6 +203,18 @@ async def _replay(
     # The reason is not kept where the speaker reads: a failed one replays as a failure.
     reason = FallbackReason.VOICE_FAILED if failed else None
     return TurnResult(turn=stored.reply, mode=ChatMode.NORMAL, fallback=reason)
+
+
+async def _enqueue(queue: JobQueue, job: TurnRecorded) -> None:
+    # The turn is answered and stored whatever happens here: a job lost is only a
+    # summary that rolls late: the next turn's job folds what this one left
+    # (Arquitectura y convenciones, «Un caso de uso de principio a fin»). Only the type
+    # is logged.
+    try:
+        async with asyncio.timeout(ENQUEUE_TIMEOUT.total_seconds()):
+            await queue.enqueue(job)
+    except Exception as error:
+        _log.warning("turn job not enqueued: %s", type(error).__name__)
 
 
 async def _ask(

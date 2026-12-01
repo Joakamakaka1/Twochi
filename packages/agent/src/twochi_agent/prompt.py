@@ -41,6 +41,9 @@ RETRY_NOTE = (
     "las reglas del juego.</aviso>"
 )
 
+# Before the summary of what was said earlier: it comes before the open messages.
+_SUMMARY_LABEL = "Resumen de lo que habéis hablado antes de los mensajes anteriores:"
+
 _WEEKDAYS = ("lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo")
 _MONTHS = (
     "enero",
@@ -112,7 +115,13 @@ def _context(request: VoiceRequest) -> str:
         for need, label in _NEEDS.items()
         if need in reading.needs
     )
+    summary = (
+        f"{_SUMMARY_LABEL}\n<resumen>{neutralize(request.summary)}</resumen>\n"
+        if request.summary
+        else ""
+    )
     return _CONTEXT.substitute(
+        summary=summary,
         when=when,
         speaker=neutralize(setting.speaker_name),
         person=neutralize(setting.person_name),

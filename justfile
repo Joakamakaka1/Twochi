@@ -128,9 +128,12 @@ test:
     uv run --locked pytest -c pyproject.toml --disable-plugin-autoload -p anyio -p hypothesispytest -p pytest_cov
     pnpm -r --if-present run test
 
-# Start local Supabase (needs Docker). Twochi uses ports 553xx, apart from other projects.
+# Start local Supabase and the AWS emulator (needs Docker). Twochi uses ports 553xx for
+# Supabase and 9297 + 100·slot for the emulator, apart from other projects. The emulator
+# is built from infra/emulator with the package's hash pinned; it makes the worker's queue.
 up:
     supabase start
+    uv run --locked python scripts/emulator.py up
 
 # Rebuild the local database from the migrations and the seed.
 reset:
@@ -142,9 +145,16 @@ reset:
 provision *args:
     uv run --locked python scripts/provision.py "$@"
 
-# Stop local Supabase.
+# Stop local Supabase and the AWS emulator.
 down:
+    uv run --locked python scripts/emulator.py down
     supabase stop
+
+# The worker as a local process, reading the emulator's queue and folding conversations'
+# summaries with Haiku 5.5. Needs `just up` and the dev Anthropic key in ENV_FILE (the
+# gitignored .env; from a slot, the main folder's). It spends the dev workspace's budget.
+worker env_file=".env":
+    uv run --locked --env-file {{env_file}} python scripts/local_worker.py
 
 # A work slot for a ticket that runs in parallel with others (TWO-43): the worktree
 # .claude/worktrees/slot-N on BRANCH (created from origin/main when new), dependencies
@@ -161,6 +171,7 @@ slot n branch:
 [positional-arguments]
 slot-down n *flags:
     uv run --locked python scripts/slot.py down "$@"
+    uv run --locked python scripts/emulator.py down --slot "$1"
 
 # Whether the two TypeScript compilers, which go by `npm:` aliases that Dependabot never
 # updates, have a newer release past pnpm's cooldown (ADR 0019). Asks the npm registry;

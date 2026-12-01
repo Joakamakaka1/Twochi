@@ -10,10 +10,11 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from twochi_agent.dev_voice import DevPetVoice
 from twochi_agent.pydantic_ai_voice import PydanticAiPetVoice
-from twochi_api.app import create_app
+from twochi_api.app import NoJobQueue, create_app
 from twochi_api.auth import TokenVerifier
-from twochi_application.ports import Clock, PetVoice
+from twochi_application.ports import Clock, JobQueue, PetVoice
 from twochi_data.database import PostgresDatabase
+from twochi_messaging.sqs import SqsJobQueue, sqs_client
 
 
 class ApiSettings(BaseSettings):
@@ -38,6 +39,10 @@ class ApiSettings(BaseSettings):
     anthropic_api_key: SecretStr | None = Field(
         default=None, validation_alias="ANTHROPIC_API_KEY"
     )
+    # The worker's queue (a URL, not a secret). Locally `just up` makes it in the AWS
+    # emulator and `just api` reads it; production gets it with TWO-78. Without it, the
+    # jobs a turn leaves behind are dropped.
+    jobs_queue_url: str | None = None
 
 
 class SystemClock:
@@ -61,6 +66,16 @@ def build_voice(settings: ApiSettings, clock: Clock) -> PetVoice | None:
     return None
 
 
+def build_queue(settings: ApiSettings) -> JobQueue:
+    """The worker's queue, or one that drops every job when none is configured."""
+    url = (settings.jobs_queue_url or "").strip()
+    if not url:
+        return NoJobQueue()
+    # The client finds its endpoint and credentials where AWS tells: in the cloud its
+    # role, locally the emulator's variables.
+    return SqsJobQueue(sqs_client(), url)
+
+
 def build_app() -> FastAPI:
     """Read the settings and build the app with the JWKS client cached in memory."""
     settings = ApiSettings()  # pyright: ignore[reportCallIssue]
@@ -79,4 +94,10 @@ def build_app() -> FastAPI:
     dsn = (url.get_secret_value() or None) if url is not None else None
     db = PostgresDatabase(dsn, require_tls=settings.database_require_tls)
     clock = SystemClock()
-    return create_app(verifier, db=db, clock=clock, voice=build_voice(settings, clock))
+    return create_app(
+        verifier,
+        db=db,
+        clock=clock,
+        voice=build_voice(settings, clock),
+        queue=build_queue(settings),
+    )

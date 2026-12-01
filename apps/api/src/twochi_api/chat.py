@@ -15,11 +15,10 @@ from twochi_application.actors import UserActor
 from twochi_application.chat import TakeTurn, TurnResult
 from twochi_application.history import (
     GiveFeedback,
-    HistoryMessage,
     MessageExchange,
     MessagesPage,
 )
-from twochi_application.ports import MessageRole, MessageStatus
+from twochi_application.ports import HistoryMessage, MessageRole, MessageStatus
 from twochi_domain.care import CareAction
 from twochi_domain.catalog import ActivityKey, FoodKey
 from twochi_domain.chat import ChatMode

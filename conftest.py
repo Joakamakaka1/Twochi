@@ -10,13 +10,14 @@ import functools
 import json
 import os
 import tomllib
-from collections.abc import AsyncIterator, Mapping
+from collections.abc import AsyncIterator, Iterator, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from uuid import uuid4
 
 import pytest
+from emulator import clean_environment, emulator_port
 from migration_drift import migration_drift
 from slot import require_own_config
 
@@ -24,6 +25,7 @@ from twochi_application.actors import UserActor
 from twochi_data.sql import CONNECT_ERRORS, Connection, connect
 from twochi_domain.ids import CoupleId, PetId, UserId
 from twochi_domain.needs import Need
+from twochi_messaging.sqs import SqsClient, sqs_client
 
 
 @dataclass(frozen=True, slots=True)
@@ -31,12 +33,14 @@ class DatabaseUrls:
     admin: str
     api: str
     backup: str  # the dumps' read-only role (ADR 0012)
+    worker: str  # the worker's login role (TWO-69)
 
 
 _VARIABLES = (
     "TWOCHI_TEST_ADMIN_URL",
     "TWOCHI_TEST_DATABASE_URL",
     "TWOCHI_TEST_BACKUP_URL",
+    "TWOCHI_TEST_WORKER_URL",
 )
 
 
@@ -62,6 +66,7 @@ def database_urls(checkout: Path, config: str, env: Mapping[str, str]) -> Databa
         admin=url("TWOCHI_TEST_ADMIN_URL", "postgres:postgres"),
         api=url("TWOCHI_TEST_DATABASE_URL", "twochi_api:twochi-api-local"),
         backup=url("TWOCHI_TEST_BACKUP_URL", "twochi_backup:twochi-backup-local"),
+        worker=url("TWOCHI_TEST_WORKER_URL", "twochi_worker:twochi-worker-local"),
     )
 
 
@@ -74,6 +79,7 @@ _URLS = database_urls(
 ADMIN_URL = _URLS.admin
 API_URL = _URLS.api
 BACKUP_URL = _URLS.backup
+WORKER_URL = _URLS.worker
 
 
 def _uses_database(item: pytest.Item) -> bool:
@@ -82,7 +88,9 @@ def _uses_database(item: pytest.Item) -> bool:
         return True
     module = getattr(item, "module", None)
     names = vars(module) if module is not None else {}
-    return any(url in names for url in ("ADMIN_URL", "API_URL", "BACKUP_URL"))
+    return any(
+        url in names for url in ("ADMIN_URL", "API_URL", "BACKUP_URL", "WORKER_URL")
+    )
 
 
 async def _applied_migrations() -> list[str]:
@@ -247,3 +255,41 @@ async def couples() -> AsyncIterator[Couples]:
         yield Couples(admin)
     finally:
         await admin.close()
+
+
+@dataclass(frozen=True, slots=True)
+class TestQueue:
+    """A queue of the AWS emulator that only this test uses."""
+
+    __test__ = False  # Not a test class, despite the name pytest collects by.
+
+    client: SqsClient
+    url: str
+
+
+@pytest.fixture
+def queue(monkeypatch: pytest.MonkeyPatch) -> Iterator[TestQueue]:
+    """A queue in the emulator `just up` starts, as the worker's own, with its messages
+    hidden for one second once read. Each test gets its own: nothing to clean up."""
+    port = emulator_port(_CHECKOUT)
+    cleaned = clean_environment(os.environ, port, Path.home())
+    # Nothing of AWS's but the emulator's, so no real account can sign these requests.
+    for name in [name for name in os.environ if name.upper().startswith("AWS_")]:
+        monkeypatch.delenv(name)
+    for name, value in cleaned.items():
+        if name.upper().startswith("AWS_") or name == "TWOCHI_JOBS_QUEUE_URL":
+            monkeypatch.setenv(name, value)
+    client = sqs_client()
+    try:
+        url = client.create_queue(
+            QueueName=f"test-{uuid4().hex}", Attributes={"VisibilityTimeout": "1"}
+        )["QueueUrl"]
+    except Exception as error:
+        pytest.fail(
+            f"The AWS emulator is not reachable ({type(error).__name__}); start it "
+            "with `just up`."
+        )
+    try:
+        yield TestQueue(client, url)
+    finally:
+        client.delete_queue(QueueUrl=url)

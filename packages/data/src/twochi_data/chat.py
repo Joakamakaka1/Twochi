@@ -12,6 +12,7 @@ from twochi_application.ports import (
     ChatMessage,
     ChatSetting,
     Claim,
+    ConversationHistory,
     HistoryLine,
     MessageRole,
     MessageStatus,
@@ -23,6 +24,7 @@ from twochi_data.sql import (
     Row,
     int_at,
     moment_at,
+    optional_int_at,
     optional_text_at,
     text_at,
     uuid_at,
@@ -72,9 +74,16 @@ join app.profiles caretaker on caretaker.user_id = p.caretaker_user_id
 where p.id = $1
 """
 
-# The last answered exchange each way: the person's messages that the voice answered
-# and its answers. Never one still pending, nor one that got the fixed phrase, nor that
-# phrase: the voice did not say it.
+# The summary of the oldest messages, and how far it reaches.
+_SUMMARY = """
+select c.summary, c.summary_through_message_id
+from app.conversations c
+where c.id = $1
+"""
+
+# The last answered exchange each way after the summary: the person's messages that the
+# voice answered and its answers. Never one still pending, nor one that got the fixed
+# phrase, nor that phrase: the voice did not say it.
 _RECENT = """
 select role, content
 from (
@@ -82,6 +91,7 @@ from (
   from app.messages m
   left join app.messages asked on asked.id = m.reply_to
   where m.conversation_id = $1
+    and m.id > coalesce($3::bigint, 0)
     and coalesce(asked.status, m.status) = 'done'
     and m.forgotten_at is null
   order by m.id desc
@@ -203,14 +213,22 @@ class PostgresChatRepository:
         rows = await self._connection.fetch(_START, pet_id, user, mode.value, at)
         return ConversationId(uuid_at(rows[0], "id"))
 
-    async def recent(
+    async def history(
         self, conversation_id: ConversationId, *, limit: int
-    ) -> tuple[HistoryLine, ...]:
-        """The conversation's last answered messages each way, oldest first."""
-        rows = await self._connection.fetch(_RECENT, conversation_id, limit)
-        return tuple(
-            HistoryLine(MessageRole(text_at(row, "role")), text_at(row, "content"))
-            for row in rows
+    ) -> ConversationHistory:
+        """What the voice hears of the conversation: its summary, if any, and the last
+        `limit` answered messages after it that were not forgotten, oldest first."""
+        found = await self._connection.fetch(_SUMMARY, conversation_id)
+        through = (
+            optional_int_at(found[0], "summary_through_message_id") if found else None
+        )
+        rows = await self._connection.fetch(_RECENT, conversation_id, limit, through)
+        return ConversationHistory(
+            summary=optional_text_at(found[0], "summary") if found else None,
+            lines=tuple(
+                HistoryLine(MessageRole(text_at(row, "role")), text_at(row, "content"))
+                for row in rows
+            ),
         )
 
     async def messages(

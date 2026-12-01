@@ -23,21 +23,19 @@ from twochi_application.chat import (
     TakeTurn,
     TurnInProgressError,
     TurnResult,
-    list_open_messages,
     take_turn,
 )
 from twochi_application.fallbacks import FallbackReason, fallback_turn
 from twochi_application.ports import (
     ChatSetting,
     MessageRole,
-    MessageStatus,
     PetVoice,
     VoiceFailure,
     VoiceReply,
     VoiceRequest,
     VoiceUsage,
 )
-from twochi_application.testing import FakePetVoice, FixedClock
+from twochi_application.testing import FakeJobQueue, FakePetVoice, FixedClock
 from twochi_data.database import PostgresDatabase
 from twochi_data.sql import Row
 from twochi_domain.catalog import FoodKey
@@ -81,7 +79,9 @@ async def turn(
         client_message_id=key or str(uuid4()),
         text=text,
     )
-    return await take_turn(command, db=db, voice=voice, clock=FixedClock(at))
+    return await take_turn(
+        command, db=db, voice=voice, queue=FakeJobQueue(), clock=FixedClock(at)
+    )
 
 
 async def add_trait(
@@ -384,48 +384,6 @@ async def test_the_voice_hears_the_open_conversation_and_a_new_one_starts_later(
     assert conversations[0]["n"] == 2
 
 
-async def test_the_open_conversation_lists_its_messages_in_order(
-    couples: Couples, db: PostgresDatabase
-) -> None:
-    couple = await couples.create()
-    bruno = couple.actor(couple.bruno)
-    pet = couple.pet_of_alice.id
-    await turn(db, bruno, pet, FakePetVoice(HELLO), text="Hola")
-    failing = FakePetVoice(HELLO, error=VoiceFailure.FAILED)
-    await turn(db, bruno, pet, failing, text="¿Sigues?", at=T0 + timedelta(minutes=1))
-
-    listed = await list_open_messages(
-        bruno, pet, db=db, clock=FixedClock(T0 + timedelta(minutes=2))
-    )
-    expired = await list_open_messages(
-        bruno, pet, db=db, clock=FixedClock(T0 + timedelta(hours=1))
-    )
-
-    assert [(m.role, m.text, m.status) for m in listed] == [
-        (MessageRole.USER, "Hola", MessageStatus.DONE),
-        (MessageRole.PET, HELLO.text, None),
-        (MessageRole.USER, "¿Sigues?", MessageStatus.FAILED),
-        (MessageRole.PET, fallback_turn(FallbackReason.VOICE_FAILED).text, None),
-    ]
-    assert listed[1].animation is Animation.HAPPY
-    assert [m.id for m in listed] == sorted(m.id for m in listed)
-    assert expired == ()
-
-
-async def test_only_the_caretaker_lists_the_conversation(
-    couples: Couples, db: PostgresDatabase
-) -> None:
-    couple = await couples.create()
-
-    with pytest.raises(PetNotFoundError):
-        await list_open_messages(
-            couple.actor(couple.alice),
-            couple.pet_of_alice.id,
-            db=db,
-            clock=FixedClock(T0),
-        )
-
-
 async def test_a_turn_never_changes_the_pet(
     couples: Couples, db: PostgresDatabase
 ) -> None:
@@ -545,22 +503,6 @@ async def test_a_lost_claim_that_got_its_answer_returns_that_answer(
     assert voice.requests == []
 
 
-async def test_the_open_conversation_shows_a_lost_claim_as_failed(
-    couples: Couples, db: PostgresDatabase
-) -> None:
-    couple = await couples.create()
-    await stale_claim(couples, couple, answered=False)
-    bruno = couple.actor(couple.bruno)
-    pet = couple.pet_of_alice.id
-
-    waiting = await list_open_messages(bruno, pet, db=db, clock=FixedClock(T0))
-    late = FixedClock(T0 + CLAIM_TIMEOUT + timedelta(seconds=1))
-    lost = await list_open_messages(bruno, pet, db=db, clock=late)
-
-    assert [m.status for m in waiting] == [MessageStatus.PENDING]
-    assert [m.status for m in lost] == [MessageStatus.FAILED]
-
-
 @pytest.mark.parametrize(
     "text",
     [
@@ -634,7 +576,10 @@ async def test_a_voice_that_outlasts_what_is_left_of_the_budget_times_out(
 
     # With a fresh TURN_BUDGET of timeout it would wait 25 s; what is left is 0.1 s.
     result = await asyncio.wait_for(
-        take_turn(command, db=db, voice=silent, clock=LateClock()), timeout=5
+        take_turn(
+            command, db=db, voice=silent, queue=FakeJobQueue(), clock=LateClock()
+        ),
+        timeout=5,
     )
 
     assert result.fallback is FallbackReason.TIMED_OUT

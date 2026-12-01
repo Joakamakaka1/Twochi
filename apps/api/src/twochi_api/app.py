@@ -25,7 +25,6 @@ from twochi_api.chat import (
     turn_command,
     turn_out,
 )
-from twochi_api.database import ApiDatabase
 from twochi_api.home import HomeOut, home_out
 from twochi_api.persona import (
     PersonaOut,
@@ -59,6 +58,7 @@ from twochi_application.history import (
     list_messages,
 )
 from twochi_application.home import get_home
+from twochi_application.jobs import Job
 from twochi_application.persona import (
     DeletePersonaTrait,
     DeleteStyleSample,
@@ -69,10 +69,18 @@ from twochi_application.persona import (
     delete_style_sample,
     get_persona,
 )
-from twochi_application.ports import Clock, PetVoice
+from twochi_application.ports import Clock, Database, JobQueue, PetVoice
 from twochi_application.tastes import get_my_tastes, rate_taste
 from twochi_domain.catalog import ActivityKey, FoodKey
 from twochi_domain.ids import PetId, StyleSampleId, TraitId, UserId
+
+
+class NoJobQueue:
+    """The `JobQueue` of an API with no worker wired: it drops every job."""
+
+    async def enqueue(self, job: Job) -> None:
+        """Do nothing."""
+        del job
 
 
 class Health(BaseModel):
@@ -91,14 +99,17 @@ class PingResponse(BaseModel):
 def create_app(
     verifier: TokenVerifier,
     *,
-    db: ApiDatabase,
+    db: Database,
     clock: Clock,
     voice: PetVoice | None = None,
+    queue: JobQueue | None = None,
 ) -> FastAPI:
     """Build the API around a configured token verifier and the adapters it needs.
 
-    Without a voice, the chat answers 503 and every other route still works.
+    Without a voice, the chat answers 503 and every other route still works. Without a
+    queue, the slow work a turn leaves behind is dropped: no worker is wired yet.
     """
+    jobs: JobQueue = queue if queue is not None else NoJobQueue()
     app = FastAPI(
         title="Twochi API",
         openapi_url="/api/openapi.json",
@@ -243,7 +254,9 @@ def create_app(
         if voice is None:
             raise ChatUnavailableError
         command = turn_command(_actor(who), pet_id, body)
-        return turn_out(await take_turn(command, db=db, voice=voice, clock=clock))
+        return turn_out(
+            await take_turn(command, db=db, voice=voice, queue=jobs, clock=clock)
+        )
 
     # The caller's whole history with the pet, a page at a time: the newest, or the one
     # before the message `before`. Only their own conversations are ever readable.
