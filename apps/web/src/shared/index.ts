@@ -1,5 +1,6 @@
 export { needValueAt } from "./lib/needs";
 export type { NeedReading } from "./lib/needs";
+export { focusHeading } from "./lib/focusHeading";
 export { onForeground } from "./lib/foreground";
 export { landing, moveTo, pathFor, screenAt, SCREENS, stateFor, titleFor } from "./lib/navigation";
 export type { HistoryStep, Screen } from "./lib/navigation";
@@ -14,12 +15,15 @@ export {
   CONTENT_SHA256_HEADER,
   createApi,
   createSignedFetch,
+  errorKind,
   isAuthFailure,
   isStillWanted,
   LeftBehindError,
+  NetworkError,
   retryApiRead,
   retryApiWrite,
   useApi,
+  useOnline,
 } from "./api";
 export type {
   ActivityKey,
@@ -32,6 +36,7 @@ export type {
   ChatMessage,
   ChatMessages,
   Emotion,
+  ErrorKind,
   FetchLike,
   FoodKey,
   Home,
