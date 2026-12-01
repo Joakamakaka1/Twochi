@@ -31,6 +31,7 @@ from twochi_data.database import PostgresDatabase
 from twochi_data.sql import Row, int_at, text_at, uuid_at
 from twochi_domain.ids import ConversationId, MemoryId
 from twochi_domain.memory import (
+    MAX_EXTRACTION_FAILURES,
     MemoryAction,
     MemoryCandidate,
     MemoryChoice,
@@ -488,6 +489,100 @@ async def test_two_extractions_at_once_write_once(
     assert "Bruno tiene un perro llamado Rex." not in contents
 
 
+async def test_a_conversation_that_keeps_failing_is_left_alone_after_three_sweeps(
+    couples: Couples, worker: PostgresDatabase
+) -> None:
+    couple = await couples.create()
+    chat = await talk(couples, couple, "Mi perro se llama Rex")
+    broken = FakeMemoryExtractor(fail_extract=True)
+
+    for sweep_number in range(MAX_EXTRACTION_FAILURES):
+        at = NOW + timedelta(minutes=15 * sweep_number)
+        queue = FakeJobQueue()
+        await sweep(db=worker, queue=queue, clock=FixedClock(at), limit=EVERYTHING)
+        assert ExtractMemories(chat.id) in queue.jobs
+        with pytest.raises(MemoryExtractorError):
+            await run(worker, chat.id, broken, now=at)
+
+    queue = FakeJobQueue()
+    later = NOW + timedelta(minutes=15 * MAX_EXTRACTION_FAILURES)
+    await sweep(db=worker, queue=queue, clock=FixedClock(later), limit=EVERYTHING)
+    assert ExtractMemories(chat.id) not in queue.jobs
+    # It stays unmarked and nothing was written: only the sweep gave up on it.
+    assert await kept(couples, chat.id) == []
+    assert (await conversation_row(couples, chat.id))["memory_extracted_at"] is None
+
+
+async def test_the_retries_of_one_job_count_as_one_failure(
+    couples: Couples, worker: PostgresDatabase
+) -> None:
+    couple = await couples.create()
+    chat = await talk(couples, couple, "Mi perro se llama Rex")
+    broken = FakeMemoryExtractor(fail_extract=True)
+
+    # The queue delivers a job three times within a minute or two.
+    for seconds in (0, 70, 140):
+        with pytest.raises(MemoryExtractorError):
+            await run(worker, chat.id, broken, now=NOW + timedelta(seconds=seconds))
+
+    queue = FakeJobQueue()
+    await sweep(
+        db=worker,
+        queue=queue,
+        clock=FixedClock(NOW + timedelta(minutes=15)),
+        limit=EVERYTHING,
+    )
+    assert ExtractMemories(chat.id) in queue.jobs
+
+
+async def test_a_failure_leaves_no_text_in_the_conversations_row(
+    couples: Couples, worker: PostgresDatabase
+) -> None:
+    couple = await couples.create()
+    chat = await talk(couples, couple, "Mi perro se llama Rex")
+
+    with pytest.raises(EmbedderError):
+        await run(
+            worker,
+            chat.id,
+            FakeMemoryExtractor(
+                candidates=[memory_candidate("Bruno tiene un perro.", chat.said)]
+            ),
+            FakeEmbedder(fail=True),
+        )
+
+    row = (
+        await couples.admin.fetch(
+            "select extraction_failures, extraction_failed_at "
+            "from app.conversations where id = $1",
+            chat.id,
+        )
+    )[0]
+    assert int_at(row, "extraction_failures") == 1
+    assert row["extraction_failed_at"] == NOW
+
+
+async def test_a_conversation_that_failed_waits_behind_those_that_did_not(
+    couples: Couples, worker: PostgresDatabase
+) -> None:
+    couple = await couples.create()
+    failing = await talk(couples, couple, "Hola", idle=timedelta(days=4000))
+    await couples.admin.execute(
+        "update app.conversations set extraction_failures = 2, "
+        "extraction_failed_at = $2 where id = $1",
+        failing.id,
+        NOW,
+    )
+    fine = await talk(couples, couple, "Hola", idle=timedelta(days=3999))
+    queue = FakeJobQueue()
+
+    await sweep(db=worker, queue=queue, clock=FixedClock(NOW), limit=EVERYTHING)
+
+    assert queue.jobs.index(ExtractMemories(fine.id)) < queue.jobs.index(
+        ExtractMemories(failing.id)
+    )
+
+
 async def test_a_conversation_still_open_is_not_extracted(
     couples: Couples, worker: PostgresDatabase
 ) -> None:
@@ -830,9 +925,16 @@ async def test_what_the_other_person_shared_is_context_and_is_never_retired(
         visibility="couple",
     )
     update = "Bruno ya no tiene un perro llamado Rex."
+    delete = "Bruno no tiene perro."
     extractor = FakeMemoryExtractor(
-        candidates=[memory_candidate(update, chat.said)],
-        choices={update: MemoryChoice(MemoryAction.UPDATE, shared)},
+        candidates=[
+            memory_candidate(update, chat.said),
+            memory_candidate(delete, chat.said),
+        ],
+        choices={
+            update: MemoryChoice(MemoryAction.UPDATE, shared),
+            delete: MemoryChoice(MemoryAction.DELETE, shared),
+        },
     )
 
     await run(worker, chat.id, extractor)
@@ -840,7 +942,11 @@ async def test_what_the_other_person_shared_is_context_and_is_never_retired(
     (request,) = extractor.reconcile_requests
     assert shared in {m.id for m in request.cases[0].similar}
     untouched = await couples.admin.fetch(
-        "select superseded_by from app.memories where id = $1", shared
+        "select superseded_by, deleted_at from app.memories where id = $1", shared
     )
     assert untouched[0]["superseded_by"] is None
-    assert update in {text_at(r, "content") for r in await kept(couples, chat.id)}
+    assert untouched[0]["deleted_at"] is None
+    # An update of what is not the speaker's is an add, and a delete of it is nothing.
+    contents = {text_at(r, "content") for r in await kept(couples, chat.id)}
+    assert update in contents
+    assert delete not in contents

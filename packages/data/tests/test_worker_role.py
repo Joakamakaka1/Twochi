@@ -55,6 +55,8 @@ WRITES = {
     ("conversations", "summary_through_message_id"),
     ("conversations", "memory_extracted_at"),
     ("conversations", "extraction_version"),
+    ("conversations", "extraction_failures"),
+    ("conversations", "extraction_failed_at"),
     *(("memories", column) for column in MEMORY_INSERTS | MEMORY_UPDATES),
 }
 DENIED = r"permission denied|must be|not permitted"
@@ -441,12 +443,20 @@ async def test_it_reads_the_memories_of_every_couple(
     assert len(rows) == 2
 
 
+async def speaking_for(worker: Connection, speaker: UUID) -> None:
+    """Tell the policies whose conversation the job is extracting, as the repository
+    does at the start of every write."""
+    await worker.execute("select set_config('twochi.speaker', $1, false)", str(speaker))
+
+
 async def test_it_replaces_or_deletes_a_memory_that_is_still_active_only_once(
     couples: Couples, worker: Connection
 ) -> None:
     couple = await couples.create()
     _, first = await stored_memory(couples, worker, couple)
     _, second = await stored_memory(couples, worker, couple)
+    _, third = await stored_memory(couples, worker, couple)
+    await speaking_for(worker, couple.bruno)
 
     assert (
         await worker.execute(
@@ -462,16 +472,108 @@ async def test_it_replaces_or_deletes_a_memory_that_is_still_active_only_once(
     )
     assert (
         await worker.execute(
-            "update app.memories set superseded_by = $2 where id = $1", second, first
+            "update app.memories set superseded_by = $2 where id = $1", second, third
         )
         == "UPDATE 1"
     )
     assert (
         await worker.execute(
-            "update app.memories set superseded_by = $2 where id = $1", second, first
+            "update app.memories set superseded_by = $2 where id = $1", second, third
         )
         == "UPDATE 0"
     )
+
+
+async def test_it_retires_nothing_without_saying_whose_conversation_it_is(
+    couples: Couples, worker: Connection
+) -> None:
+    couple = await couples.create()
+    _, memory = await stored_memory(couples, worker, couple)
+
+    changed = await worker.execute(
+        "update app.memories set deleted_at = now() where id = $1", memory
+    )
+
+    assert changed == "UPDATE 0"
+
+
+async def test_it_retires_only_what_the_speaker_of_the_job_told(
+    couples: Couples, worker: Connection
+) -> None:
+    ours, theirs = await couples.create(), await couples.create()
+    _, mine = await stored_memory(couples, worker, ours)
+    _, other_couples = await stored_memory(couples, worker, theirs)
+    # The other person of the same couple told this one, in private, to the same pet.
+    elsewhere = await couples.admin.fetch(
+        "insert into app.memories (couple_id, pet_id, speaker_user_id, kind, content, "
+        "content_hash, importance, embedding, embedding_model, extraction_version) "
+        "values ($1, $2, $3, 'fact', 'Otra.', md5('Otra.' || $2::text), 5, $4, 'm', "
+        "'v') "
+        "returning id",
+        ours.id,
+        ours.pet_of_alice.id,
+        ours.alice,
+        VECTOR,
+    )
+    alices = uuid_at(elsewhere[0], "id")
+    await speaking_for(worker, ours.bruno)
+
+    for other in (alices, other_couples):
+        assert (
+            await worker.execute(
+                "update app.memories set deleted_at = now() where id = $1", other
+            )
+            == "UPDATE 0"
+        )
+    assert (
+        await worker.execute(
+            "update app.memories set deleted_at = now() where id = $1", mine
+        )
+        == "UPDATE 1"
+    )
+
+
+async def test_it_never_retires_a_memory_shared_with_the_couple(
+    couples: Couples, worker: Connection
+) -> None:
+    couple = await couples.create()
+    _, memory = await stored_memory(couples, worker, couple)
+    await couples.admin.execute(
+        "update app.memories set visibility = 'couple' where id = $1", memory
+    )
+    await speaking_for(worker, couple.bruno)
+
+    changed = await worker.execute(
+        "update app.memories set deleted_at = now() where id = $1", memory
+    )
+
+    assert changed == "UPDATE 0"
+
+
+async def test_a_memory_is_replaced_only_by_one_of_the_same_pet_and_speaker(
+    couples: Couples, worker: Connection
+) -> None:
+    ours, theirs = await couples.create(), await couples.create()
+    _, old = await stored_memory(couples, worker, ours)
+    _, foreign = await stored_memory(couples, worker, theirs)
+    _, own = await stored_memory(couples, worker, ours)
+    other_pet = await couples.admin.fetch(
+        "insert into app.memories (couple_id, pet_id, speaker_user_id, kind, content, "
+        "content_hash, importance, embedding, embedding_model, extraction_version) "
+        "values ($1, $2, $3, 'fact', 'Mascota.', md5('Mascota.' || $2::text), 5, $4, "
+        "'m', 'v') returning id",
+        ours.id,
+        ours.pet_of_bruno.id,
+        ours.bruno,
+        VECTOR,
+    )
+    await speaking_for(worker, ours.bruno)
+    update = "update app.memories set superseded_by = $2 where id = $1"
+
+    for replacement in (foreign, uuid_at(other_pet[0], "id"), old):
+        with pytest.raises(Exception, match="row-level security"):
+            await worker.execute(update, old, replacement)
+    assert await worker.execute(update, old, own) == "UPDATE 1"
 
 
 @pytest.mark.parametrize(
