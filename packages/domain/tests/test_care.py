@@ -28,7 +28,7 @@ from twochi_domain.catalog import (
 )
 from twochi_domain.ids import CoupleId, PetId, UserId
 from twochi_domain.needs import Need, NeedState
-from twochi_domain.pet import Pet, read_pet
+from twochi_domain.pet import SAD_FROM, Pet, read_pet
 
 T0 = datetime(2026, 11, 22, 12, 0, tzinfo=UTC)
 ALICE = UserId(UUID("00000000-0000-4000-8000-00000000000a"))
@@ -163,7 +163,7 @@ def test_feeding_a_nearly_full_pet_stops_at_one_hundred() -> None:
 def test_playing_with_exactly_ten_energy_is_allowed() -> None:
     outcome = apply(pet(values={Need.ENERGY: 10}), CareAction.PLAY)
 
-    assert values_of(outcome.pet)[Need.ENERGY] == 2
+    assert values_of(outcome.pet)[Need.ENERGY] == 5
 
 
 def test_needs_are_brought_to_now_before_the_effect() -> None:
@@ -587,28 +587,33 @@ def average_at(subject: Pet, moment: datetime) -> float:
     return fmean(r.value for r in read_pet(subject, now=moment).needs.values())
 
 
-@given(values=need_values, asleep=st.booleans(), first=some_time, then=some_time)
-def test_the_average_never_rises_between_two_actions(
-    values: dict[Need, float], asleep: bool, first: timedelta, then: timedelta
+@given(values=need_values, first=some_time, then=some_time)
+def test_awake_the_average_never_rises_between_two_actions(
+    values: dict[Need, float], first: timedelta, then: timedelta
 ) -> None:
-    subject = pet(values=values, asleep=asleep)
+    subject = pet(values=values)
     earlier, later = T0 + first, T0 + first + then
-    falling = [n for n in Need if n is not Need.ENERGY]
-    # Asleep, energy gains 12 per hour while the other four lose 13.5 together, but a
-    # need that reached 0 stops losing: past that point the average may rise (below).
-    assume(
-        not asleep
-        or all(read_pet(subject, now=later).needs[n].value > 0 for n in falling)
-    )
 
     assert average_at(subject, later) <= average_at(subject, earlier) + 1e-9
 
 
-def test_asleep_with_needs_at_zero_the_average_rises_with_energy() -> None:
-    # The known exception to the property above, kept visible on purpose.
-    subject = pet(values=dict.fromkeys(Need, 0), asleep=True)
+def test_asleep_the_average_rises_while_energy_is_not_full() -> None:
+    # Energy gains 12 an hour and the other four lose 8.5 together.
+    subject = pet(values=dict.fromkeys(Need, 50), asleep=True)
 
-    assert average_at(subject, T0 + hours(1)) == pytest.approx(12 / 5)
+    assert average_at(subject, T0 + hours(1)) == pytest.approx(50 + 3.5 / 5)
+
+
+@given(values=need_values, passed=some_time)
+def test_asleep_the_average_never_drops_below_the_sick_level_from_above(
+    values: dict[Need, float], passed: timedelta
+) -> None:
+    # Between two actions a pet never dips below the sick level and comes back up, so
+    # the action that follows is where it is marked sick.
+    subject = pet(values=values, asleep=True)
+    assume(average_at(subject, T0) >= SAD_FROM)
+
+    assert average_at(subject, T0 + passed) >= SAD_FROM - 1e-9
 
 
 @given(values=need_values, passed=some_time)
