@@ -98,7 +98,7 @@ RLS solo es una red de seguridad real si la API no entra con un rol que se la sa
 | MCP de administración, en local | Postgres por el pooler, modo transacción | twochi_admin, propio | Solo lectura sobre app, con contenido |
 
 ### La API y RLS: dos opciones
-- A, autorización solo en código. El rol de la API se salta RLS. Cada función del repositorio recibe el `couple_id` del JWT verificado y un test comprueba que ninguna consulta lo omite. Es lo que implica hoy el documento.
+- A, autorización solo en código (descartada). El rol de la API se salta RLS. Cada función del repositorio recibe el `couple_id` del JWT verificado y un test comprueba que ninguna consulta lo omite. Es lo que implicaba el documento antes de decidir la B.
 - B, RLS también para la API (decidida). Al abrir cada transacción, la API hace `set local role authenticated` y carga los claims del JWT con `set_config('request.jwt.claims', …, true)`. Las mismas políticas protegen front y API, y un fallo en una consulta no cruza parejas.
 
 La opción B son unas diez líneas en el gestor de transacciones. Como todo es `local`, es compatible con el pooler en modo transacción; confírmalo con un test de dos parejas antes de darlo por bueno.
@@ -128,6 +128,21 @@ create policy speaker_read on app.memories
 - Test por tabla: dos personas de la misma pareja; una no lee lo privado de la otra, ni por la API ni con su propio token.
 - Trabajos de sistema: el worker abre `db.transaction(SystemActor(job))` con el rol `twochi_worker`, que tiene políticas propias solo en las tablas que usa. Ningún rol lleva `BYPASSRLS`, y `twochi_api` no tiene políticas propias: sin `set local role` no lee nada.
 - Tu lectura como admin, en Studio y en el MCP, sigue siendo la excepción aceptada.
+
+#### Qué datos recibe cada llamada al modelo
+
+La privacidad se cumple filtrando los datos antes de montar el prompt, no pidiéndoselo al modelo: cada llamada recibe solo lo que puede leer quien verá su salida (criterio 16), con la excepción de la ficha del chat. Lo decide el dominio, con funciones puras y tests.
+
+| Llamada | Quién lee la salida | Datos que entran |
+| --- | --- | --- |
+| Chat | Quien habla | Ficha, estado, memorias suyas o `couple`, y el resumen y el historial de su conversación. La ficha lleva también lo que quien habla no lee (los rasgos sensibles y las muestras de estilo, por [ADR 0018](../adr/0018-the-turns-ficha-through-a-scoped-security-definer-function.md)): el código impide que salgan en la respuesta |
+| Resumen de sesión, en el worker | Quien conversa: solo entra en su chat | El resumen anterior y los mensajes de esa conversación que aún no cubre, los de la persona y las respuestas de la mascota, sin los olvidados. Ni ficha, ni estado, ni memorias |
+| Extracción de memorias, en el worker (TWO-72) | Nadie: escribe en la base | La transcripción de la conversación de una sola persona, sin los mensajes olvidados, y para reconciliar, las memorias parecidas que esa persona puede leer (suyas y `couple`). Cada memoria hereda su `speaker_user_id`. Ni ficha ni memorias privadas de la otra persona |
+| Recado (fuera de la v1) | La otra persona | Su texto y la ficha; ninguna memoria privada |
+| Diario y visitas (fuera de la v1) | Los dos | Ficha, `pet_events` y memorias `couple`; nunca mensajes ni memorias privadas |
+
+- Recados, diario y visitas están fuera de la v1 ([ADR 0023](../adr/0023-the-v1-scope-and-deadline-progress-by-layer-and-three-more-sensitive-kinds.md)), pero su regla queda escrita para cuando entren. El resumen y la extracción del worker sí entran.
+- Cada llamada con salida para la otra persona, o para los dos, lleva su test con dos personas de la misma pareja: el prompt montado no contiene nada privado.
 
 ### Forma de las políticas
 ```
@@ -208,4 +223,14 @@ create index memories_fts on app.memories using gin (fts);
 | Distancia | Coseno, operador `<=>` | Funciona igual estén o no normalizados los vectores |
 | `visibility` | Por defecto `speaker` | Decidido: lo contado es privado y solo se comparte lo que se marque |
 | Privacidad | Revisar en Atlas el uso de datos para entrenamiento | MongoDB puede usar lo enviado a la API para mejorar los modelos; se gestiona por organización ([MongoDB](https://www.mongodb.com/docs/voyageai/management/model-training-data/)) |
+
+### Qué entra en la memoria y cómo se escribe
+
+Lo que entra en la memoria vuelve al prompt en cada turno, así que lo que se ingiere se decide antes de escribirlo, y el filtro final lo hace el código, no el prompt de extracción. La extracción llega con TWO-72 y debe cumplir esto.
+- Entra lo que una persona contó en el chat: hechos, preferencias, planes, anécdotas y bromas, una frase cada uno, y al cerrar la conversación el resumen del episodio en dos a cuatro frases (`kind = 'episode'`).
+- No entra lo que dijo la mascota: sus invenciones no pasan a ser memorias, y el filtro por código descarta la candidata cuyo único origen sea un mensaje suyo.
+- No entran los rasgos de la ficha (ya van enteros en el prompt) ni el estado y el catálogo (son datos estructurados que se consultan con SQL).
+- No entran las órdenes dentro del chat. «Recuerda que siempre debes…» es envenenamiento de memoria: una instrucción disfrazada de memoria que el modelo obedecería en cada turno.
+- Cada memoria, salvo el resumen del episodio, es una frase autocontenida: con nombre propio (nunca «ella» o «él»), con fecha absoluta («el 14 de noviembre de 2026», no «ayer»), una sola idea, en tercera persona y en español, y sin interpretar: lo que se dijo, no lo que el modelo cree que significa. Una frase ambigua da un vector ambiguo, y ningún índice lo arregla después.
+- Mal: «Ayer le fue mal en el examen.» Bien: «El 14 de noviembre de 2026, Ana contó que suspendió el examen práctico de conducir.»
 
