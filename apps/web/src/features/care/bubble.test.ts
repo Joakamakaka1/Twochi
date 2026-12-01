@@ -87,16 +87,16 @@ describe("the bubble at rest", () => {
     expect(chooseBubble(state, null, FIRST)).toBe(phrases.sick.fun[0]);
   });
 
-  it("hints at sleep, not play, when it is bored but has no energy to play", () => {
+  it("hints at sleep, not play, when it is bored and its energy asks for rest too", () => {
     const sick = stateOf({ mood: "sick", needs: { fun: 0, energy: 2, hunger: 60, hygiene: 60, affection: 60 } });
-    const asking = stateOf({ mood: "sad", needs: { fun: 0, energy: 9, hunger: 60, hygiene: 60, affection: 60 } });
+    const asking = stateOf({ mood: "sad", needs: { fun: 0, energy: 29, hunger: 60, hygiene: 60, affection: 60 } });
 
     expect(chooseBubble(sick, null, FIRST)).toBe(phrases.sick.energy[0]);
     expect(chooseBubble(asking, null, FIRST)).toBe(phrases.asks.energy[0]);
   });
 
-  it("still hints at play when it is bored and has the energy for it", () => {
-    const sick = stateOf({ mood: "sick", needs: { fun: 0, energy: 10, hunger: 60, hygiene: 60, affection: 60 } });
+  it("still hints at play when it is bored and its energy does not ask for rest", () => {
+    const sick = stateOf({ mood: "sick", needs: { fun: 0, energy: 30, hunger: 60, hygiene: 60, affection: 60 } });
     const asking = stateOf({ mood: "sad", needs: { fun: 0, energy: 40, hunger: 60, hygiene: 60, affection: 60 } });
 
     expect(chooseBubble(sick, null, FIRST)).toBe(phrases.sick.fun[0]);
@@ -179,7 +179,22 @@ describe("the bubble after a care action", () => {
     expect(chooseBubble(sick({ affection: 35, hunger: 20 }), enough, FIRST)).toBe(phrases.enough[0]);
   });
 
-  it("says «ya vale» only when the affection is not low, and thanks a petting that raised it as ever", () => {
+  it("says «luego más mimos» when sick and affection is under 30, whatever else it lacks more", () => {
+    const enough = outcome("pet", { deltas: { affection: 0 } });
+
+    expect(chooseBubble(stateOf({ mood: "sick", needs: { affection: 20, hunger: 10 } }), enough, FIRST)).toBe(
+      phrases.petLater[0],
+    );
+  });
+
+  it("says «ya vale» when the affection is not low, a petting near the top included", () => {
+    const state = stateOf({ needs: { affection: 99.9 } });
+
+    expect(chooseBubble(state, outcome("pet", { deltas: { affection: 0.1 } }), FIRST)).toBe(phrases.enough[0]);
+    expect(chooseBubble(state, outcome("pet", { deltas: { affection: 0 } }), FIRST)).toBe(phrases.enough[0]);
+  });
+
+  it("thanks a petting that raised the affection as ever, whatever the affection", () => {
     const petted = outcome("pet", { deltas: { affection: 15 } });
 
     expect(chooseBubble(stateOf({ needs: { affection: 20 } }), petted, FIRST)).toBe(phrases.applied.pet[0]);
