@@ -41,6 +41,7 @@ Diez puertos, todos `typing.Protocol` definidos en `twochi_application`. Un puer
 | `TurnJudge` | Puntuar una muestra de turnos | `evals`: Haiku 5.5 como alarma | Doble |
 | `InputScreen` | Cribar el mensaje en modo sombra | `guardrails`: Bedrock | Doble |
 | `JobQueue` | Encolar trabajo para el worker | `messaging`: SQS | Doble en memoria; emulador en integración |
+| `SessionSummarizer` | Plegar mensajes en el resumen rodante de una conversación | `agent`: Haiku 5.5 | Doble con el resumen y el fallo a elegir |
 | `Scheduler` | Programar avisos | `messaging`: EventBridge Scheduler | Doble en memoria; emulador en integración |
 | `PushSender` | Enviar notificaciones | `messaging`: Web Push | Doble |
 | `Clock` | Dar la hora | Reloj del sistema | Reloj fijo |
@@ -101,7 +102,8 @@ async def take_turn(
 - La clave se reserva antes del modelo. El mensaje del usuario entra como pendiente en la primera transacción; un duplicado en vuelo recibe la respuesta guardada o un 409, y no paga otra llamada.
 - Un plazo, dos llamadas. El turno tiene 25 s y el puerto `PetVoice` hace dos llamadas al modelo como máximo, sea cual sea el fallo.
 - Sin memorias antes que sin respuesta. Si Voyage falla o tarda más de 2 s, el turno sigue sin recuerdos.
-- El encolado no tumba el turno. Si SQS falla tras guardar, se responde igual y el barrido recoge el trabajo.
+- El encolado no tumba el turno. Se encola tras guardar la respuesta y con un plazo de 2 s; si SQS falla o tarda, se responde igual y el barrido recoge el trabajo.
+- El resumen rodante lo hace el worker, nunca el turno. `record_turn` pliega los 6 mensajes respondidos más antiguos cuando quedan más de 12 fuera del resumen, y el prompt oye el resumen y los mensajes posteriores, sin los olvidados. Repetir el trabajo no duplica nada: el guardado solo cambia el resumen si sigue cubriendo hasta donde se leyó. El puerto `SessionSummarizer` existe porque Haiku está al otro lado de la red, cuesta dinero y varía: sin él, `record_turn` no se podría probar sin gastar ni sin azar, y no sería un adaptador más de `PetVoice`, cuya entrada y salida son las de un turno.
 
 ## Patrones: los que se usan y los que no
 
@@ -209,7 +211,7 @@ Cada capa se prueba donde su fallo sale más barato. Los casos de uso van contra
 | Aplicación | Cada caso de uso de principio a fin | Supabase local con RLS real; dobles para modelo, Voyage, Bedrock, cola y push |
 | `data` | RLS y consultas | El test de dos parejas y uno por consulta no trivial |
 | `agent` | Prompt renderizado, esquema de salida y rechazos | El modelo falso de Pydantic AI. Llamadas reales solo en evals y en el humo |
-| `messaging` | SQS y Scheduler | El emulador de AWS, como ya fija CI/CD e IaC |
+| `messaging` | SQS y Scheduler | El emulador de AWS ([ADR 0024](../adr/0024-the-aws-emulator-for-the-local-worker-and-ci.md)): `just up` lo arranca junto a Supabase y CI con el mismo script |
 | `api` y `worker` | Autenticación `aal2`, paso de errores a HTTP y forma de la respuesta | La app montada con dobles. Pocos tests, porque ahí no hay lógica |
 | Front | Hooks y lógica de cada funcionalidad | `vitest`. Sin snapshots del 3D: la escena se prueba en el móvil |
 

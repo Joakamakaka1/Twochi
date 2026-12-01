@@ -65,7 +65,7 @@ jobs:
             fi >> "$GITHUB_OUTPUT"
           }
           # By folder, not by extension: prompts, fixtures and data also feed the tests.
-          flag '(\.py$|^packages/|^apps/(api|worker|mcp)/|^supabase/|^\.github/scripts/|^pyproject\.toml$|^uv\.lock$|^\.python-version$)' python
+          flag '(\.py$|^packages/|^apps/(api|worker|mcp)/|^supabase/|^infra/emulator/|^\.github/scripts/|^pyproject\.toml$|^uv\.lock$|^\.python-version$)' python
           # A change in apps/api also checks the front, which depends on its contract.
           flag '^(apps/web/|apps/api/|packages/api-client/|package\.json$|pnpm-lock\.yaml$|pnpm-workspace\.yaml$)' web
           flag '^infra/' infra
@@ -94,6 +94,10 @@ jobs:
       # and its gateway, which `just provision`'s test drives; nothing else.
       - run: >-
           supabase start -x realtime,storage-api,imgproxy,mailpit,postgrest,postgres-meta,studio,edge-runtime,logflare,vector,supavisor
+      # The AWS emulator, as `just up` starts it: the queue tests send, read and delete
+      # in it. A container on the runner, bound to loopback, with no AWS credentials
+      # and no secret: it builds from infra/emulator, whose package hash is pinned.
+      - run: uv run --locked python scripts/emulator.py up
       - run: just check-db
       - run: just check-py
       # Last: it rebuilds the database. Catches a CLI or image update that breaks the
