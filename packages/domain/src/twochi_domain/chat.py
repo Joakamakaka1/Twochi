@@ -25,6 +25,8 @@ TURN_BUDGET = timedelta(seconds=25)
 CLAIM_TIMEOUT = timedelta(seconds=60)
 # How many of the open conversation's last messages the voice hears.
 HISTORY_LIMIT = 12
+# How many messages of the whole history one page brings.
+HISTORY_PAGE_SIZE = 30
 
 
 def chat_mode(people: PetPeople, user: UserId) -> ChatMode | None:

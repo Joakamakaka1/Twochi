@@ -13,6 +13,7 @@ from twochi_api.auth import AuthUnavailableError, MfaRequiredError, Unauthentica
 from twochi_api.chat import ChatUnavailableError
 from twochi_application.care import IdempotencyKeyReusedError, PetNotFoundError
 from twochi_application.chat import TurnInProgressError
+from twochi_application.history import MessageNotFoundError
 from twochi_application.persona import (
     CategoryNotAllowedError,
     StyleSampleNotFoundError,
@@ -96,6 +97,11 @@ async def _category_not_allowed(_request: Request, _error: Exception) -> JSONRes
 
 async def _traits_full(_request: Request, _error: Exception) -> JSONResponse:
     return problem(422, "traits_full", "No room for another trait")
+
+
+async def _message_not_found(_request: Request, _error: Exception) -> JSONResponse:
+    # Unknown, not an answer, or anyone else's: only who talked ever sees a message.
+    return problem(404, "not_found", "Request failed")
 
 
 async def _style_sample_not_found(_request: Request, _error: Exception) -> JSONResponse:
@@ -182,6 +188,7 @@ def install(app: FastAPI) -> None:
     app.add_exception_handler(TraitChangeRefusedError, _trait_change_refused)
     app.add_exception_handler(CategoryNotAllowedError, _category_not_allowed)
     app.add_exception_handler(TraitsFullError, _traits_full)
+    app.add_exception_handler(MessageNotFoundError, _message_not_found)
     app.add_exception_handler(StyleSampleNotFoundError, _style_sample_not_found)
     app.add_exception_handler(StyleSamplesFullError, _style_samples_full)
     app.add_exception_handler(InvalidItemError, _invalid_item)

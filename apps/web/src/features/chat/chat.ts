@@ -1,4 +1,4 @@
-import { mutationOptions, queryOptions } from "@tanstack/react-query";
+import { infiniteQueryOptions, mutationOptions } from "@tanstack/react-query";
 import type { QueryClient } from "@tanstack/react-query";
 
 import {
@@ -14,6 +14,7 @@ import {
   texts,
 } from "../../shared";
 import type { ApiClient, ChatMessage, ChatMessages, Turn, TurnBody } from "../../shared";
+import { olderPageParam } from "./history";
 
 /** A message as the person writes it: how long it is and whether it may go. */
 export interface Draft {
@@ -76,26 +77,33 @@ export function chatFailureText(error: unknown): string | null {
   return texts.failure;
 }
 
-/** One line of the chat: who says it, and a short note under it, or null. */
+/** One line of the chat: who says it, and a short note under it, or null. A pet's answer
+ * brings its id and the mark its person gave it, to mark it or change the mark. */
 export interface ChatLine {
   key: string;
   from: "me" | "pet";
   text: string;
   note: string | null;
+  answer?: { id: number; feedback: ChatMessage["feedback"] };
 }
 
 /**
- * The open conversation as lines, then the message on its way, unless the conversation
- * already brings it. A message still waiting says so; one the pet never answered too
- * (a fixed phrase is an answer: the API keeps it as the pet's).
+ * The history as lines, then the message on its way, unless the history already brings
+ * it. A message still waiting says so; one the pet never answered too (a fixed phrase is
+ * an answer: the API keeps it as the pet's).
  */
 export function chatLines(messages: readonly ChatMessage[], sending: TurnBody | null): ChatLine[] {
-  const lines: ChatLine[] = messages.map((message, index) => ({
-    key: String(message.id),
-    from: message.role === "user" ? "me" : "pet",
-    text: message.text,
-    note: message.role === "user" ? userNote(message, messages[index + 1]) : null,
-  }));
+  const lines: ChatLine[] = messages.map((message, index) =>
+    message.role === "user"
+      ? { key: String(message.id), from: "me", text: message.text, note: userNote(message, messages[index + 1]) }
+      : {
+          key: String(message.id),
+          from: "pet",
+          text: message.text,
+          note: null,
+          answer: { id: message.id, feedback: message.feedback },
+        },
+  );
   const listed = messages.some(
     (message) => message.role === "user" && message.status === "pending" && message.text === sending?.text,
   );
@@ -111,19 +119,26 @@ function userNote(message: ChatMessage, next: ChatMessage | undefined): string |
   return null;
 }
 
-// The caller's open conversation with the pet they care for.
+// The caller's whole history with the pet they care for, a page at a time.
 export const messagesKey = (petId: string) => ["messages", petId] as const;
 
-export async function readMessages(api: ApiClient, petId: string): Promise<ChatMessages> {
+/** One page of the history: the newest, or the one before the message `before`. */
+export async function readMessages(api: ApiClient, petId: string, before?: number): Promise<ChatMessages> {
   const { data, error, response } = await api.GET("/api/pets/{pet_id}/messages", {
-    params: { path: { pet_id: petId } },
+    params: { path: { pet_id: petId }, query: { before } },
   });
   if (data === undefined) throw apiError(response.status, error);
   return data;
 }
 
 export function messagesQuery(api: ApiClient, petId: string) {
-  return queryOptions({ queryKey: messagesKey(petId), queryFn: () => readMessages(api, petId), retry: retryApiRead });
+  return infiniteQueryOptions({
+    queryKey: messagesKey(petId),
+    queryFn: ({ pageParam }) => readMessages(api, petId, pageParam),
+    initialPageParam: undefined as number | undefined,
+    getNextPageParam: olderPageParam,
+    retry: retryApiRead,
+  });
 }
 
 export async function sendTurn(api: ApiClient, petId: string, body: TurnBody): Promise<Turn> {
