@@ -1,9 +1,23 @@
 import { useCallback, useEffect, useState } from "react";
 
 import type { CareAction, CareActionResult } from "../../shared";
-import { heard, tickled } from "./bubble";
+import { heard, sameOutcome, tickled } from "./bubble";
 import type { LastOutcome } from "./bubble";
 import { startRestRounds } from "./restRounds";
+
+interface Said {
+  last: LastOutcome | null;
+  luck: number;
+  round: number;
+}
+
+// What the bubble holds once `last` is the last outcome: a new outcome draws a new luck and
+// starts its rounds over; one that is the same event with only its memory changed (the
+// pettings spent, learned during a fit of tickles) leaves the words it was saying.
+function changed(before: Said, last: LastOutcome): Said {
+  if (last === before.last) return before;
+  return sameOutcome(before.last, last) ? { ...before, last } : { last, luck: Math.random(), round: 0 };
+}
 
 /**
  * What the pet's bubble needs besides the pet: the last care outcome, a luck drawn again
@@ -12,7 +26,7 @@ import { startRestRounds } from "./restRounds";
  * the next every 20 to 30 seconds, so a pet left alone does not repeat itself.
  */
 export function usePetBubble() {
-  const [said, setSaid] = useState<{ last: LastOutcome | null; luck: number; round: number }>(() => ({
+  const [said, setSaid] = useState<Said>(() => ({
     last: null,
     luck: Math.random(),
     round: 0,
@@ -20,17 +34,11 @@ export function usePetBubble() {
   // Stable, so Casa's care taps (and their lock) live as long as Casa. An answer that
   // adds nothing to a giggle in course leaves it on screen.
   const hear = useCallback((action: CareAction, result: CareActionResult) => {
-    setSaid((before) => {
-      const last = heard(before.last, action, result, Date.now());
-      return last === before.last ? before : { last, luck: Math.random(), round: 0 };
-    });
+    setSaid((before) => changed(before, heard(before.last, action, result, Date.now())));
   }, []);
   // A fit of tickles keeps its giggle (and its luck) while it goes on.
   const hearTickle = useCallback(() => {
-    setSaid((before) => {
-      const last = tickled(before.last, Date.now());
-      return last === before.last ? before : { last, luck: Math.random(), round: 0 };
-    });
+    setSaid((before) => changed(before, tickled(before.last, Date.now())));
   }, []);
   // The rounds begin again with each new luck, so the phrase that follows an outcome
   // lasts as long as any other.

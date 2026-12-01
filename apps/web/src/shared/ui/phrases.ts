@@ -1,3 +1,5 @@
+import type { Need } from "../api";
+
 // What the pet says in its bubble (GLOSSARY.md, «Bocadillo»): generic phrases, several
 // per situation, in the pet's own voice. Next to the texts, so changing or translating
 // them is editing this file. Never an adjective with gender: the pet is whoever it
@@ -194,7 +196,51 @@ export const phrases = {
       "Me siento fatal… ¿me acaricias?",
       "Mal cuerpo… necesito cariño.",
     ],
+    // Affection is what it lacks most but the hour's pettings are spent: something it loves
+    // would cheer it up. It never says what it loves (ADR 0015).
+    loved: [
+      "No me encuentro bien… algo que me encante me animaría.",
+      "Me siento fatal… algo que me guste mucho me vendría bien.",
+      "Ay… algo que me chifle me haría sentir mejor.",
+      "No estoy bien… ¿y si probamos algo que me encante?",
+      "Mal cuerpo… me levantaría el ánimo algo que me guste.",
+      "Me siento fatal… una sorpresa que me encante ayudaría.",
+    ],
   } satisfies Record<string, Resting>,
+  // Nothing under 30 and not happy: a soft request for the need it lacks most, under 60.
+  // It does not light the ring (GLOSSARY.md, «Petición»): only the bubble says it.
+  soft: {
+    hunger: [
+      "Mmm… creo que un piquito no me vendría mal.",
+      "Se me antoja algo de comer, ¿y a ti?",
+      "Pronto me entrará hambre…",
+      "¿Picamos algo?",
+    ],
+    energy: [
+      "Me está entrando algo de sueño…",
+      "Un descansito no estaría mal.",
+      "Mmm… creo que pronto necesitaré una cama.",
+      "¿Y si echamos una cabezadita luego?",
+    ],
+    hygiene: [
+      "Creo que un bañito me vendría bien.",
+      "Unas burbujitas pronto, ¿no?",
+      "¿Y si me doy un remojón luego?",
+      "Huelo un poquito a mí… ¿un baño?",
+    ],
+    fun: [
+      "Mmm… ¿y si jugamos un ratito?",
+      "Me apetece hacer algo divertido.",
+      "Creo que un juego me animaría.",
+      "¿Qué tal si nos entretenemos un poco?",
+    ],
+    affection: [
+      "Un mimito no me vendría mal.",
+      "Me apetece un poco de cariño.",
+      "Mmm… ¿una caricia, cuando puedas?",
+      "Un mimo me vendría bien, creo.",
+    ],
+  } satisfies Record<Need, Phrases>,
   // A need under 30: what it asks for (GLOSSARY.md, «Petición»).
   asks: {
     hunger: [
@@ -237,6 +283,16 @@ export const phrases = {
       "¿Te acercas un poquito?",
       "Me apetece un mimo…",
     ],
+    // Affection is what it lacks but the hour's pettings are spent and nothing else is
+    // under 30: something it loves would cheer it up, which it never names (ADR 0015).
+    loved: [
+      "Algo que me encante me animaría…",
+      "Me vendría bien algo que me guste mucho.",
+      "¿Y si probamos algo que me chifle?",
+      "Con algo que me encante se me pasaría el bajón.",
+      "Mmm… una sorpresa que me encante me alegraría.",
+      "Creo que algo que me guste mucho me levantaría el ánimo.",
+    ],
   } satisfies Record<string, Resting>,
   // Nothing urgent: something of its mood.
   moods: {
@@ -261,7 +317,7 @@ export const phrases = {
       "Me siento un poco de bajón…",
       "Estoy un poco triste…",
       "No sé, hoy todo me pesa un poco…",
-      "Un mimo me vendría bien, creo.",
+      "Mmm… hoy me apetece algo de calma.",
       "Mmm… ¿te quedas un ratito conmigo?",
     ],
   } satisfies Record<string, Resting>,
