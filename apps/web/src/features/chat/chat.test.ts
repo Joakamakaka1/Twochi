@@ -8,6 +8,7 @@ import {
   chatLines,
   cleanMessageText,
   draftOf,
+  mayHaveArrived,
   retryTurn,
   retryTurnDelay,
   sendTurn,
@@ -81,10 +82,10 @@ describe("retrying a turn", () => {
     expect(retryTurn(0, new NetworkError("server", true))).toBe(false);
   });
 
-  it("keeps waiting for a pet still answering the first sending (409), as long as the API's own wait", () => {
+  it("keeps waiting for a pet still answering the first sending (409)", () => {
     expect(retryTurn(0, new ApiError(409, "turn_in_progress"))).toBe(true);
-    expect(retryTurn(4, new ApiError(409, "turn_in_progress"))).toBe(true);
-    expect(retryTurn(5, new ApiError(409, "turn_in_progress"))).toBe(false);
+    expect(retryTurn(7, new ApiError(409, "turn_in_progress"))).toBe(true);
+    expect(retryTurn(8, new ApiError(409, "turn_in_progress"))).toBe(false);
   });
 
   it("never sends it again after a refusal, when its person left, or for an error it does not know", () => {
@@ -102,9 +103,9 @@ describe("retrying a turn", () => {
     expect(secondsUntilGivingUp(new NetworkError("offline"))).toBe(0);
   });
 
-  it("waits for a pet still answering no longer than the API takes to answer or give up", () => {
-    expect(secondsUntilGivingUp(new ApiError(409, "turn_in_progress"))).toBeGreaterThanOrEqual(25);
-    expect(secondsUntilGivingUp(new ApiError(409, "turn_in_progress"))).toBeLessThanOrEqual(40);
+  it("waits for a pet still answering until the API's claim on the message goes stale (60 s)", () => {
+    expect(secondsUntilGivingUp(new ApiError(409, "turn_in_progress"))).toBeGreaterThanOrEqual(60);
+    expect(secondsUntilGivingUp(new ApiError(409, "turn_in_progress"))).toBeLessThanOrEqual(70);
   });
 });
 
@@ -112,13 +113,16 @@ describe("sending a turn", () => {
   const body = { client_message_id: "a-key", text: "Hola" };
 
   it("stops waiting for an attempt that gets no answer, and says the server is slow", async () => {
+    // As fetch does: rejects with the signal's reason, at once if the signal is already aborted.
     const hangs = createApi(() => Promise.resolve(null), {
       baseUrl: "http://localhost",
       baseFetch: (request) =>
         new Promise((_resolve, reject) => {
-          request.signal.addEventListener("abort", () => {
+          const abort = () => {
             reject(request.signal.reason as Error);
-          });
+          };
+          if (request.signal.aborted) abort();
+          else request.signal.addEventListener("abort", abort);
         }),
     });
 
@@ -138,6 +142,19 @@ describe("sending a turn", () => {
     await expect(sendTurn(api, "a-pet", body)).rejects.toBeInstanceOf(ApiError);
     await expect(sendTurn(api, "a-pet", body)).rejects.toBeInstanceOf(ApiError);
     expect(seen).toEqual(["a-key", "a-key"]);
+  });
+});
+
+describe("a message that failed", () => {
+  it("may have arrived when the wait ran out or the API failed with it in hand", () => {
+    expect(mayHaveArrived(new NetworkError("server", true))).toBe(true);
+    expect(mayHaveArrived(new ApiError(504))).toBe(true);
+  });
+
+  it("cannot have arrived with no network, a refused connection or a refusal", () => {
+    expect(mayHaveArrived(new NetworkError("offline"))).toBe(false);
+    expect(mayHaveArrived(new NetworkError("server"))).toBe(false);
+    expect(mayHaveArrived(new ApiError(422, "message_too_long"))).toBe(false);
   });
 });
 

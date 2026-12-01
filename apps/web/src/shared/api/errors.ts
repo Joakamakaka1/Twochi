@@ -31,13 +31,15 @@ export function isAuthFailure(error: unknown): boolean {
   return error.status === 401 || (error.status === 403 && error.code === "mfa_required");
 }
 
+type NetworkKind = "offline" | "server";
+
 // The request never got an answer: the device has no network, or the server could not be
 // reached or took too long (`timedOut`: the wait itself ran out).
 export class NetworkError extends Error {
-  readonly kind: "offline" | "server";
+  readonly kind: NetworkKind;
   readonly timedOut: boolean;
 
-  constructor(kind: "offline" | "server", timedOut = false) {
+  constructor(kind: NetworkKind, timedOut = false) {
     super(kind === "offline" ? "The device is offline" : timedOut ? "The server took too long" : "The server is unreachable");
     this.name = "NetworkError";
     this.kind = kind;
@@ -60,7 +62,7 @@ export function toNetworkError(cause: unknown, online: boolean): unknown {
   return online ? new NetworkError("server", isTimeout(cause)) : new NetworkError("offline");
 }
 
-export type ErrorKind = "offline" | "server" | "api";
+export type ErrorKind = NetworkKind | "api";
 
 /**
  * Which kind of failure this is, to pick its text: the network's (no connection, or the

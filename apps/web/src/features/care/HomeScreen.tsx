@@ -5,11 +5,11 @@ import { homeHeadline } from "./home";
 import styles from "./HomeScreen.module.css";
 import { PetHome } from "./PetHome";
 import type { ChatSlot } from "./PetHome";
+import { ROOMS } from "./rooms";
 import { useHome } from "./useHome";
 
-const NEEDS = 5;
-const ACTIONS = 2;
-const ROOMS = 4;
+const NEED_COUNT = 5;
+const ACTION_COUNT = 2;
 
 // Casa's shape while it loads: the same boxes in the same places, so what arrives takes
 // their place without moving anything. The shapes are hidden from a screen reader, which
@@ -27,7 +27,7 @@ function HomeSkeleton() {
         </span>
       </div>
       <div className={styles.skeletonRings} aria-hidden="true">
-        {Array.from({ length: NEEDS }, (_, index) => (
+        {Array.from({ length: NEED_COUNT }, (_, index) => (
           <span key={index} className={styles.skeletonNeed}>
             <span className={styles.skeletonRing} />
             <span className={styles.skeletonNeedName} />
@@ -36,12 +36,12 @@ function HomeSkeleton() {
       </div>
       <div className={styles.skeletonStage} aria-hidden="true" />
       <div className={styles.skeletonCare} aria-hidden="true">
-        {Array.from({ length: ACTIONS }, (_, index) => (
+        {Array.from({ length: ACTION_COUNT }, (_, index) => (
           <span key={index} className={styles.skeletonAction} />
         ))}
       </div>
       <div className={styles.skeletonRooms} aria-hidden="true">
-        {Array.from({ length: ROOMS }, (_, index) => (
+        {Array.from({ length: ROOMS.length }, (_, index) => (
           <span key={index} className={styles.skeletonRoom} />
         ))}
       </div>
@@ -62,7 +62,9 @@ function useFocusOnRecovery(failed: boolean, recovered: boolean) {
     if (!recovered || main.current === null) return;
     const where = main.current;
     main.current = null;
-    if (document.activeElement === null || document.activeElement === document.body) focusHeading(where);
+    return document.activeElement === null || document.activeElement === document.body
+      ? focusHeading(where)
+      : undefined;
   }, [recovered]);
   return card;
 }
@@ -70,8 +72,9 @@ function useFocusOnRecovery(failed: boolean, recovered: boolean) {
 /** Casa; `chat` draws the chat over it, composed in app as the features never import each other. */
 export function HomeScreen({ chat }: { chat?: ChatSlot }) {
   const home = useHome();
-  // Query shows a read tried again as loading, not as failed: the card stays until it answers.
-  const failed = home.isError || (home.isFetching && home.data === undefined && home.errorUpdateCount > 0);
+  // Query shows a read tried again as loading, not as failed: the card stays until it answers
+  // (or while it waits for the network).
+  const failed = home.isError || (home.fetchStatus !== "idle" && home.data === undefined && home.errorUpdateCount > 0);
   const card = useFocusOnRecovery(failed, home.data !== undefined);
   if (home.data !== undefined && home.data.pet !== null) {
     // No way into a chat that would not answer, as while the API has no voice.

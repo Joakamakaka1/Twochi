@@ -51,15 +51,15 @@ export function turnRequest(text: string): TurnBody {
 
 // How long one attempt may wait for the API: its own budget for the pet's voice is 25 s, and
 // after it the turn is a fixed phrase, so a longer wait is a lost connection, not a pet thinking.
-export const TURN_TIMEOUT_MS = 30_000;
+const TURN_TIMEOUT_MS = 30_000;
 
 // A failure on the server's side (a lost connection, a 5xx) is tried again twice, after 1 s
 // and 2 s: a person told «sin respuesta» in about three seconds, not in a minute.
 const SERVER_RETRIES = 2;
 
-// A pet still answering the first sending (409) is waited for as long as the API itself takes
-// to answer or give up: 2 + 4 + 8 + 10 + 10 seconds, so the retry finds the stored turn.
-const IN_PROGRESS_RETRIES = 5;
+// A pet still answering the first sending (409) is waited for until the API's claim on it goes
+// stale (60 s), after which the retry gets the fixed phrase: 2 + 4 + 8 + 5 × 10 seconds.
+const IN_PROGRESS_RETRIES = 8;
 
 function turnInProgress(error: unknown): boolean {
   return error instanceof ApiError && error.status === 409 && error.code === "turn_in_progress";
@@ -84,6 +84,16 @@ export function retryTurn(failureCount: number, error: unknown): boolean {
 export function retryTurnDelay(failureCount: number, error: unknown): number {
   if (turnInProgress(error)) return Math.min(2000 * 2 ** failureCount, 10_000);
   return 1000 * 2 ** failureCount;
+}
+
+/**
+ * Whether the message may have reached the API even though the person got an error: the wait
+ * ran out, or a gateway or the API itself failed once it had it. After a refused connection
+ * it cannot have.
+ */
+export function mayHaveArrived(error: unknown): boolean {
+  if (error instanceof NetworkError) return error.timedOut;
+  return error instanceof ApiError && error.status >= 500;
 }
 
 /** What the chat says when a message failed: nothing after an auth failure, as the gate takes over. */
@@ -165,13 +175,22 @@ export async function sendTurn(
   body: TurnBody,
   timeoutMs: number = TURN_TIMEOUT_MS,
 ): Promise<Turn> {
-  const { data, error, response } = await api.POST("/api/pets/{pet_id}/turns", {
-    params: { path: { pet_id: petId } },
-    body,
-    signal: AbortSignal.timeout(timeoutMs),
-  });
-  if (data === undefined) throw apiError(response.status, error);
-  return data;
+  // A timer of our own rather than AbortSignal.timeout, which Safari before 16.4 lacks.
+  const wait = new AbortController();
+  const timer = setTimeout(() => {
+    wait.abort(new DOMException("The turn got no answer in time", "TimeoutError"));
+  }, timeoutMs);
+  try {
+    const { data, error, response } = await api.POST("/api/pets/{pet_id}/turns", {
+      params: { path: { pet_id: petId } },
+      body,
+      signal: wait.signal,
+    });
+    if (data === undefined) throw apiError(response.status, error);
+    return data;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 const TURN_KEY = ["turn"] as const;
@@ -193,6 +212,10 @@ export function turnMutation(api: ApiClient, petId: string, queryClient: QueryCl
     },
     retry: retryTurn,
     retryDelay: retryTurnDelay,
+    // The history says whether it arrived, which the error text cannot.
+    onError: (error) => {
+      if (mayHaveArrived(error)) void queryClient.invalidateQueries({ queryKey: messagesKey(petId) });
+    },
     onSuccess: async (turn) => {
       onTurn(turn);
       await queryClient.invalidateQueries({ queryKey: messagesKey(petId) });

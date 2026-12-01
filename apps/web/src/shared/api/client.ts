@@ -50,13 +50,21 @@ export interface ApiOptions {
   baseFetch?: FetchLike;
 }
 
+// Query assumes a network until the browser announces a change, so a page opened offline would
+// take its failures for the server's. A failed request on a browser that says it is offline is the
+// proof: Query is told, and reads again by itself when the network is back.
+function deviceIsOnline(): boolean {
+  if ("onLine" in navigator && !navigator.onLine) onlineManager.setOnline(false);
+  return onlineManager.isOnline();
+}
+
 // The network's failures come out as NetworkError, told apart by whether the device is online.
 function reportingNetworkFailures(baseFetch: FetchLike = (request) => fetch(request)): FetchLike {
   return async (request) => {
     try {
       return await baseFetch(request);
     } catch (cause) {
-      throw toNetworkError(cause, onlineManager.isOnline());
+      throw toNetworkError(cause, deviceIsOnline());
     }
   };
 }
