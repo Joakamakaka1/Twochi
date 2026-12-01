@@ -3,7 +3,7 @@ import type { MouseEvent, ReactNode } from "react";
 
 import { texts } from "../../shared";
 import type { CareAction, CareActionResult, Home, Turn } from "../../shared";
-import { bubbleKey, celebrating, chooseBubble } from "./bubble";
+import { bubbleKey, bubbleSituation, celebrating, chooseBubble } from "./bubble";
 import { CareDeltas } from "./CareDeltas";
 import type { CareFeedback } from "./CareDeltas";
 import { Celebration } from "./Celebration";
@@ -85,7 +85,8 @@ export function PetHome({
   const actions = ROOMS.find((each) => each.room === room)?.actions ?? [];
   const backdrop = roomBackdrop(room, pet);
   const bars = needBars(pet, now);
-  const bubble = chooseBubble({ pet, bars, now: now.getTime(), round, careFailed: care.failure !== null }, last, () => luck);
+  const bubbleState = { pet, bars, now: now.getTime(), round, careFailed: care.failure !== null };
+  const bubble = chooseBubble(bubbleState, last, () => luck);
   const healing = celebrating(last, now.getTime());
   const sick = pet.mood === "sick";
 
@@ -131,7 +132,7 @@ export function PetHome({
         {healing && last !== null && <Celebration key={last.at} />}
         <CareDeltas care={cared} />
         {/* While the chat is open, its answers take the bubble's place. */}
-        {talking === null && <PetBubble text={bubble} id={bubbleKey(last, now.getTime())} />}
+        {talking === null && <PetBubble text={bubble} id={bubbleKey(last, now.getTime())} situation={bubbleSituation(bubbleState, last)} />}
         {chat !== undefined && (
           <button
             type="button"

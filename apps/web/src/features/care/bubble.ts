@@ -200,3 +200,34 @@ export function chooseBubble(state: BubbleState, last: LastOutcome | null, rando
   const outcome = currentOutcome(last, state.now);
   return outcome !== null ? outcomePhrase(outcome, state, random) : statePhrase(state, random());
 }
+
+/**
+ * What the bubble is about, whichever phrase of it comes up: each outcome, the failure of
+ * a care action, or the state (asleep, what it lacks when sick, what it asks for, its
+ * mood). It stays the same while only the round or the clock moves the phrase on.
+ */
+export function bubbleSituation(state: BubbleState, last: LastOutcome | null): string {
+  const { pet, bars } = state;
+  if (state.careFailed && !pet.asleep) return "failure";
+  const outcome = currentOutcome(last, state.now);
+  if (outcome !== null) return `outcome:${String(outcome.at)}`;
+  if (pet.asleep) return "asleep";
+  if (pet.mood === "sick") return `sick:${hintFor(lowestNeed(bars), bars)}`;
+  const urgent: Need | null = mostUrgent(bars);
+  return urgent !== null ? `asks:${hintFor(urgent, bars)}` : `mood:${pet.mood}`;
+}
+
+/** What a screen reader was last told about the bubble, and what it was about. */
+export interface Spoken {
+  situation: string;
+  text: string;
+}
+
+/**
+ * What a screen reader is told after `before`: the phrase when it is about something new,
+ * what it was told when only the phrase moved on by itself (the rounds), which would be
+ * chatter nobody asked for.
+ */
+export function spoken(before: Spoken | null, situation: string, text: string): Spoken {
+  return before?.situation === situation ? before : { situation, text };
+}
