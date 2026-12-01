@@ -1,7 +1,7 @@
 from datetime import UTC, date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from twochi_domain.streak import Streak, couple_streak, local_days
+from twochi_domain.streak import Streak, TodayState, couple_streak, local_days
 
 MADRID = ZoneInfo("Europe/Madrid")
 TODAY = date(2026, 11, 22)
@@ -20,7 +20,9 @@ def streak(person: frozenset[date], partner: frozenset[date]) -> int:
 
 
 def test_a_couple_that_never_cared_has_no_streak() -> None:
-    assert couple_streak(frozenset(), frozenset(), today=TODAY) == Streak(current=0)
+    assert couple_streak(frozenset(), frozenset(), today=TODAY) == Streak(
+        current=0, best=0, today=TodayState.BOTH_MISSING
+    )
 
 
 def test_consecutive_days_of_both_make_the_streak() -> None:
@@ -94,6 +96,94 @@ def test_a_streak_goes_back_as_far_as_the_days_go() -> None:
     both = frozenset(TODAY - timedelta(days=offset) for offset in range(1, 400))
 
     assert streak(both, both) == 399
+
+
+# The best streak: the longest run of days both cared on, over the whole history.
+
+
+def best(person: frozenset[date], partner: frozenset[date]) -> int:
+    return couple_streak(person, partner, today=TODAY).best
+
+
+def test_a_couple_that_never_cared_has_no_best_streak() -> None:
+    assert best(frozenset(), frozenset()) == 0
+
+
+def test_the_best_streak_is_a_longer_run_that_broke_in_the_past() -> None:
+    # A run of five days, a gap, then the current run of two.
+    both = days_back(0, 1, 3, 4, 5, 6, 7)
+
+    assert streak(both, both) == 2
+    assert best(both, both) == 5
+
+
+def test_the_best_streak_is_the_current_one_when_it_is_the_longest() -> None:
+    both = days_back(0, 1, 2, 3, 5, 6)
+
+    assert streak(both, both) == 4
+    assert best(both, both) == 4
+
+
+def test_the_best_streak_survives_a_broken_current_one() -> None:
+    # The run of three ended days ago and nothing since.
+    both = days_back(5, 6, 7)
+
+    assert streak(both, both) == 0
+    assert best(both, both) == 3
+
+
+def test_the_best_streak_counts_only_the_days_both_cared_on() -> None:
+    assert best(days_back(1, 2, 3, 4), days_back(2, 3)) == 2
+
+
+def test_the_best_streak_does_not_count_today_until_both_have_cared() -> None:
+    both = days_back(1, 2)
+
+    assert best(both | days_back(0), both) == 2
+    assert best(both | days_back(0), both | days_back(0)) == 3
+
+
+def test_the_best_streak_ignores_days_after_today_state() -> None:
+    tomorrow = frozenset({TODAY + timedelta(days=1), TODAY + timedelta(days=2)})
+    both = days_back(1)
+
+    assert best(both | tomorrow, both | tomorrow) == 1
+
+
+# Today, said from the side of whoever looks: it counts, they miss it, their partner
+# misses it or both do.
+
+
+def today_of(person: frozenset[date], partner: frozenset[date]) -> TodayState:
+    return couple_streak(person, partner, today=TODAY).today
+
+
+def test_today_counts_once_both_have_cared() -> None:
+    assert today_of(days_back(0), days_back(0)) == TodayState.COUNTED
+
+
+def test_today_is_missing_for_the_person_when_only_the_partner_cared() -> None:
+    assert today_of(days_back(1), days_back(0, 1)) == TodayState.YOU_MISSING
+
+
+def test_today_is_missing_for_the_partner_when_only_the_person_cared() -> None:
+    assert today_of(days_back(0, 1), days_back(1)) == TodayState.PARTNER_MISSING
+
+
+def test_today_is_missing_for_both_when_neither_has_cared() -> None:
+    assert today_of(days_back(1), days_back(1)) == TodayState.BOTH_MISSING
+
+
+def test_the_two_sides_of_the_same_couple_see_the_opposite_missing() -> None:
+    alice = days_back(0)
+    bruno = frozenset[date]()
+
+    assert today_of(alice, bruno) == TodayState.PARTNER_MISSING
+    assert today_of(bruno, alice) == TodayState.YOU_MISSING
+
+
+def test_the_days_before_today_do_not_say_who_misses_it() -> None:
+    assert today_of(days_back(1, 2, 3), frozenset()) == TodayState.BOTH_MISSING
 
 
 # From instants to the days of the couple's zone.

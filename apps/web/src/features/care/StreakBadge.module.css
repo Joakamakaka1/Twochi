@@ -1,4 +1,6 @@
 .badge {
+  display: inline-flex;
+  flex-direction: column;
   padding: var(--space-1) var(--space-3);
   border-radius: var(--radius-pill);
   background: var(--color-quiet);
@@ -8,4 +10,8 @@
 
 .badge[data-started] {
   background: var(--color-highlight);
+}
+
+.today {
+  font-weight: var(--weight-body);
 }

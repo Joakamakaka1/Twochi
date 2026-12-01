@@ -71,7 +71,7 @@ const problem = (status: number, code: string) => () =>
 // as the mutation says, without the wait.
 function careFor(api: ReturnType<typeof createApi>) {
   const queryClient = new QueryClient();
-  queryClient.setQueryData<Home>(HOME_KEY, { pet: { ...BRU, discovered: { sushi: 2 } }, streak: { current: 0 }, chat_available: true });
+  queryClient.setQueryData<Home>(HOME_KEY, { pet: { ...BRU, discovered: { sushi: 2 } }, streak: { current: 0, best: 0, today: "both_missing" }, chat_available: true });
   const observer = new MutationObserver(queryClient, { ...careActionMutation(api, BRU.id, queryClient), retryDelay: 0 });
   return { queryClient, observer };
 }
@@ -120,7 +120,7 @@ describe("care actions", () => {
 
     await observer.mutate(careTap("feed"));
 
-    expect(queryClient.getQueryData(HOME_KEY)).toEqual({ pet: { ...FED, discovered: { sushi: 2, pizza: 0 } }, streak: { current: 0 }, chat_available: true });
+    expect(queryClient.getQueryData(HOME_KEY)).toEqual({ pet: { ...FED, discovered: { sushi: 2, pizza: 0 } }, streak: { current: 0, best: 0, today: "both_missing" }, chat_available: true });
   });
 
   it("keeps the pet the response brings when the engine refuses", async () => {
@@ -132,7 +132,7 @@ describe("care actions", () => {
     await vi.waitFor(() => {
       expect(observer.getCurrentResult().isSuccess).toBe(true);
     });
-    expect(queryClient.getQueryData(HOME_KEY)).toEqual({ pet: { ...BRU, discovered: { sushi: 2 } }, streak: { current: 0 }, chat_available: true });
+    expect(queryClient.getQueryData(HOME_KEY)).toEqual({ pet: { ...BRU, discovered: { sushi: 2 } }, streak: { current: 0, best: 0, today: "both_missing" }, chat_available: true });
     expect(observer.getCurrentResult().data).toEqual(tooTired);
   });
 
@@ -208,11 +208,11 @@ describe("a care action answered after the person left", () => {
     });
 
     queryClient.removeQueries();
-    queryClient.setQueryData<Home>(HOME_KEY, { pet: null, streak: { current: 0 }, chat_available: false });
+    queryClient.setQueryData<Home>(HOME_KEY, { pet: null, streak: { current: 0, best: 0, today: "both_missing" }, chat_available: false });
     late.release(Response.json(applied));
     await tap;
 
-    expect(queryClient.getQueryData(HOME_KEY)).toEqual({ pet: null, streak: { current: 0 }, chat_available: false });
+    expect(queryClient.getQueryData(HOME_KEY)).toEqual({ pet: null, streak: { current: 0, best: 0, today: "both_missing" }, chat_available: false });
   });
 
   it("is not sent again once the gate forgot the person's writes", async () => {
