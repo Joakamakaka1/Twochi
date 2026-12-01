@@ -514,7 +514,7 @@ def test_five_favourites_four_seconds_apart_never_raise_the_affection(
         subject = apply(subject, action, affinity=Affinity.LOVES, now=now).pet
 
     # Only the fall of four seconds a tap, never the +10 a tap.
-    assert values_of(read_pet(subject, now=now))[Need.AFFECTION] < 40
+    assert read_pet(subject, now=now).needs[Need.AFFECTION].value < 40
 
 
 @pytest.mark.parametrize("rise", [0.01, 0.5, 0.99])
