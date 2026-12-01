@@ -114,7 +114,6 @@ export function PetHome({
 
   return (
     <div className={styles.home}>
-      {/* Two rows whatever the mood says: the name with the chips, then the streak. */}
       <header className={styles.status}>
         <h1 className={styles.name}>{texts.care.caringFor(pet.name)}</h1>
         <p className={styles.chips}>
