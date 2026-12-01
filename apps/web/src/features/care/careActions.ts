@@ -54,10 +54,13 @@ export function careActionMutation(api: ApiClient, petId: Pet["id"], queryClient
       return { home: currentHome(queryClient) };
     },
     // Applied or refused, the response brings the pet as it is now; it goes into the
-    // Casa it was tapped from, and nowhere once that person has left.
+    // Casa it was tapped from, and nowhere once that person has left. An applied care
+    // can also move the couple's streak, which only the engine says: Casa is read again
+    // for it, over the pet already drawn, and the tap does not wait for that read.
     onSuccess: (result, _tap, sent) => {
       if (sent.home === undefined || currentHome(queryClient) !== sent.home) return;
       queryClient.setQueryData<Home>(HOME_KEY, (home) => homeAfterCare(home, result));
+      if (result.applied) void queryClient.invalidateQueries({ queryKey: HOME_KEY });
     },
   });
 }
