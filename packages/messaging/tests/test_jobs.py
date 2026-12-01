@@ -4,10 +4,10 @@ import json
 from uuid import UUID
 
 import pytest
-from twochi_application.jobs import TurnRecorded
-from twochi_messaging.jobs import UnknownJobError, decode_job, encode_job
 
+from twochi_application.jobs import TurnRecorded
 from twochi_domain.ids import ConversationId
+from twochi_messaging.jobs import UnknownJobError, decode_job, encode_job
 
 CONVERSATION = ConversationId(UUID("00000000-0000-4000-8000-0000000000c1"))
 

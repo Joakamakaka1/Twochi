@@ -11,9 +11,9 @@ from uuid import uuid4
 
 import pytest
 from conftest import ADMIN_URL, API_URL, Couples, TestCouple
-from twochi_application.jobs import TurnRecorded
 
 from twochi_application.chat import TakeTurn, TurnResult, take_turn
+from twochi_application.jobs import TurnRecorded
 from twochi_application.ports import JobQueueError, VoiceFailure
 from twochi_application.testing import FakeJobQueue, FakePetVoice, FixedClock
 from twochi_data.database import PostgresDatabase

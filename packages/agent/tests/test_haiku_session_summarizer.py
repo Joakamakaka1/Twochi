@@ -12,12 +12,12 @@ from typing import Any
 
 import httpx2
 import pytest
+
 from twochi_agent.haiku_session_summarizer import (
     MODEL,
     PROMPT_VERSION,
     HaikuSessionSummarizer,
 )
-
 from twochi_application.ports import (
     HistoryLine,
     MessageRole,

@@ -6,12 +6,12 @@ from uuid import UUID
 
 import pytest
 from conftest import TestQueue
-from twochi_application.jobs import TurnRecorded
-from twochi_messaging.jobs import decode_job
-from twochi_messaging.sqs import SqsJobQueue, sqs_client
 
+from twochi_application.jobs import TurnRecorded
 from twochi_application.ports import JobQueueError
 from twochi_domain.ids import ConversationId
+from twochi_messaging.jobs import decode_job
+from twochi_messaging.sqs import SqsJobQueue, sqs_client
 
 pytestmark = pytest.mark.anyio
 

@@ -8,10 +8,10 @@ from uuid import uuid4
 
 import pytest
 from conftest import API_URL, WORKER_URL, Couples, TestCouple
-from twochi_application.jobs import TurnRecorded
-from twochi_application.sessions import record_turn
 
 from twochi_application.actors import UserActor
+from twochi_application.jobs import TurnRecorded
+from twochi_application.sessions import record_turn
 from twochi_application.testing import FakeSessionSummarizer
 from twochi_data.database import PostgresDatabase
 from twochi_data.sql import Connection, bool_at, connect, int_at, text_at
