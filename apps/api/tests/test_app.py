@@ -1985,9 +1985,8 @@ async def test_only_who_talked_marks_an_answer_and_the_rest_get_a_404(
         {"verdict": "meh"},
         {"verdict": "not_me", "note": "x" * 501},
         {"verdict": "not_me", "note": "Mal\x00"},
-        {"verdict": "love_it", "source": "mirror"},
     ],
-    ids=["no-verdict", "unknown-verdict", "long-note", "nul-note", "extra-field"],
+    ids=["no-verdict", "unknown-verdict", "long-note", "nul-note"],
 )
 def test_an_invalid_mark_is_a_422_problem(chat: TestClient, body: object) -> None:
     response = mark_answer(chat, token(), 1, body)

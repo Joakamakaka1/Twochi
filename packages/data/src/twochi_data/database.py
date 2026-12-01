@@ -17,6 +17,8 @@ from twochi_application.ports import DatabaseUnavailableError
 from twochi_data.affinities import PostgresAffinityRepository
 from twochi_data.chat import PostgresChatRepository, PostgresPersonaVersionRepository
 from twochi_data.events import PostgresPetEventRepository
+from twochi_data.feedback import PostgresFeedbackRepository
+from twochi_data.history import PostgresMessageHistoryRepository
 from twochi_data.persona import PostgresPersonaTraitRepository
 from twochi_data.pets import PostgresPetRepository
 from twochi_data.sql import (
@@ -42,6 +44,8 @@ class PostgresTransaction:
         self._style_samples = PostgresStyleSampleRepository(connection)
         self._persona_versions = PostgresPersonaVersionRepository(connection)
         self._chat = PostgresChatRepository(connection)
+        self._history = PostgresMessageHistoryRepository(connection)
+        self._feedback = PostgresFeedbackRepository(connection)
 
     @property
     def pets(self) -> PostgresPetRepository:
@@ -70,6 +74,14 @@ class PostgresTransaction:
     @property
     def chat(self) -> PostgresChatRepository:
         return self._chat
+
+    @property
+    def history(self) -> PostgresMessageHistoryRepository:
+        return self._history
+
+    @property
+    def feedback(self) -> PostgresFeedbackRepository:
+        return self._feedback
 
 
 class PostgresDatabase:

@@ -757,6 +757,24 @@
             }
           },
           {
+            "name": "before",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "maximum": 9223372036854775807,
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Before"
+            }
+          },
+          {
             "name": "X-Twochi-Auth",
             "in": "header",
             "required": false,
@@ -780,6 +798,205 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/MessagesOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/pets/{pet_id}/messages/{client_message_id}": {
+      "get": {
+        "summary": "Message",
+        "operationId": "message_api_pets__pet_id__messages__client_message_id__get",
+        "parameters": [
+          {
+            "name": "pet_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Pet Id"
+            }
+          },
+          {
+            "name": "client_message_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,64}$",
+              "title": "Client Message Id"
+            }
+          },
+          {
+            "name": "X-Twochi-Auth",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Twochi-Auth"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageExchangeOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such message of the caller's on this pet.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "code": {
+                      "type": "string",
+                      "enum": [
+                        "not_found"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "title",
+                    "status",
+                    "code"
+                  ]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/messages/{message_id}/feedback": {
+      "post": {
+        "summary": "Feedback",
+        "operationId": "feedback_api_messages__message_id__feedback_post",
+        "parameters": [
+          {
+            "name": "message_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "maximum": 9223372036854775807,
+              "minimum": 1,
+              "title": "Message Id"
+            }
+          },
+          {
+            "name": "X-Twochi-Auth",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Twochi-Auth"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FeedbackIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FeedbackOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such answer of the caller's: unknown, not a pet's or someone else's.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "code": {
+                      "type": "string",
+                      "enum": [
+                        "not_found"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "title",
+                    "status",
+                    "code"
+                  ]
                 }
               }
             }
@@ -969,6 +1186,68 @@
         "title": "Emotion",
         "description": "How the pet feels as it answers."
       },
+      "FeedbackIn": {
+        "properties": {
+          "verdict": {
+            "$ref": "#/components/schemas/FeedbackVerdict"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NoteText"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "verdict"
+        ],
+        "title": "FeedbackIn",
+        "description": "A verdict on a pet's answer, with a note if the caller wants. Marking again\nreplaces both; a note of blanks is no note."
+      },
+      "FeedbackOut": {
+        "properties": {
+          "verdict": {
+            "$ref": "#/components/schemas/FeedbackVerdict"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "message_id": {
+            "type": "integer",
+            "title": "Message Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "verdict",
+          "note",
+          "message_id"
+        ],
+        "title": "FeedbackOut",
+        "description": "The mark now on the answer."
+      },
+      "FeedbackVerdict": {
+        "type": "string",
+        "enum": [
+          "not_me",
+          "love_it"
+        ],
+        "title": "FeedbackVerdict",
+        "description": "What the person says of the answer: it is not how the person it represents would\nsay it, or it is so much theirs that it is worth keeping."
+      },
       "FoodKey": {
         "type": "string",
         "enum": [
@@ -1149,6 +1428,55 @@
         "title": "HomePetOut",
         "description": "The pet the caller cares for, with the tastes they discovered: for each item they\ngave, the affinity seen the last time. Never the pet's tastes (ADR 0015)."
       },
+      "MessageExchangeOut": {
+        "properties": {
+          "message": {
+            "$ref": "#/components/schemas/MessageOut"
+          },
+          "reply": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MessageOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "message",
+          "reply"
+        ],
+        "title": "MessageExchangeOut",
+        "description": "A message the caller sent and the pet's answer, null while it has none."
+      },
+      "MessageFeedbackOut": {
+        "properties": {
+          "verdict": {
+            "$ref": "#/components/schemas/FeedbackVerdict"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          }
+        },
+        "type": "object",
+        "required": [
+          "verdict",
+          "note"
+        ],
+        "title": "MessageFeedbackOut",
+        "description": "What the caller said of a pet's answer."
+      },
       "MessageOut": {
         "properties": {
           "id": {
@@ -1192,6 +1520,16 @@
               }
             ]
           },
+          "feedback": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MessageFeedbackOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "created_at": {
             "type": "string",
             "format": "date-time",
@@ -1206,10 +1544,11 @@
           "status",
           "emotion",
           "animation",
+          "feedback",
           "created_at"
         ],
         "title": "MessageOut",
-        "description": "A message of the open conversation. `status` comes on the caller's messages;\n`emotion` and `animation` on the pet's answers."
+        "description": "A message of the history. `status` comes on the caller's messages; `emotion`,\n`animation` and `feedback` (their own mark) on the pet's answers."
       },
       "MessageRole": {
         "type": "string",
@@ -1244,18 +1583,35 @@
             "type": "array",
             "title": "Messages"
           },
+          "next_before": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Before"
+          },
           "message_max_length": {
             "type": "integer",
             "title": "Message Max Length"
+          },
+          "note_max_length": {
+            "type": "integer",
+            "title": "Note Max Length"
           }
         },
         "type": "object",
         "required": [
           "messages",
-          "message_max_length"
+          "next_before",
+          "message_max_length",
+          "note_max_length"
         ],
         "title": "MessagesOut",
-        "description": "The caller's open conversation with the pet, oldest first; empty once closed."
+        "description": "A page of the caller's history with the pet, oldest first. `next_before` is the\n`before` that asks for the earlier page, or null on the first of the history."
       },
       "Mood": {
         "type": "string",
@@ -1332,6 +1688,10 @@
           "affection"
         ],
         "title": "NeedsOut"
+      },
+      "NoteText": {
+        "type": "string",
+        "maxLength": 500
       },
       "PersonaOut": {
         "properties": {

@@ -3,21 +3,29 @@
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import Depends, FastAPI, Header, Response
+from fastapi import Depends, FastAPI, Header, Path, Query, Response
 from pydantic import BaseModel, Field
 
 from twochi_api import problems
 from twochi_api.auth import AUTH_HEADER, Principal, TokenVerifier
 from twochi_api.care import CareActionIn, CareActionOut, care_command, care_out
 from twochi_api.chat import (
+    MAX_MESSAGE_ID,
     ChatUnavailableError,
+    FeedbackIn,
+    FeedbackOut,
+    MessageExchangeOut,
     MessagesOut,
     TurnIn,
     TurnOut,
+    exchange_out,
+    feedback_command,
+    feedback_out,
     messages_out,
     turn_command,
     turn_out,
 )
+from twochi_api.database import ApiDatabase
 from twochi_api.home import HomeOut, home_out
 from twochi_api.persona import (
     PersonaOut,
@@ -44,7 +52,12 @@ from twochi_api.tastes import (
 )
 from twochi_application.actors import UserActor
 from twochi_application.care import apply_care_action
-from twochi_application.chat import list_open_messages, take_turn
+from twochi_application.chat import take_turn
+from twochi_application.history import (
+    get_message,
+    give_feedback,
+    list_messages,
+)
 from twochi_application.home import get_home
 from twochi_application.persona import (
     DeletePersonaTrait,
@@ -56,7 +69,7 @@ from twochi_application.persona import (
     delete_style_sample,
     get_persona,
 )
-from twochi_application.ports import Clock, Database, PetVoice
+from twochi_application.ports import Clock, PetVoice
 from twochi_application.tastes import get_my_tastes, rate_taste
 from twochi_domain.catalog import ActivityKey, FoodKey
 from twochi_domain.ids import PetId, StyleSampleId, TraitId, UserId
@@ -78,7 +91,7 @@ class PingResponse(BaseModel):
 def create_app(
     verifier: TokenVerifier,
     *,
-    db: Database,
+    db: ApiDatabase,
     clock: Clock,
     voice: PetVoice | None = None,
 ) -> FastAPI:
@@ -232,14 +245,58 @@ def create_app(
         command = turn_command(_actor(who), pet_id, body)
         return turn_out(await take_turn(command, db=db, voice=voice, clock=clock))
 
-    # Only the caller's open conversation; the full history comes with TWO-68.
+    # The caller's whole history with the pet, a page at a time: the newest, or the one
+    # before the message `before`. Only their own conversations are ever readable.
     @app.get("/api/pets/{pet_id}/messages")
     async def messages(  # pyright: ignore[reportUnusedFunction]
         pet_id: UUID,
         who: Annotated[Principal, Depends(principal)],
+        before: Annotated[int | None, Query(ge=1, le=MAX_MESSAGE_ID)] = None,
     ) -> MessagesOut:
-        found = await list_open_messages(_actor(who), PetId(pet_id), db=db, clock=clock)
-        return messages_out(found)
+        page = await list_messages(
+            _actor(who), PetId(pet_id), before=before, db=db, clock=clock
+        )
+        return messages_out(page)
+
+    # A message by the key it was sent with, to recover the pet's answer after a cut.
+    @app.get(
+        "/api/pets/{pet_id}/messages/{client_message_id}",
+        responses={
+            404: documented_problem(
+                "No such message of the caller's on this pet.", "not_found"
+            )
+        },
+    )
+    async def message(  # pyright: ignore[reportUnusedFunction]
+        pet_id: UUID,
+        client_message_id: Annotated[str, Path(pattern=r"^[A-Za-z0-9_-]{1,64}$")],
+        who: Annotated[Principal, Depends(principal)],
+    ) -> MessageExchangeOut:
+        found = await get_message(
+            _actor(who), PetId(pet_id), client_message_id, db=db, clock=clock
+        )
+        return exchange_out(found)
+
+    # «Eso no lo diría» or «me encanta», one per answer and person: again replaces.
+    @app.post(
+        "/api/messages/{message_id}/feedback",
+        responses={
+            404: documented_problem(
+                "No such answer of the caller's: unknown, not a pet's or someone "
+                "else's.",
+                "not_found",
+            )
+        },
+    )
+    async def feedback(  # pyright: ignore[reportUnusedFunction]
+        message_id: Annotated[int, Path(ge=1, le=MAX_MESSAGE_ID)],
+        body: FeedbackIn,
+        who: Annotated[Principal, Depends(principal)],
+    ) -> FeedbackOut:
+        command = feedback_command(_actor(who), message_id, body)
+        return feedback_out(
+            message_id, await give_feedback(command, db=db, clock=clock)
+        )
 
     return app
 

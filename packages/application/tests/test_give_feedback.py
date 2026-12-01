@@ -11,12 +11,17 @@ from conftest import API_URL, Couples, TestCouple
 
 from twochi_application.actors import UserActor
 from twochi_application.chat import TakeTurn, take_turn
-from twochi_application.feedback import GiveFeedback, give_feedback
-from twochi_application.history import MessageNotFoundError, list_messages
-from twochi_application.ports import MessageFeedback, MessageRole
+from twochi_application.history import (
+    GiveFeedback,
+    MessageNotFoundError,
+    give_feedback,
+    list_messages,
+)
+from twochi_application.ports import MessageRole
 from twochi_application.testing import FakePetVoice, FixedClock
 from twochi_data.database import PostgresDatabase
-from twochi_domain.feedback import FeedbackVerdict
+from twochi_data.sql import int_at
+from twochi_domain.feedback import Feedback, FeedbackVerdict
 from twochi_domain.turn import Animation, Emotion, Turn
 
 pytestmark = pytest.mark.anyio
@@ -70,7 +75,7 @@ async def test_the_caretaker_marks_an_answer_with_a_verdict_and_a_note(
         clock=FixedClock(T0),
     )
 
-    assert given == MessageFeedback(FeedbackVerdict.NOT_ME, "Ella nunca diría eso")
+    assert given == Feedback(FeedbackVerdict.NOT_ME, "Ella nunca diría eso")
     page = await list_messages(
         bruno, couple.pet_of_alice.id, before=None, db=db, clock=FixedClock(T0)
     )
@@ -100,7 +105,7 @@ async def test_marking_again_replaces_the_verdict_and_the_note_without_a_second_
         mark(bruno, answer, FeedbackVerdict.LOVE_IT), db=db, clock=clock
     )
 
-    assert again == MessageFeedback(FeedbackVerdict.LOVE_IT, None)
+    assert again == Feedback(FeedbackVerdict.LOVE_IT, None)
     stored = await couples.admin.fetch(
         "select verdict, note from app.feedback where couple_id = $1", couple.id
     )
@@ -144,7 +149,7 @@ async def test_only_a_pets_answer_of_ones_own_conversation_is_marked(
     for actor, message in (
         (ours.actor(ours.alice), answer),
         (theirs.actor(theirs.bruno), answer),
-        (ours.actor(ours.bruno), asked[0]["id"]),
+        (ours.actor(ours.bruno), int_at(asked[0], "id")),
         (ours.actor(ours.bruno), answer + 1000),
     ):
         with pytest.raises(MessageNotFoundError):
@@ -179,7 +184,9 @@ async def test_an_answer_of_a_mirror_conversation_is_marked_as_the_mirrors(
     )
 
     await give_feedback(
-        mark(couple.actor(couple.alice), rows[0]["id"]), db=db, clock=FixedClock(T0)
+        mark(couple.actor(couple.alice), int_at(rows[0], "id")),
+        db=db,
+        clock=FixedClock(T0),
     )
 
     stored = await couples.admin.fetch(

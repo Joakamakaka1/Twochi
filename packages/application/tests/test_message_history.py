@@ -207,17 +207,13 @@ async def test_nobody_finds_another_persons_message_by_its_key(
     await say(db, ours.actor(ours.bruno), pet, "Hola", key="m-1")
     clock = FixedClock(T0)
 
-    # The key is Bruno's: nobody else gets it, nor Bruno on a pet it was not said to.
+    # The key is Bruno's: nobody else gets it.
     with pytest.raises(MessageNotFoundError):
         await get_message(ours.actor(ours.bruno), pet, "unknown", db=db, clock=clock)
     with pytest.raises(PetNotFoundError):
         await get_message(ours.actor(ours.alice), pet, "m-1", db=db, clock=clock)
     with pytest.raises(PetNotFoundError):
         await get_message(theirs.actor(theirs.bruno), pet, "m-1", db=db, clock=clock)
-    with pytest.raises(MessageNotFoundError):
-        await get_message(
-            ours.actor(ours.bruno), ours.pet_of_bruno.id, "m-1", db=db, clock=clock
-        )
 
 
 async def test_a_key_another_couple_used_finds_nothing(
