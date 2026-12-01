@@ -145,6 +145,18 @@ La marca que pone una persona en una respuesta de la mascota que no suena a su p
 Una frase atómica que la mascota recuerda de lo que le contaron, con quién la contó y quién puede verla.
 _Evitar_: recuerdo (salvo en la pantalla Recuerdos; el resto del uso, reservado al álbum), contexto
 
+**Candidata** (`MemoryCandidate`):
+Una memoria como la propone el modelo al extraer, antes de que el código decida si se guarda.
+
+**Reconciliación** (`MemoryChoice`):
+Lo que se decide con cada candidata frente a lo que la mascota ya recuerda: añadirla (`add`), sustituir una memoria (`update`), retirar una (`delete`) o nada (`nothing`). Nunca se destruye nada.
+
+**Barrido** (`sweep`):
+El trabajo del worker que, cada 15 minutos, encuentra las conversaciones normales sin actividad desde hace más de 20 minutos y sin memorias extraídas, y encola la extracción de cada una.
+
+**Episodio** (`episode`):
+La memoria que resume en dos a cuatro frases de qué se habló en una conversación, escrita al extraer las demás.
+
 **Recuerdos** (la pantalla):
 La pantalla donde cada persona ve las memorias que la mascota que cuida guarda de lo que le contó, para compartirlas u olvidarlas, y en solo lectura lo que su pareja compartió con su propia mascota.
 

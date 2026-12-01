@@ -12,4 +12,13 @@ class TurnRecorded:
     conversation_id: ConversationId
 
 
-type Job = TurnRecorded
+@dataclass(frozen=True, slots=True)
+class ExtractMemories:
+    """This conversation was left alone for twenty minutes: its memories may be
+    extracted. The sweep enqueues it and may do so more than once; extracting twice
+    stores nothing twice."""
+
+    conversation_id: ConversationId
+
+
+type Job = TurnRecorded | ExtractMemories

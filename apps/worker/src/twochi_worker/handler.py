@@ -4,8 +4,15 @@ own trigger."""
 
 import logging
 
-from twochi_application.jobs import TurnRecorded
-from twochi_application.ports import Database, SessionSummarizer
+from twochi_application.jobs import ExtractMemories, TurnRecorded
+from twochi_application.memories import extract_memories
+from twochi_application.ports import (
+    Clock,
+    Database,
+    Embedder,
+    MemoryExtractor,
+    SessionSummarizer,
+)
 from twochi_application.sessions import record_turn
 from twochi_messaging.jobs import UnknownJobError, decode_job
 
@@ -13,7 +20,13 @@ _log = logging.getLogger(__name__)
 
 
 async def handle_body(
-    body: str, *, db: Database, summarizer: SessionSummarizer
+    body: str,
+    *,
+    db: Database,
+    summarizer: SessionSummarizer,
+    extractor: MemoryExtractor,
+    embedder: Embedder,
+    clock: Clock,
 ) -> None:
     """Run the job the body carries. A body that is no job is dropped, with a warning
     that never repeats it: no retry makes it one, and failing would loop it forever. A
@@ -26,3 +39,7 @@ async def handle_body(
     match job:
         case TurnRecorded():
             await record_turn(job, db=db, summarizer=summarizer)
+        case ExtractMemories():
+            await extract_memories(
+                job, db=db, extractor=extractor, embedder=embedder, clock=clock
+            )

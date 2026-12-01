@@ -19,6 +19,7 @@ from twochi_data.chat import PostgresChatRepository, PostgresPersonaVersionRepos
 from twochi_data.events import PostgresPetEventRepository
 from twochi_data.feedback import PostgresFeedbackRepository
 from twochi_data.history import PostgresMessageHistoryRepository
+from twochi_data.memories import PostgresMemoryRepository
 from twochi_data.persona import PostgresPersonaTraitRepository
 from twochi_data.pets import PostgresPetRepository
 from twochi_data.sessions import PostgresSessionRepository
@@ -47,6 +48,7 @@ class PostgresTransaction:
         self._chat = PostgresChatRepository(connection)
         self._sessions = PostgresSessionRepository(connection)
         self._history = PostgresMessageHistoryRepository(connection)
+        self._memories = PostgresMemoryRepository(connection)
         self._feedback = PostgresFeedbackRepository(connection)
 
     @property
@@ -80,6 +82,10 @@ class PostgresTransaction:
     @property
     def sessions(self) -> PostgresSessionRepository:
         return self._sessions
+
+    @property
+    def memories(self) -> PostgresMemoryRepository:
+        return self._memories
 
     @property
     def history(self) -> PostgresMessageHistoryRepository:

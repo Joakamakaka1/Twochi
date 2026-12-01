@@ -2,19 +2,25 @@
 
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from datetime import UTC, datetime
 
 from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from twochi_agent.haiku_memory_extractor import HaikuMemoryExtractor
 from twochi_agent.haiku_session_summarizer import HaikuSessionSummarizer
+from twochi_agent.voyage_embedder import VoyageEmbedder
+from twochi_application.memories import sweep
 from twochi_data.database import PostgresDatabase
 from twochi_domain.errors import TwochiError
-from twochi_messaging.sqs import SqsClient, sqs_client
+from twochi_messaging.sqs import SqsClient, SqsJobQueue, sqs_client
 from twochi_worker.handler import handle_body
 
 # A long poll waits this long; the SDK's read timeout must outlast it.
 WAIT_SECONDS = 20
 _READ_TIMEOUT_SECONDS = WAIT_SECONDS + 10.0
+# The cloud sweeps every fifteen minutes (TWO-78); the local worker does the same.
+SWEEP_EVERY_SECONDS = 15 * 60.0
 
 
 class WorkerSettings(BaseSettings):
@@ -32,19 +38,35 @@ class WorkerSettings(BaseSettings):
     anthropic_api_key: SecretStr | None = Field(
         default=None, validation_alias="ANTHROPIC_API_KEY"
     )
+    # Voyage's `dev` key, from the same .env; production gets it with TWO-78.
+    voyage_api_key: SecretStr | None = Field(
+        default=None, validation_alias="VOYAGE_API_KEY"
+    )
+    # Seconds between sweeps; only a local run changes it, to see memories sooner.
+    sweep_every_seconds: float = SWEEP_EVERY_SECONDS
 
 
 class WorkerConfigError(TwochiError):
     """A setting the worker cannot run without is missing."""
 
 
+class SystemClock:
+    """The `Clock` port on the system clock: the only place that reads it."""
+
+    def now(self) -> datetime:
+        return datetime.now(UTC)
+
+
 @dataclass(frozen=True, slots=True)
 class Worker:
-    """What the process runs: the queue to read and what handles each message."""
+    """What the process runs: the queue to read, what handles each message and the
+    sweep that enqueues the extraction of the conversations left alone."""
 
     client: SqsClient
     queue_url: str
     handle: Callable[[str], Awaitable[None]]
+    sweep: Callable[[], Awaitable[int]]
+    sweep_every_seconds: float
     database: PostgresDatabase
 
 
@@ -63,15 +85,36 @@ def build_worker() -> Worker:
     api_key = key.get_secret_value().strip() if key is not None else ""
     if not api_key:
         raise WorkerConfigError("ANTHROPIC_API_KEY is not set")
+    voyage = settings.voyage_api_key
+    voyage_key = voyage.get_secret_value().strip() if voyage is not None else ""
+    if not voyage_key:
+        raise WorkerConfigError("VOYAGE_API_KEY is not set")
     database = PostgresDatabase(dsn, require_tls=settings.database_require_tls)
     summarizer = HaikuSessionSummarizer(api_key)
+    extractor = HaikuMemoryExtractor(api_key)
+    embedder = VoyageEmbedder(voyage_key)
+    clock = SystemClock()
+    client = sqs_client(read_timeout=_READ_TIMEOUT_SECONDS)
+    queue = SqsJobQueue(client, queue_url)
 
     async def handle(body: str) -> None:
-        await handle_body(body, db=database, summarizer=summarizer)
+        await handle_body(
+            body,
+            db=database,
+            summarizer=summarizer,
+            extractor=extractor,
+            embedder=embedder,
+            clock=clock,
+        )
+
+    async def run_sweep() -> int:
+        return await sweep(db=database, queue=queue, clock=clock)
 
     return Worker(
-        client=sqs_client(read_timeout=_READ_TIMEOUT_SECONDS),
+        client=client,
         queue_url=queue_url,
         handle=handle,
+        sweep=run_sweep,
+        sweep_every_seconds=settings.sweep_every_seconds,
         database=database,
     )
