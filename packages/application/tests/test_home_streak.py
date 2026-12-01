@@ -14,6 +14,7 @@ from twochi_application.testing import FixedClock
 from twochi_data.database import PostgresDatabase
 from twochi_domain.care import CareAction
 from twochi_domain.ids import UserId
+from twochi_domain.streak import Streak, TodayState
 
 pytestmark = pytest.mark.anyio
 
@@ -77,3 +78,21 @@ async def test_a_new_day_of_the_couples_zone_does_not_break_the_streak(
     assert await streak_at(db, couple, datetime(2026, 11, 22, 23, 30, tzinfo=UTC)) == 1
     # The day after, with nobody having cared on the 23rd, it is over.
     assert await streak_at(db, couple, datetime(2026, 11, 24, 8, 0, tzinfo=UTC)) == 0
+
+
+async def test_today_and_the_best_streak_are_said_from_the_callers_side(
+    couples: Couples, db: PostgresDatabase
+) -> None:
+    couple = await couples.create(updated_at=datetime(2026, 11, 19, tzinfo=UTC))
+    # Both cared on the 20th and the 21st; on the 22nd only Alice did.
+    for day in (20, 21):
+        await pets(db, couple, couple.alice, datetime(2026, 11, day, 10, 0, tzinfo=UTC))
+        await pets(db, couple, couple.bruno, datetime(2026, 11, day, 11, 0, tzinfo=UTC))
+    await pets(db, couple, couple.alice, datetime(2026, 11, 22, 10, 0, tzinfo=UTC))
+    now = FixedClock(datetime(2026, 11, 22, 12, 0, tzinfo=UTC))
+
+    bruno = await get_home(couple.actor(couple.bruno), db=db, clock=now)
+    alice = await get_home(couple.actor(couple.alice), db=db, clock=now)
+
+    assert bruno.streak == Streak(current=2, best=2, today=TodayState.YOU_MISSING)
+    assert alice.streak == Streak(current=2, best=2, today=TodayState.PARTNER_MISSING)

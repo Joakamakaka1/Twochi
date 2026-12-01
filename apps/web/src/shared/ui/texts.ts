@@ -14,10 +14,13 @@ export const texts = {
     kinds: { food: "Comidas", activity: "Actividades" },
     faces: { "-2": "Lo odio", "-1": "No me gusta", "0": "Me da igual", "1": "Me gusta", "2": "Me encanta" },
   },
-  // The Ficha (GLOSSARY.md, «Ficha», «Rasgo» and «Perspectiva»), from the header.
+  // The bar at the bottom: the screens of the app, also the name of each in the tab's title.
+  nav: {
+    label: "Pantallas",
+    screens: { home: "Casa", persona: "Ficha" },
+  },
+  // The Ficha (GLOSSARY.md, «Ficha», «Rasgo» and «Perspectiva»).
   persona: {
-    open: "Ficha",
-    backHome: "Volver a Casa",
     title: "Tu ficha",
     tabs: { me: "Cómo soy yo", partner: "Cómo te veo" },
     sections: {
@@ -135,6 +138,10 @@ export const texts = {
       wrong_code: "Ese código no es correcto. Mira el que muestra ahora tu aplicación y vuelve a intentarlo.",
     },
     signOut: "Cerrar sesión",
+    signOutAsk: "¿Cerrar sesión?",
+    signOutWarning: "Para volver a entrar necesitarás el código de tu aplicación de autenticación.",
+    signOutConfirm: "Sí, cerrar sesión",
+    signOutCancel: "Cancelar",
   },
   care: {
     caringFor: (petName: string) => `Cuidas a ${petName}`,
@@ -145,7 +152,16 @@ export const texts = {
     petFigure: (petName: string) => `${petName} en su casa`,
     // The couple's streak (GLOSSARY.md, «Racha»): the days in a row both have cared.
     streakDays: (days: number) => (days === 1 ? "1 día seguido" : `${String(days)} días seguidos`),
-    streakStart: "Empezad vuestra racha: cuidad los dos hoy",
+    streakStart: "Empezad vuestra racha",
+    // The best the couple ever had, after the current one.
+    streakBest: (days: number) => `· récord ${String(days)}`,
+    // Today, from the side of the person looking.
+    streakToday: {
+      counted: "Hoy ya cuenta",
+      you_missing: "Te falta cuidar hoy",
+      partner_missing: "A tu pareja le falta cuidar hoy",
+      both_missing: "Os falta cuidar hoy a los dos",
+    },
     asleep: "Está dormida",
     awake: "Está despierta",
     needsTitle: "Necesidades",

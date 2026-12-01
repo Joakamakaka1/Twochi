@@ -16,7 +16,7 @@ La persona que cuida una mascota: siempre la pareja de la persona representada.
 _Evitar_: dueño
 
 **Ficha** (`Persona`):
-Lo que el juego sabe de una persona para que su mascota hable como ella: rasgos, gustos y muestras de estilo. Es también la pantalla donde cada persona la escribe, desde la cabecera, con dos pestañas: «Cómo soy yo» y «Cómo te veo».
+Lo que el juego sabe de una persona para que su mascota hable como ella: rasgos, gustos y muestras de estilo. Es también la pantalla donde cada persona la escribe, desde la barra inferior, con dos pestañas: «Cómo soy yo» y «Cómo te veo».
 _Evitar_: perfil, persona
 
 **Rasgo** (`PersonaTrait`):
@@ -62,7 +62,7 @@ El estado visible de la mascota, sacado de la media de sus necesidades: feliz, n
 _Evitar_: humor, felicidad
 
 **Enferma** (`sick`):
-El ánimo más bajo. Empieza cuando la media de las necesidades cae muy abajo y dura hasta que el cuidador devuelve todas a un nivel aceptable, aunque la media ya haya subido. Ponerse enferma (`fell_sick`) y curarse (`healed`) quedan anotados en el evento de la acción que lo provocó. Estar enferma no cambia ninguna regla: solo cómo se ve y lo que dice.
+El ánimo más bajo. Empieza cuando la media de las necesidades cae por debajo de 20 y dura hasta que el cuidador devuelve todas a 30 o más, el nivel por debajo del cual la mascota pide algo, aunque la media ya haya subido ([ADR 0024](docs/adr/0024-game-numbers-that-reward-attentive-care.md)). Ponerse enferma (`fell_sick`) y curarse (`healed`) quedan anotados en el evento de la acción que lo provocó. Estar enferma no cambia ninguna regla: solo cómo se ve y lo que dice.
 
 **Bocadillo** (`Bubble`):
 Una frase corta que dice la mascota en Casa sin pasar por el chat, según su ánimo, lo que pide y lo que acaba de pasar. Es genérica: la voz de su persona la pone el chat.
@@ -96,7 +96,7 @@ Un objeto del catálogo con el que se juega en el salón y sube la diversión.
 _Evitar_: juego (es el juego entero)
 
 **Afinidad** (`affinity`):
-Cuánto le gusta a una mascota una comida o una actividad, de −2 a 2. La pone la persona a la que representa; lo que no ha puntuado vale 0. Cuanto más le gusta, más sube la necesidad, y lo que le encanta también le da cariño.
+Cuánto le gusta a una mascota una comida o una actividad, de −2 a 2. La pone la persona a la que representa; lo que no ha puntuado vale 0. Cuanto más le gusta, más sube la necesidad, y lo que le gusta o le encanta también le da cariño, pero solo si la necesidad sube de verdad: con ella ya a 100 la acción se acepta y no da cariño.
 _Evitar_: preferencia, valoración
 
 **Tus gustos** (`tastes`):
@@ -167,7 +167,7 @@ _Evitar_: mensaje, nota
 Un objeto de la tienda que una persona envía a la mascota de su pareja.
 
 **Racha** (`streak`):
-Días seguidos en que los dos han cuidado a su mascota. Un día cuenta para una persona si hizo al menos una acción de cuidado aplicada ese día, desde la interfaz o el chat: ni los rechazos ni lo que hace el sistema cuentan. El día es el natural de la pareja, en su zona horaria y con corte a medianoche; el cambio de hora no lo parte ni lo repite. No hay día de gracia: un día ya terminado en que uno de los dos no cuidó rompe la racha. El día de hoy no la rompe mientras no termine: la racha actual es la que acaba ayer, y suma hoy cuando los dos ya han cuidado. Se calcula al leer, de los eventos.
+Días seguidos en que los dos han cuidado a su mascota. Un día cuenta para una persona si hizo al menos una acción de cuidado aplicada ese día, desde la interfaz o el chat: ni los rechazos ni lo que hace el sistema cuentan. El día es el natural de la pareja, en su zona horaria y con corte a medianoche; el cambio de hora no lo parte ni lo repite. No hay día de gracia: un día ya terminado en que uno de los dos no cuidó rompe la racha. El día de hoy no la rompe mientras no termine: la racha actual es la que acaba ayer, y suma hoy cuando los dos ya han cuidado. La mejor racha es la más larga que ha tenido la pareja en todo su historial, nunca menor que la actual. El estado de hoy se dice desde quien mira: hoy ya cuenta, te falta a ti, le falta a tu pareja o os falta a los dos (el tipo `TodayState`, con los valores `counted`, `you_missing`, `partner_missing` y `both_missing`); la mejor racha es `best`. Se calcula al leer, de los eventos.
 
 **Monedas** (`coins`):
 La moneda del juego, que se gana cuidando, jugando y con misiones.
