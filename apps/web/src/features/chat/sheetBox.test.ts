@@ -29,15 +29,15 @@ describe("the keyboard's height over the layout viewport", () => {
 });
 
 describe("the chat sheet's box", () => {
-  it("rests at half of a tall phone, so the pet stays in sight above it", () => {
-    expect(sheetBox(view({ width: 375, height: 812 }), false)).toEqual({ layout: "bottom", height: 406, bottom: 0 });
+  it("rests at under half of a tall phone, so the pet stays in sight above it", () => {
+    expect(sheetBox(view({ width: 375, height: 812 }), false)).toEqual({ layout: "bottom", height: 325, bottom: 0 });
   });
 
   it("never gets lower than what fits the heading, a few lines and the form", () => {
     expect(sheetBox(view({ width: 320, height: 568 }), false)).toEqual({ layout: "bottom", height: 288, bottom: 0 });
   });
 
-  it("grows while a note is being written", () => {
+  it("grows when it is enlarged, by the person or for a note", () => {
     expect(sheetBox(view({ width: 375, height: 812 }), true).height).toBe(650);
     expect(sheetBox(view({ width: 320, height: 568 }), true).height).toBe(454);
   });

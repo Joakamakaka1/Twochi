@@ -82,6 +82,17 @@
   font-size: var(--text-sm);
 }
 
+/* Empty or past the limit: it looks off, though it stays focusable (aria-disabled). */
+.save[aria-disabled="true"] {
+  opacity: var(--disabled-opacity);
+  cursor: not-allowed;
+}
+
+.save[aria-disabled="true"]:active {
+  transform: none;
+  box-shadow: 0 var(--press-depth) 0 var(--button-edge);
+}
+
 .failure {
   margin: 0;
   color: var(--color-alert);

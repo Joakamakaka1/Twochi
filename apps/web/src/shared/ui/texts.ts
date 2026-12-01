@@ -96,6 +96,7 @@ export const texts = {
     open: (petName: string) => `Hablar con ${petName}`,
     title: (petName: string) => `Charla con ${petName}`,
     close: "Cerrar",
+    expand: "Ampliar la charla",
     empty: (petName: string) => `Escribe algo a ${petName} para empezar.`,
     label: "Tu mensaje",
     placeholder: (petName: string) => `Escribe a ${petName}…`,

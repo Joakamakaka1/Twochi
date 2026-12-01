@@ -1,11 +1,12 @@
 /* A sheet pinned to the bottom of the screen, lower than the tray's: the pet stays in
-   sight above it while it answers. */
+   sight above it while it answers. The component sets its height and how far it rises
+   over the keyboard (useSheetBox), so the form is always inside the visible screen. */
 .sheet {
   position: fixed;
   inset: auto 0 0;
   width: 100%;
   max-width: min(100%, var(--column-width));
-  max-height: 45dvh;
+  max-height: none;
   margin: 0 auto;
   padding: 0;
   overflow: hidden;
@@ -17,27 +18,52 @@
   animation: rise calc(var(--motion-quick) * 2) var(--motion-ease);
 }
 
+/* A phone on its side has no height for a sheet above the pet: the chat is a column at the
+   right, and the pet keeps the middle of the screen. */
+.sheet[data-layout="side"] {
+  left: auto;
+  width: min(45%, var(--column-width));
+  margin: 0;
+  border-radius: var(--radius-lg) 0 0 var(--radius-lg);
+  animation-name: slide;
+}
+
 /* Lighter than the tray's, so Casa and the pet show through. */
 .sheet::backdrop {
   background: color-mix(in srgb, var(--color-ink) 12%, transparent);
   animation: appear calc(var(--motion-quick) * 2) ease-out;
 }
 
-/* The content fills the sheet, so a tap on the dialog itself is a tap outside it. */
+/* The heading above, the form below, the history in between taking what is left. */
 .content {
   display: flex;
   flex-direction: column;
-  gap: var(--space-3);
-  max-height: 45dvh;
-  padding: var(--space-3) var(--space-4) max(var(--space-4), env(safe-area-inset-bottom));
+  gap: var(--space-2);
+  height: 100%;
+  padding: var(--space-1) var(--space-4) max(var(--space-3), env(safe-area-inset-bottom));
 }
 
+/* The handle at the top: a tap enlarges the sheet and a second one brings it back. */
 .grabber {
-  align-self: center;
+  flex: none;
+  min-height: var(--space-5);
+  margin: 0;
+  padding: 0;
+  border: none;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+}
+
+.grabber:active:not(:disabled) {
+  transform: none;
+}
+
+.grip {
   width: var(--space-7);
   height: var(--space-1);
   border-radius: var(--radius-pill);
-  background: var(--color-line);
+  background: var(--color-field-edge);
 }
 
 .header {
@@ -51,6 +77,11 @@
   font-size: var(--text-lg);
 }
 
+/* The sheet's heading takes the focus when it opens; the ring is for the keyboard's. */
+.title:focus:not(:focus-visible) {
+  outline: none;
+}
+
 .close {
   --button-fill: var(--color-quiet);
   --button-edge: var(--color-quiet-edge);
@@ -61,7 +92,7 @@
 
 .lines {
   display: flex;
-  flex: 1 1 auto;
+  flex: 1 1 0;
   flex-direction: column;
   gap: var(--space-2);
   min-height: var(--space-7);
@@ -111,10 +142,11 @@
   background: var(--color-secondary);
 }
 
+/* Ink, not ink-soft: the soft one is under 4.5:1 on the bubbles' colours. */
 .who {
   font-size: var(--text-sm);
   font-weight: var(--weight-strong);
-  color: var(--color-ink-soft);
+  color: var(--color-ink);
 }
 
 .text {
@@ -125,7 +157,13 @@
 
 .note {
   font-size: var(--text-sm);
-  color: var(--color-ink-soft);
+  color: var(--color-ink);
+}
+
+/* A line with its note open takes the sheet's width: the note is a thing to write in. */
+.line:has(form) {
+  align-self: stretch;
+  max-width: 100%;
 }
 
 .thinking {
@@ -143,24 +181,30 @@
   font-size: var(--text-sm);
 }
 
+/* The field with «Enviar» beside it, the count under: always below the history, never cut. */
 .compose {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-}
-
-.label {
-  font-size: var(--text-sm);
-  font-weight: var(--weight-strong);
+  display: grid;
+  flex: none;
+  grid-template-areas:
+    "field send"
+    "row row";
+  grid-template-columns: 1fr auto;
+  align-items: end;
+  gap: var(--space-1) var(--space-2);
 }
 
 .field {
+  grid-area: field;
   width: 100%;
   padding: var(--space-2) var(--space-3);
   border: var(--border-width) solid var(--color-field-edge);
   border-radius: var(--radius-sm);
   font: inherit;
   resize: none;
+  /* One line that grows with what is written, where the browser can; the sheet keeps room. */
+  field-sizing: content;
+  overflow-x: hidden;
+  max-height: calc(var(--space-7) * 2);
 }
 
 .field[aria-invalid="true"] {
@@ -169,6 +213,7 @@
 
 .row {
   display: flex;
+  grid-area: row;
   align-items: center;
   gap: var(--space-3);
 }
@@ -190,14 +235,31 @@
 }
 
 .send {
-  margin-left: auto;
+  grid-area: send;
   min-height: var(--tap-size-small);
   padding: var(--space-2) var(--space-5);
+}
+
+/* Empty or past the limit: it looks off, though it stays focusable (aria-disabled). */
+.send[aria-disabled="true"] {
+  opacity: var(--disabled-opacity);
+  cursor: not-allowed;
+}
+
+.send[aria-disabled="true"]:active {
+  transform: none;
+  box-shadow: 0 var(--press-depth) 0 var(--button-edge);
 }
 
 @keyframes rise {
   from {
     transform: translateY(100%);
+  }
+}
+
+@keyframes slide {
+  from {
+    transform: translateX(100%);
   }
 }
 
