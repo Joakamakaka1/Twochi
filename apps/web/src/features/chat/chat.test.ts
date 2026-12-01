@@ -113,21 +113,20 @@ describe("sending a turn", () => {
   const body = { client_message_id: "a-key", text: "Hola" };
 
   it("stops waiting for an attempt that gets no answer, and says the server is slow", async () => {
-    // As fetch does: rejects with the signal's reason, at once if the signal is already aborted.
-    const hangs = createApi(() => Promise.resolve(null), {
+    // A connection gone quiet: the request never settles by itself, whatever its signal does.
+    // It is held, as a real fetch holds the request it has in flight.
+    const inFlight: Request[] = [];
+    const quiet = createApi(() => Promise.resolve(null), {
       baseUrl: "http://localhost",
-      baseFetch: (request) =>
-        new Promise((_resolve, reject) => {
-          const abort = () => {
-            reject(request.signal.reason as Error);
-          };
-          if (request.signal.aborted) abort();
-          else request.signal.addEventListener("abort", abort);
-        }),
+      baseFetch: (request) => {
+        inFlight.push(request);
+        return new Promise<Response>(() => undefined);
+      },
     });
 
-    await expect(sendTurn(hangs, "a-pet", body, 20)).rejects.toMatchObject({ kind: "server", timedOut: true });
-  });
+    await expect(sendTurn(quiet, "a-pet", body, 20)).rejects.toMatchObject({ kind: "server", timedOut: true });
+    expect(inFlight[0]?.signal.aborted).toBe(true);
+  }, 1000);
 
   it("sends the same key in every attempt", async () => {
     const seen: string[] = [];
