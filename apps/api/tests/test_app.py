@@ -279,7 +279,11 @@ async def test_home_has_no_pet_until_both_people_arrive(
     response = home(game, token_of(couple, couple.bruno))
 
     assert response.status_code == 200
-    assert response.json() == {"pet": None, "chat_available": False}
+    assert response.json() == {
+        "pet": None,
+        "streak": {"current": 0},
+        "chat_available": False,
+    }
 
 
 def test_home_needs_a_token(game: TestClient) -> None:
@@ -326,7 +330,11 @@ async def test_home_never_shows_another_couples_pet(
     response = home(game, forged_mix)
 
     assert response.status_code == 200
-    assert response.json() == {"pet": None, "chat_available": False}
+    assert response.json() == {
+        "pet": None,
+        "streak": {"current": 0},
+        "chat_available": False,
+    }
 
 
 def collections_of(paths: Iterable[str]) -> set[str]:
