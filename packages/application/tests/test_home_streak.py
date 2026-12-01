@@ -1,0 +1,79 @@
+"""The streak in `get_home` against local Supabase with real RLS: its days are the
+couple's own, in its time zone; the clock is the only double."""
+
+from collections.abc import AsyncIterator
+from datetime import UTC, datetime
+from uuid import uuid4
+
+import pytest
+from conftest import API_URL, Couples, TestCouple
+
+from twochi_application.care import ApplyCareAction, apply_care_action
+from twochi_application.home import get_home
+from twochi_application.testing import FixedClock
+from twochi_data.database import PostgresDatabase
+from twochi_domain.care import CareAction
+from twochi_domain.ids import UserId
+
+pytestmark = pytest.mark.anyio
+
+
+@pytest.fixture
+async def db() -> AsyncIterator[PostgresDatabase]:
+    database = PostgresDatabase(API_URL, require_tls=False)
+    try:
+        yield database
+    finally:
+        await database.close()
+
+
+async def in_zone(couples: Couples, couple: TestCouple, zone: str) -> None:
+    await couples.admin.execute(
+        "update app.couples set timezone = $1 where id = $2", zone, couple.id
+    )
+
+
+async def pets(
+    db: PostgresDatabase, couple: TestCouple, person: UserId, at: datetime
+) -> None:
+    """The person pets the pet they care for, at `at`."""
+    pet = couple.pet_of_alice if person == couple.bruno else couple.pet_of_bruno
+    command = ApplyCareAction(
+        actor=couple.actor(person),
+        pet_id=pet.id,
+        action=CareAction.PET,
+        idempotency_key=str(uuid4()),
+    )
+    await apply_care_action(command, db=db, clock=FixedClock(at))
+
+
+async def streak_at(db: PostgresDatabase, couple: TestCouple, now: datetime) -> int:
+    home = await get_home(couple.actor(couple.bruno), db=db, clock=FixedClock(now))
+    return home.streak.current
+
+
+async def test_the_days_are_those_of_the_couples_zone(
+    couples: Couples, db: PostgresDatabase
+) -> None:
+    couple = await couples.create(updated_at=datetime(2026, 11, 21, tzinfo=UTC))
+    await in_zone(couples, couple, "Pacific/Auckland")  # UTC+13 in November
+    # Both cared on the 22nd of Auckland, though in UTC one did so on the 21st and
+    # the other on the 22nd.
+    await pets(db, couple, couple.alice, datetime(2026, 11, 21, 20, 0, tzinfo=UTC))
+    await pets(db, couple, couple.bruno, datetime(2026, 11, 22, 10, 0, tzinfo=UTC))
+
+    # The 23rd of Auckland, 14:00: yesterday counts and today has not begun to.
+    assert await streak_at(db, couple, datetime(2026, 11, 23, 1, 0, tzinfo=UTC)) == 1
+
+
+async def test_a_new_day_of_the_couples_zone_does_not_break_the_streak(
+    couples: Couples, db: PostgresDatabase
+) -> None:
+    couple = await couples.create(updated_at=datetime(2026, 11, 21, tzinfo=UTC))
+    await pets(db, couple, couple.alice, datetime(2026, 11, 22, 10, 0, tzinfo=UTC))
+    await pets(db, couple, couple.bruno, datetime(2026, 11, 22, 18, 0, tzinfo=UTC))
+
+    # 00:30 of the 23rd in Madrid: still the 22nd in UTC, already a new day for them.
+    assert await streak_at(db, couple, datetime(2026, 11, 22, 23, 30, tzinfo=UTC)) == 1
+    # The day after, with nobody having cared on the 23rd, it is over.
+    assert await streak_at(db, couple, datetime(2026, 11, 24, 8, 0, tzinfo=UTC)) == 0
