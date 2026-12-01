@@ -41,7 +41,7 @@
 @keyframes float {
   0% {
     opacity: 0;
-    translate: 0 0.75rem;
+    translate: 0 var(--space-3);
     scale: 0.8;
   }
 
@@ -57,16 +57,17 @@
 
   100% {
     opacity: 0;
-    translate: 0 -2.5rem;
+    translate: 0 calc(var(--space-7) * -1);
   }
 }
 
-/* Read by screen readers only. */
+/* Read by screen readers only: invisible and out of the way, but not removed from the
+   accessibility tree, as display: none would. */
 .announcement {
   position: absolute;
-  width: 1px;
-  height: 1px;
+  inset: 0;
   overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
+  opacity: 0;
+  pointer-events: none;
+  user-select: none;
 }
