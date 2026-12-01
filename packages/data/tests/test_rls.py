@@ -24,6 +24,7 @@ TABLES = [
     "persona_versions",
     "conversations",
     "messages",
+    "feedback",
 ]
 
 # Local Supabase's superuser (fixed local credentials, never a deployed database).
@@ -89,7 +90,7 @@ async def add_event(couples: Couples, couple: TestCouple) -> None:
 
 async def add_chat(couples: Couples, couple: TestCouple) -> UUID:
     """A Ficha version of Alice's pet and Bruno's conversation with it, with a message
-    each way; the conversation's id."""
+    each way and Bruno's mark on the pet's answer; the conversation's id."""
     rows = await couples.admin.fetch(
         "with version as ("
         "  insert into app.persona_versions "
@@ -107,7 +108,10 @@ async def add_chat(couples: Couples, couple: TestCouple) -> UUID:
         "  insert into app.messages (couple_id, conversation_id, user_id, role, "
         "    content, emotion, animation, reply_to, persona_version_id) "
         "  select $1, a.conversation_id, $3, 'pet', '¡Hola!', 'happy', 'happy', a.id, "
-        "    v.id from asked a, version v"
+        "    v.id from asked a, version v returning id"
+        "), marked as ("
+        "  insert into app.feedback (couple_id, message_id, user_id, verdict, source) "
+        "  select $1, id, $3, 'not_me', 'chat' from answered"
         ") select id from conversation",
         couple.id,
         couple.pet_of_alice.id,
@@ -413,6 +417,7 @@ GRANTS = {
     "persona_versions": {"SELECT", "INSERT"},
     "conversations": {"SELECT", "INSERT", "UPDATE"},
     "messages": {"SELECT", "INSERT", "UPDATE"},
+    "feedback": {"SELECT", "INSERT", "UPDATE"},
 }
 
 PRIVILEGES = ["SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE"]
@@ -450,6 +455,7 @@ UPDATABLE_COLUMNS = {
     "style_samples": {"deleted_at"},
     "conversations": {"last_message_at"},
     "messages": {"status"},
+    "feedback": {"verdict", "note", "updated_at"},
 }
 
 
@@ -1315,3 +1321,251 @@ async def test_nobody_but_the_caretaker_gets_samples_from_the_turns_function(
     bruno = ours.actor(ours.bruno).claims
     assert await as_authenticated(bruno, SAMPLES_FOR_TURN, pet) == 0
     assert await as_authenticated(bruno, SAMPLES_FOR_TURN, pet, url=API_URL) == 1
+
+
+# «Eso no lo diría» and «me encanta» (TWO-68). A mark is private to who gave it, and it
+# goes only on a pet's answer of one's own conversation, with the source that
+# conversation's mode gives.
+
+MARK = """
+with added as (
+  insert into app.feedback (couple_id, message_id, user_id, verdict, source, note)
+  values ($1, $2, $3, $4, $5, $6)
+  returning 1
+)
+select count(*) as value from added
+"""
+
+REMARK = """
+with changed as (
+  update app.feedback set verdict = $2, note = $3, updated_at = now()
+  where message_id = $1
+  returning 1
+)
+select count(*) as value from changed
+"""
+
+
+async def add_unmarked_chat(couples: Couples, couple: TestCouple) -> tuple[int, int]:
+    """Bruno's conversation with Alice's pet, with no mark on it: the ids of his
+    message and of the pet's answer."""
+    await add_chat(couples, couple)
+    await couples.admin.execute(
+        "delete from app.feedback where couple_id = $1", couple.id
+    )
+    rows = await couples.admin.fetch(
+        "select id from app.messages where couple_id = $1 order by id", couple.id
+    )
+    return int_at(rows[0], "id"), int_at(rows[1], "id")
+
+
+async def add_mirror_answer(couples: Couples, couple: TestCouple) -> int:
+    """Alice's mirror conversation with her own pet: the id of the pet's answer."""
+    rows = await couples.admin.fetch(
+        "with conversation as ("
+        "  insert into app.conversations (couple_id, pet_id, user_id, mode) "
+        "  values ($1, $2, $3, 'mirror') returning id"
+        "), asked as ("
+        "  insert into app.messages (couple_id, conversation_id, user_id, role, "
+        "    content, status, client_message_id) "
+        "  select $1, id, $3, 'user', '¿Suena a mí?', 'done', 'm-1' from conversation "
+        "  returning id, conversation_id"
+        ") insert into app.messages (couple_id, conversation_id, user_id, role, "
+        "  content, emotion, animation, reply_to) "
+        "select $1, conversation_id, $3, 'pet', 'Tú pagas', 'happy', 'happy', id "
+        "from asked returning id",
+        couple.id,
+        couple.pet_of_alice.id,
+        couple.alice,
+    )
+    return int_at(rows[0], "id")
+
+
+async def test_only_who_marked_an_answer_reads_their_mark(couples: Couples) -> None:
+    couple = await couples.create()
+    await add_chat(couples, couple)
+    query = "select count(*) as value from app.feedback"
+
+    assert await as_authenticated(couple.actor(couple.alice).claims, query) == 0
+    assert await as_authenticated(couple.actor(couple.bruno).claims, query) == 1
+
+
+async def test_a_person_marks_the_pets_answer_of_their_own_conversation(
+    couples: Couples,
+) -> None:
+    couple = await couples.create()
+    _, answer = await add_unmarked_chat(couples, couple)
+    bruno = couple.actor(couple.bruno).claims
+
+    marked = await as_authenticated(
+        bruno, MARK, couple.id, answer, couple.bruno, "love_it", "chat", "Muy ella"
+    )
+
+    assert marked == 1
+
+
+async def test_nobody_marks_an_answer_of_someone_elses_conversation(
+    couples: Couples,
+) -> None:
+    ours = await couples.create()
+    theirs = await couples.create()
+    _, answer = await add_unmarked_chat(couples, ours)
+    alice = ours.actor(ours.alice).claims
+    stranger = theirs.actor(theirs.bruno).claims
+
+    # The other person of the couple and another couple's, in their own name and in
+    # Bruno's, whose answer it is.
+    for claims, couple, user in (
+        (alice, ours, ours.alice),
+        (alice, ours, ours.bruno),
+        (stranger, theirs, theirs.bruno),
+        (stranger, ours, ours.bruno),
+    ):
+        with pytest.raises(Exception, match="row-level security"):
+            await as_authenticated(
+                claims, MARK, couple.id, answer, user, "not_me", "chat", None
+            )
+
+
+async def test_only_a_pets_answer_is_marked(couples: Couples) -> None:
+    couple = await couples.create()
+    own_message, _ = await add_unmarked_chat(couples, couple)
+
+    with pytest.raises(Exception, match="row-level security"):
+        await as_authenticated(
+            couple.actor(couple.bruno).claims,
+            MARK,
+            couple.id,
+            own_message,
+            couple.bruno,
+            "not_me",
+            "chat",
+            None,
+        )
+
+
+async def test_the_source_is_the_one_of_the_conversations_mode(
+    couples: Couples,
+) -> None:
+    couple = await couples.create()
+    _, caretaker_answer = await add_unmarked_chat(couples, couple)
+    mirror_answer = await add_mirror_answer(couples, couple)
+    alice = couple.actor(couple.alice).claims
+    bruno = couple.actor(couple.bruno).claims
+
+    assert (
+        await as_authenticated(
+            alice,
+            MARK,
+            couple.id,
+            mirror_answer,
+            couple.alice,
+            "not_me",
+            "mirror",
+            None,
+        )
+        == 1
+    )
+    for claims, user, answer, source in (
+        (alice, couple.alice, mirror_answer, "chat"),
+        (bruno, couple.bruno, caretaker_answer, "mirror"),
+    ):
+        with pytest.raises(Exception, match="row-level security"):
+            await as_authenticated(
+                claims, MARK, couple.id, answer, user, "love_it", source, None
+            )
+
+
+async def test_a_mark_in_the_name_of_a_couple_that_is_not_the_messages_is_refused(
+    couples: Couples,
+) -> None:
+    ours = await couples.create()
+    theirs = await couples.create()
+    _, answer = await add_unmarked_chat(couples, theirs)
+
+    with pytest.raises(Exception, match="row-level security"):
+        await as_authenticated(
+            ours.actor(ours.bruno).claims,
+            MARK,
+            ours.id,
+            answer,
+            ours.bruno,
+            "not_me",
+            "chat",
+            None,
+        )
+
+
+async def test_a_token_without_the_second_factor_marks_nothing(
+    couples: Couples,
+) -> None:
+    couple = await couples.create()
+    _, answer = await add_unmarked_chat(couples, couple)
+
+    with pytest.raises(Exception, match="row-level security"):
+        await as_authenticated(
+            couple.actor(couple.bruno, aal="aal1").claims,
+            MARK,
+            couple.id,
+            answer,
+            couple.bruno,
+            "not_me",
+            "chat",
+            None,
+        )
+
+
+async def test_an_answer_has_one_mark_per_person(couples: Couples) -> None:
+    couple = await couples.create()
+    _, answer = await add_unmarked_chat(couples, couple)
+    bruno = couple.actor(couple.bruno).claims
+    args = (couple.id, answer, couple.bruno, "not_me", "chat", None)
+    await as_authenticated(bruno, MARK, *args)
+
+    with pytest.raises(Exception, match="duplicate key"):
+        await as_authenticated(bruno, MARK, *args)
+
+
+async def test_marking_again_replaces_only_the_verdict_and_the_note(
+    couples: Couples,
+) -> None:
+    couple = await couples.create()
+    await add_chat(couples, couple)
+    marked = await couples.admin.fetch(
+        "select message_id from app.feedback where couple_id = $1", couple.id
+    )
+    answer = int_at(marked[0], "message_id")
+    alice = couple.actor(couple.alice).claims
+    bruno = couple.actor(couple.bruno).claims
+
+    assert await as_authenticated(bruno, REMARK, answer, "love_it", "Muy ella") == 1
+    # The other person of the couple does not even see it to change it.
+    assert await as_authenticated(alice, REMARK, answer, "love_it", None) == 0
+    # Which message, whose mark and where it was heard never move.
+    for column in ("message_id", "user_id", "source", "couple_id"):
+        with pytest.raises(Exception, match="permission denied"):
+            await as_authenticated(
+                bruno,
+                f"with c as (update app.feedback set {column} = {column} "  # noqa: S608 - fixed names
+                "returning 1) select count(*) as value from c",
+            )
+
+
+@pytest.mark.parametrize("note", ["", "   ", "x" * 501])
+async def test_a_note_has_something_to_read_and_a_limit(
+    couples: Couples, note: str
+) -> None:
+    couple = await couples.create()
+    _, answer = await add_unmarked_chat(couples, couple)
+
+    with pytest.raises(Exception, match="check constraint"):
+        await as_authenticated(
+            couple.actor(couple.bruno).claims,
+            MARK,
+            couple.id,
+            answer,
+            couple.bruno,
+            "not_me",
+            "chat",
+            note,
+        )

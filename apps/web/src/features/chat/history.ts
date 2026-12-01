@@ -1,0 +1,36 @@
+import type { ChatMessage, ChatMessages } from "../../shared";
+
+/**
+ * The history's pages as one list, oldest first. The query keeps the pages in the order
+ * they were fetched, the newest first, and each page reads oldest first.
+ */
+export function historyMessages(pages: readonly ChatMessages[] | undefined): ChatMessage[] {
+  return [...(pages ?? [])].reverse().flatMap((page) => page.messages);
+}
+
+/** The message to ask the page before this one for, or undefined on the first of the history. */
+export function olderPageParam(page: ChatMessages): number | undefined {
+  return page.next_before ?? undefined;
+}
+
+/** The list as it was before its lines changed, and as it is after. */
+export interface Viewport {
+  firstKey: string | null;
+  lastKey: string | null;
+  scrollTop: number;
+  scrollHeight: number;
+}
+
+/**
+ * Where the list scrolls once its lines changed, or null to leave it where it is: to the
+ * newest line when it is first filled or a line arrives, and by what the older lines
+ * added when they come above, so the line being read stays in sight.
+ */
+export function scrollTopAfter(
+  before: Viewport,
+  after: Pick<Viewport, "firstKey" | "lastKey" | "scrollHeight">,
+): number | null {
+  if (before.firstKey === null || after.lastKey !== before.lastKey) return after.scrollHeight;
+  if (after.firstKey !== before.firstKey) return before.scrollTop + after.scrollHeight - before.scrollHeight;
+  return null;
+}

@@ -1,10 +1,13 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { KeyboardEvent } from "react";
 
 import { texts } from "../../shared";
 import type { Turn } from "../../shared";
+import { AnswerMarks } from "./AnswerMarks";
 import { draftOf } from "./chat";
 import styles from "./ChatSheet.module.css";
+import { scrollTopAfter } from "./history";
+import type { Viewport } from "./history";
 import { useChat } from "./useChat";
 
 export interface ChatSheetProps {
@@ -20,11 +23,14 @@ export interface ChatSheetProps {
 /**
  * The chat as a sheet over Casa, the tray's pattern: a modal `dialog` that keeps the
  * focus inside and gives it back to the button that opened it, however it closes. The
- * pet stays in sight above it.
+ * pet stays in sight above it. It shows the whole history, and reads the older lines a
+ * page at a time as the list is scrolled back to its top.
  */
 export function ChatSheet({ petId, petName, opener, onTurn, onClose }: ChatSheetProps) {
   const dialog = useRef<HTMLDialogElement>(null);
   const log = useRef<HTMLOListElement>(null);
+  const older = useRef<HTMLLIElement>(null);
+  const seen = useRef<Pick<Viewport, "firstKey" | "lastKey" | "scrollHeight"> | null>(null);
   const field = useRef<HTMLTextAreaElement>(null);
   const titleId = useId();
   const fieldId = useId();
@@ -49,12 +55,35 @@ export function ChatSheet({ petId, petName, opener, onTurn, onClose }: ChatSheet
     };
   }, [opener]);
 
-  // The newest line in sight, as in any chat.
-  const lineCount = chat.lines.length;
-  useEffect(() => {
+  // The newest line in sight, as in any chat, unless older lines came in above the one
+  // being read: that one stays where it is. After every render, so the height it compares
+  // with is never older than the last one (a note opening makes a line taller).
+  const firstKey = chat.lines[0]?.key ?? null;
+  const lastKey = chat.lines.at(-1)?.key ?? null;
+  useLayoutEffect(() => {
     const list = log.current;
-    if (list !== null && lineCount > 0) list.scrollTop = list.scrollHeight;
-  }, [lineCount]);
+    if (list === null) return;
+    const after = { firstKey, lastKey, scrollHeight: list.scrollHeight };
+    const before = seen.current === null ? null : { ...seen.current, scrollTop: list.scrollTop };
+    seen.current = after;
+    if (firstKey === null) return;
+    const top = scrollTopAfter(before ?? { firstKey: null, lastKey: null, scrollTop: 0, scrollHeight: 0 }, after);
+    if (top !== null) list.scrollTop = top;
+  });
+
+  // Scrolling back to the top reads the page before: the button at the top comes into view.
+  const { hasOlder, loadingOlder, olderFailed, loadOlder } = chat;
+  useEffect(() => {
+    const sentinel = older.current;
+    if (sentinel === null || !hasOlder || loadingOlder || olderFailed) return;
+    const watcher = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) loadOlder();
+    });
+    watcher.observe(sentinel);
+    return () => {
+      watcher.disconnect();
+    };
+  }, [hasOlder, loadingOlder, olderFailed, loadOlder]);
 
   const close = () => {
     dialog.current?.close();
@@ -97,7 +126,14 @@ export function ChatSheet({ petId, petName, opener, onTurn, onClose }: ChatSheet
           </button>
         </header>
 
-        <ol ref={log} className={styles.lines} role="log" aria-labelledby={titleId}>
+        <ol ref={log} className={styles.lines} role="log" aria-labelledby={titleId} aria-busy={chat.loadingOlder}>
+          {chat.hasOlder && (
+            <li ref={older} className={styles.older}>
+              <button type="button" className={styles.olderButton} onClick={chat.loadOlder}>
+                {chat.loadingOlder ? texts.chat.olderLoading : texts.chat.older}
+              </button>
+            </li>
+          )}
           {chat.lines.length === 0 && (
             <li className={styles.empty}>{chat.loading ? texts.loading : texts.chat.empty(petName)}</li>
           )}
@@ -106,6 +142,15 @@ export function ChatSheet({ petId, petName, opener, onTurn, onClose }: ChatSheet
               <span className={styles.who}>{line.from === "pet" ? petName : texts.chat.you}</span>
               <p className={styles.text}>{line.text}</p>
               {line.note !== null && <span className={styles.note}>{line.note}</span>}
+              {line.answer !== undefined && chat.noteMaxLength !== null && (
+                <AnswerMarks
+                  petName={petName}
+                  messageId={line.answer.id}
+                  feedback={line.answer.feedback}
+                  noteMaxLength={chat.noteMaxLength}
+                  onMark={chat.mark}
+                />
+              )}
             </li>
           ))}
         </ol>
@@ -114,6 +159,14 @@ export function ChatSheet({ petId, petName, opener, onTurn, onClose }: ChatSheet
           <p className={styles.thinking} role="status">
             {texts.chat.thinking(petName)}
           </p>
+        )}
+        {chat.olderFailed && (
+          <div className={styles.failure}>
+            <p role="alert">{texts.failure}</p>
+            <button type="button" className={styles.close} onClick={chat.loadOlder}>
+              {texts.retry}
+            </button>
+          </div>
         )}
         {chat.failure !== null && (
           <p className={styles.failure} role="alert">
