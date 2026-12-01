@@ -49,9 +49,9 @@ class Applied:
     """The action took place: the pet after it and the change of each need it touched.
 
     `effective` is False only for a petting that raised the affection less than
-    `MIN_RISE` (past the hourly limit, or with the affection already full), which applies
-    with no effect; the limit counts the effective ones. `reaction` comes with feeding
-    and playing; `sickness` when the action changed whether the pet is sick.
+    `MIN_RISE` (past the hourly limit, or with the affection already full), which
+    applies with no effect; the limit counts the effective ones. `reaction` comes with
+    feeding and playing; `sickness` when the action changed whether the pet is sick.
     """
 
     pet: Pet
