@@ -1,8 +1,22 @@
-import { describe, expect, it } from "vitest";
+import { onlineManager } from "@tanstack/react-query";
+import { afterEach, describe, expect, it } from "vitest";
 
-import { ApiError, LeftBehindError, texts } from "../../shared";
+import { ApiError, createApi, LeftBehindError, NetworkError, texts } from "../../shared";
 import type { ChatMessage } from "../../shared";
-import { chatFailureText, chatLines, cleanMessageText, draftOf, retryTurn, turnRequest } from "./chat";
+import {
+  chatFailureText,
+  chatLines,
+  cleanMessageText,
+  draftOf,
+  retryTurn,
+  retryTurnDelay,
+  sendTurn,
+  turnRequest,
+} from "./chat";
+
+afterEach(() => {
+  onlineManager.setOnline(true);
+});
 
 const MAX = 1000;
 
@@ -42,20 +56,88 @@ describe("a turn request", () => {
   });
 });
 
+// How long the chat waits, in total, before it gives up on a turn that keeps failing the same way.
+function secondsUntilGivingUp(error: unknown): number {
+  let waited = 0;
+  for (let failures = 0; retryTurn(failures, error); failures += 1) waited += retryTurnDelay(failures, error);
+  return waited / 1000;
+}
+
 describe("retrying a turn", () => {
-  it("sends it again on a network failure, a 5xx or while the first is still in flight", () => {
-    expect(retryTurn(0, new TypeError("network"))).toBe(true);
+  it("sends it again on a failure of the server's side, a 5xx or a lost connection", () => {
+    expect(retryTurn(0, new NetworkError("server"))).toBe(true);
     expect(retryTurn(0, new ApiError(503))).toBe(true);
-    expect(retryTurn(0, new ApiError(409, "turn_in_progress"))).toBe(true);
+    expect(retryTurn(1, new ApiError(500, "internal_error"))).toBe(true);
   });
 
-  it("never sends it again after a refusal, when its person left, or past the attempts", () => {
+  it("gives up on those after two more attempts", () => {
+    expect(retryTurn(1, new NetworkError("server"))).toBe(true);
+    expect(retryTurn(2, new NetworkError("server"))).toBe(false);
+    expect(retryTurn(2, new ApiError(502))).toBe(false);
+  });
+
+  it("does not send it again with no network, or after waiting out the whole attempt", () => {
+    expect(retryTurn(0, new NetworkError("offline"))).toBe(false);
+    expect(retryTurn(0, new NetworkError("server", true))).toBe(false);
+  });
+
+  it("keeps waiting for a pet still answering the first sending (409), as long as the API's own wait", () => {
+    expect(retryTurn(0, new ApiError(409, "turn_in_progress"))).toBe(true);
+    expect(retryTurn(4, new ApiError(409, "turn_in_progress"))).toBe(true);
+    expect(retryTurn(5, new ApiError(409, "turn_in_progress"))).toBe(false);
+  });
+
+  it("never sends it again after a refusal, when its person left, or for an error it does not know", () => {
     expect(retryTurn(0, new ApiError(422, "message_too_long"))).toBe(false);
     expect(retryTurn(0, new ApiError(404, "not_found"))).toBe(false);
+    expect(retryTurn(0, new ApiError(409, "idempotency_key_reused"))).toBe(false);
     expect(retryTurn(0, new ApiError(503, "chat_unavailable"))).toBe(false);
     expect(retryTurn(0, new LeftBehindError())).toBe(false);
-    expect(retryTurn(7, new ApiError(409, "turn_in_progress"))).toBe(true);
-    expect(retryTurn(8, new ApiError(409, "turn_in_progress"))).toBe(false);
+    expect(retryTurn(0, new Error("boom"))).toBe(false);
+  });
+
+  it("makes the person wait a few seconds, not a minute, when the network fails", () => {
+    expect(secondsUntilGivingUp(new NetworkError("server"))).toBeLessThanOrEqual(5);
+    expect(secondsUntilGivingUp(new ApiError(502))).toBeLessThanOrEqual(5);
+    expect(secondsUntilGivingUp(new NetworkError("offline"))).toBe(0);
+  });
+
+  it("waits for a pet still answering no longer than the API takes to answer or give up", () => {
+    expect(secondsUntilGivingUp(new ApiError(409, "turn_in_progress"))).toBeGreaterThanOrEqual(25);
+    expect(secondsUntilGivingUp(new ApiError(409, "turn_in_progress"))).toBeLessThanOrEqual(40);
+  });
+});
+
+describe("sending a turn", () => {
+  const body = { client_message_id: "a-key", text: "Hola" };
+
+  it("stops waiting for an attempt that gets no answer, and says the server is slow", async () => {
+    const hangs = createApi(() => Promise.resolve(null), {
+      baseUrl: "http://localhost",
+      baseFetch: (request) =>
+        new Promise((_resolve, reject) => {
+          request.signal.addEventListener("abort", () => {
+            reject(request.signal.reason);
+          });
+        }),
+    });
+
+    await expect(sendTurn(hangs, "a-pet", body, 20)).rejects.toMatchObject({ kind: "server", timedOut: true });
+  });
+
+  it("sends the same key in every attempt", async () => {
+    const seen: string[] = [];
+    const api = createApi(() => Promise.resolve(null), {
+      baseUrl: "http://localhost",
+      baseFetch: async (request) => {
+        seen.push(((await request.clone().json()) as typeof body).client_message_id);
+        return new Response("{}", { status: 503, headers: { "content-type": "application/problem+json" } });
+      },
+    });
+
+    await expect(sendTurn(api, "a-pet", body)).rejects.toBeInstanceOf(ApiError);
+    await expect(sendTurn(api, "a-pet", body)).rejects.toBeInstanceOf(ApiError);
+    expect(seen).toEqual(["a-key", "a-key"]);
   });
 });
 
@@ -64,8 +146,18 @@ describe("what the chat says when a turn fails", () => {
     expect(chatFailureText(null)).toBeNull();
     expect(chatFailureText(new ApiError(422, "message_too_long"))).toBe(texts.chat.tooLong);
     expect(chatFailureText(new ApiError(503, "chat_unavailable"))).toBe(texts.chat.unavailable);
-    expect(chatFailureText(new ApiError(500))).toBe(texts.failure);
+    expect(chatFailureText(new ApiError(500, "internal_error"))).toBe(texts.failure);
     expect(chatFailureText(new ApiError(401))).toBeNull();
+  });
+
+  it("says when there is no network, and that the message has not gone", () => {
+    expect(chatFailureText(new NetworkError("offline"))).toBe(texts.chat.errors.offline);
+  });
+
+  it("says when the server is down or slow, and that the message may have arrived", () => {
+    expect(chatFailureText(new NetworkError("server"))).toBe(texts.chat.errors.server);
+    expect(chatFailureText(new NetworkError("server", true))).toBe(texts.chat.errors.server);
+    expect(chatFailureText(new ApiError(502))).toBe(texts.chat.errors.server);
   });
 });
 
