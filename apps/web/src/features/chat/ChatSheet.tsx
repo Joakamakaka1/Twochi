@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { KeyboardEvent } from "react";
 
 import { texts } from "../../shared";
@@ -9,6 +9,7 @@ import styles from "./ChatSheet.module.css";
 import { scrollTopAfter } from "./history";
 import type { Viewport } from "./history";
 import { useChat } from "./useChat";
+import { useSheetBox } from "./useSheetBox";
 
 export interface ChatSheetProps {
   petId: string;
@@ -22,20 +23,34 @@ export interface ChatSheetProps {
 
 /**
  * The chat as a sheet over Casa, the tray's pattern: a modal `dialog` that keeps the
- * focus inside and gives it back to the button that opened it, however it closes. The
- * pet stays in sight above it. It shows the whole history, and reads the older lines a
+ * focus inside and gives it back to the button that opened it, however it closes. It
+ * covers half of the screen, so the pet stays in sight above it, and its form is always
+ * in view: the history scrolls between the heading and the form, and the sheet rises
+ * over the phone's keyboard. It shows the whole history, and reads the older lines a
  * page at a time as the list is scrolled back to its top.
+ *
+ * It closes with its button, Escape or the browser's back gesture, never with a tap
+ * outside: what is outside is the pet, and a tap on it is not a wish to leave.
  */
 export function ChatSheet({ petId, petName, opener, onTurn, onClose }: ChatSheetProps) {
   const dialog = useRef<HTMLDialogElement>(null);
   const log = useRef<HTMLOListElement>(null);
   const older = useRef<HTMLLIElement>(null);
   const seen = useRef<Pick<Viewport, "firstKey" | "lastKey" | "scrollHeight"> | null>(null);
-  const field = useRef<HTMLTextAreaElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
   const titleId = useId();
   const fieldId = useId();
   const countId = useId();
   const [text, setText] = useState("");
+  // The notes being written under the pet's answers: while there is one the sheet grows.
+  const [openNotes, setOpenNotes] = useState(0);
+  const onWriting = useCallback((writing: boolean) => {
+    setOpenNotes((open) => open + (writing ? 1 : -1));
+  }, []);
+  // Enlarged by the person with the handle, or by a note being written.
+  const [tall, setTall] = useState(false);
+  const enlarged = tall || openNotes > 0;
+  const box = useSheetBox(enlarged);
   const chat = useChat(petId, onTurn);
   const max = chat.maxLength;
   const draft = max === null ? null : draftOf(text, max);
@@ -46,8 +61,11 @@ export function ChatSheet({ petId, petName, opener, onTurn, onClose }: ChatSheet
     const sheet = dialog.current;
     if (sheet !== null && !sheet.open) {
       sheet.showModal();
-      // The sheet opens to write: showModal would focus its first button, Cerrar.
-      field.current?.focus();
+      // The focus starts on the heading, not on the field: on a phone, focusing the field
+      // raises the keyboard over the history before the person means to write. The heading
+      // is named by the dialog and read first by a screen reader; the field is a tap or a
+      // Tab away. showModal would focus the first button, the handle.
+      heading.current?.focus();
     }
     return () => {
       // Every way out ends here, as closing unmounts the sheet (onClose).
@@ -63,7 +81,15 @@ export function ChatSheet({ petId, petName, opener, onTurn, onClose }: ChatSheet
   useLayoutEffect(() => {
     const list = log.current;
     if (list === null) return;
-    const after = { firstKey, lastKey, scrollHeight: list.scrollHeight };
+    const lastLine = list.lastElementChild;
+    const last =
+      lastLine instanceof HTMLElement
+        ? {
+            top: lastLine.getBoundingClientRect().top - list.getBoundingClientRect().top + list.scrollTop,
+            height: lastLine.offsetHeight,
+          }
+        : undefined;
+    const after = { firstKey, lastKey, scrollHeight: list.scrollHeight, clientHeight: list.clientHeight, last };
     const before = seen.current === null ? null : { ...seen.current, scrollTop: list.scrollTop };
     seen.current = after;
     if (firstKey === null) return;
@@ -109,16 +135,24 @@ export function ChatSheet({ petId, petName, opener, onTurn, onClose }: ChatSheet
       ref={dialog}
       className={styles.sheet}
       aria-labelledby={titleId}
+      data-layout={box.layout}
+      style={{ height: box.height, bottom: box.bottom }}
       onClose={onClose}
-      onClick={(event) => {
-        // The dialog itself is only hit outside its content: on the backdrop.
-        if (event.target === event.currentTarget) close();
-      }}
     >
       <div className={styles.content}>
-        <span className={styles.grabber} aria-hidden="true" />
+        <button
+          type="button"
+          className={styles.grabber}
+          aria-label={texts.chat.expand}
+          aria-expanded={enlarged}
+          onClick={() => {
+            setTall((open) => !open);
+          }}
+        >
+          <span className={styles.grip} aria-hidden="true" />
+        </button>
         <header className={styles.header}>
-          <h2 id={titleId} className={styles.title}>
+          <h2 id={titleId} ref={heading} tabIndex={-1} className={styles.title}>
             {texts.chat.title(petName)}
           </h2>
           <button type="button" className={styles.close} onClick={close}>
@@ -149,6 +183,7 @@ export function ChatSheet({ petId, petName, opener, onTurn, onClose }: ChatSheet
                   feedback={line.answer.feedback}
                   noteMaxLength={chat.noteMaxLength}
                   onMark={chat.mark}
+                  onWriting={onWriting}
                 />
               )}
             </li>
@@ -189,23 +224,23 @@ export function ChatSheet({ petId, petName, opener, onTurn, onClose }: ChatSheet
             send();
           }}
         >
-          <label className={styles.label} htmlFor={fieldId}>
-            {texts.chat.label}
-          </label>
           <textarea
             id={fieldId}
             className={styles.field}
             value={text}
-            rows={2}
+            rows={1}
+            aria-label={texts.chat.label}
             placeholder={texts.chat.placeholder(petName)}
             aria-describedby={countId}
-            ref={field}
             aria-invalid={draft?.over === true || undefined}
             onChange={(event) => {
               setText(event.target.value);
             }}
             onKeyDown={keyDown}
           />
+          <button type="submit" className={styles.send} aria-disabled={!canSend || undefined}>
+            {texts.chat.send}
+          </button>
           <div className={styles.row}>
             {draft !== null && max !== null && (
               <span id={countId} className={styles.count} data-over={draft.over || undefined}>
@@ -213,9 +248,6 @@ export function ChatSheet({ petId, petName, opener, onTurn, onClose }: ChatSheet
               </span>
             )}
             {draft?.over === true && <span className={styles.over}>{texts.chat.tooLong}</span>}
-            <button type="submit" className={styles.send} aria-disabled={!canSend || undefined}>
-              {texts.chat.send}
-            </button>
           </div>
         </form>
       </div>
