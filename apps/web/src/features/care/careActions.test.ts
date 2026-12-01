@@ -1,4 +1,6 @@
-import { MutationObserver, QueryClient } from "@tanstack/react-query";
+import { MutationObserver, QueryClient, QueryObserver } from "@tanstack/react-query";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
 import { ApiError, createApi, texts } from "../../shared";
@@ -11,6 +13,7 @@ import {
   onHomeRead,
 } from "./careActions";
 import { HOME_KEY, homeQuery } from "./home";
+import { StreakBadge } from "./StreakBadge";
 
 const need = (value: number) => ({ value, updated_at: "2026-11-22T12:00:00Z", rate_per_hour: -3 });
 
@@ -358,5 +361,102 @@ describe("careTaps", () => {
 
     await queryClient.query(homeQuery(api));
     expect(careFailureText(observer.getCurrentResult().error)).toBeNull();
+  });
+});
+
+// Casa as the API reads it, with the couple's streak as the engine says it at that moment.
+const casa = (streak: Home["streak"]): Home => ({ pet: { ...BRU, discovered: { sushi: 2 } }, streak, chat_available: true });
+
+// The streak badge as Casa draws it from the cache.
+function badgeOf(queryClient: QueryClient): string {
+  const home = queryClient.getQueryData<Home>(HOME_KEY);
+  if (home === undefined) throw new Error("no Casa in the cache");
+  return renderToStaticMarkup(createElement(StreakBadge, { streak: home.streak }));
+}
+
+// Casa on screen, as the page has it: read once, watched, and not stale on its own.
+function careWithCasaOnScreen(api: ReturnType<typeof createApi>, streak: Home["streak"]) {
+  const { queryClient, observer } = careFor(api);
+  queryClient.setQueryData<Home>(HOME_KEY, casa(streak));
+  new QueryObserver(queryClient, { ...homeQuery(api), staleTime: Infinity }).subscribe(() => undefined);
+  return { queryClient, observer };
+}
+
+describe("the streak badge after a care action", () => {
+  const youMissing = { current: 3, best: 5, today: "you_missing" } as const;
+
+  it("says the partner is the one missing once my care was applied", async () => {
+    const { api } = apiAnswering(
+      () => Response.json(applied),
+      () => Response.json(casa({ ...youMissing, today: "partner_missing" })),
+    );
+    const { queryClient, observer } = careWithCasaOnScreen(api, youMissing);
+    expect(badgeOf(queryClient)).toContain("Te falta cuidar hoy");
+
+    await observer.mutate(careTap("feed"));
+
+    await vi.waitFor(() => {
+      expect(badgeOf(queryClient)).toContain("A tu pareja le falta cuidar hoy");
+    });
+    expect(badgeOf(queryClient)).toContain("3 días seguidos");
+  });
+
+  it("counts today and adds it to the streak when my care completes the day of the two", async () => {
+    const { api } = apiAnswering(
+      () => Response.json(applied),
+      () => Response.json(casa({ current: 4, best: 5, today: "counted" })),
+    );
+    const { queryClient, observer } = careWithCasaOnScreen(api, youMissing);
+
+    await observer.mutate(careTap("feed"));
+
+    await vi.waitFor(() => {
+      expect(badgeOf(queryClient)).toContain("Hoy ya cuenta");
+    });
+    expect(badgeOf(queryClient)).toContain("4 días seguidos");
+  });
+
+  it("keeps the pet and the item the care discovered while Casa is read again", async () => {
+    const late = lateAnswer();
+    const { api, sent } = apiAnswering(() => Response.json(applied), late.answer);
+    const { queryClient, observer } = careWithCasaOnScreen(api, youMissing);
+
+    await observer.mutate(careTap("feed"));
+
+    await vi.waitFor(() => {
+      expect(sent).toHaveLength(2);
+    });
+    expect(queryClient.getQueryData<Home>(HOME_KEY)?.pet).toEqual({ ...FED, discovered: { sushi: 2, pizza: 0 } });
+    late.release(Response.json(casa({ ...youMissing, today: "partner_missing" })));
+  });
+
+  it("does not change when the engine refuses the care", async () => {
+    const { api, sent } = apiAnswering(() => Response.json(tooTired), () => Response.json(casa({ ...youMissing, today: "counted" })));
+    const { queryClient, observer } = careWithCasaOnScreen(api, youMissing);
+    const before = badgeOf(queryClient);
+
+    await observer.mutate(careTap("play"));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    expect(sent).toHaveLength(1);
+    expect(badgeOf(queryClient)).toBe(before);
+  });
+
+  it("does not read Casa of a person who left while the care was in flight", async () => {
+    const late = lateAnswer();
+    const { api, sent } = apiAnswering(late.answer, () => Response.json(casa({ ...youMissing, today: "counted" })));
+    const { queryClient, observer } = careWithCasaOnScreen(api, youMissing);
+    const tap = observer.mutate(careTap("feed"));
+    await vi.waitFor(() => {
+      expect(sent).toHaveLength(1);
+    });
+
+    queryClient.removeQueries();
+    late.release(Response.json(applied));
+    await tap;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    expect(sent).toHaveLength(1);
+    expect(queryClient.getQueryData(HOME_KEY)).toBeUndefined();
   });
 });
