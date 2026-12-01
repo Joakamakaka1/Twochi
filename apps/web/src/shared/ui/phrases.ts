@@ -4,6 +4,11 @@
 // caricatures.
 
 type Phrases = readonly [string, string, ...string[]];
+// What it says while nothing happens changes on its own every few seconds (the bubble's
+// rounds), so each situation has at least six phrases: the compiler checks it.
+type Resting = readonly [string, string, string, string, string, string, ...string[]];
+// A phrase of each part of the day (bubble.ts, dayPart).
+type ByDayPart<T> = { morning: T; afternoon: T; night: T };
 // A phrase about the food or activity it was given, with its name.
 type ItemPhrases = readonly [(item: string) => string, (item: string) => string, ...((item: string) => string)[]];
 
@@ -90,31 +95,174 @@ export const phrases = {
     play: ["¡Qué divertido!", "¡Otra vez!"],
     pet: ["¡Mmm, qué gustito!", "¡Más mimos!", "¡Me encantan las caricias!"],
     bathe: ["¡Qué fresquito! Huelo de maravilla.", "¡Burbujas, burbujas!", "¡Qué gusto, un baño!"],
-    sleep: ["Buenas noches… zzz.", "A dormir… hasta luego.", "Qué sueño… zzz."],
-    wake: ["¡Buenos días!", "¡Uaaah! ¿Ya es de día?", "¡Ya estoy en pie!"],
   } satisfies Record<string, Phrases>,
-  // Asleep, whatever else it lacks.
-  asleep: ["Zzz…", "Zzz… mmm… zzz…", "Zzz… qué sueño más bonito…"],
+  // After waking it, by the time of day.
+  woke: {
+    morning: ["¡Buenos días!", "¡Uaaah! ¿Ya es de día?", "¡Ya estoy en pie!"],
+    afternoon: ["¡Uaaah! ¡Menuda siesta!", "¡Buenas tardes! ¿Cuánto he dormido?", "¡Hola de nuevo! Qué siesta más rica."],
+    night: ["¿Ya me despiertas? Si es de noche…", "Mmm… es de noche, pero aquí estoy.", "¡Buenas noches! Ya estoy por aquí."],
+  } satisfies ByDayPart<Phrases>,
+  // After putting it to sleep, by the time of day.
+  slept: {
+    morning: ["¿A dormir ahora? Vale… un ratito.", "Un sueñecito de mañana… zzz.", "Mmm… cierro los ojos un momento… zzz."],
+    afternoon: ["¡Hora de la siesta! Zzz…", "Una siestecita… zzz.", "A echar una cabezadita… zzz."],
+    night: ["Buenas noches… zzz.", "A dormir… hasta luego.", "Qué sueño… zzz."],
+  } satisfies ByDayPart<Phrases>,
+  // Asleep, whatever else it lacks, by the time of day.
+  asleep: {
+    morning: [
+      "Zzz… ¿ya es de día? Cinco minutitos…",
+      "Mmm… zzz… un poquito más de cama…",
+      "Zzz… me quedo remoloneando…",
+      "Zzz… el sol entra y yo sigo… zzz…",
+      "Mmm… zzz… ¿hay prisa?",
+      "Zzz… mañanita de sueño… zzz…",
+    ],
+    afternoon: [
+      "Zzz… siestecita…",
+      "Zzz… mmm… la mejor siesta…",
+      "Zzz… sueño con meriendas… zzz…",
+      "Mmm… zzz… cinco minutitos más de siesta…",
+      "Zzz… a la sombra… zzz…",
+      "Zzz… qué siesta más rica…",
+    ],
+    night: [
+      "Zzz…",
+      "Zzz… mmm… zzz…",
+      "Zzz… qué sueño más bonito…",
+      "Zzz… estrellitas… zzz…",
+      "Mmm… zzz… la luna y yo…",
+      "Zzz… a gusto… zzz…",
+    ],
+  } satisfies ByDayPart<Resting>,
+  // Awake late at night with nothing urgent: it sometimes asks, softly, to go to bed.
+  bedtime: [
+    "Mmm… ya es tarde, ¿nos vamos a la cama?",
+    "Creo que ya es hora de dormir…",
+    "Uaaah… ¿y si mañana seguimos?",
+    "¿Me acuestas? Se hace tarde…",
+  ],
+  // Nothing urgent and something in the trays not given yet: it sometimes invites to try
+  // it. It never says what it will like (ADR 0015).
+  tryNew: [
+    "¿Y si pruebo algo nuevo?",
+    "Hay cosas que aún no he probado… ¿les damos una oportunidad?",
+    "Me da curiosidad lo que todavía no conozco.",
+    "¿Y si descubrimos algo nuevo juntos?",
+  ],
+  // While a care action has failed (the error is on screen): nothing cheerful.
+  careTrouble: ["Mmm… no ha salido. ¿Lo probamos otra vez?", "Vaya… eso no ha funcionado.", "Algo no ha ido bien… ¿otra vez?"],
   // Sick: a hint of what it lacks most.
   sick: {
-    hunger: ["No me encuentro bien… creo que necesito comer.", "Me siento fatal… y tengo mucha hambre."],
-    energy: ["No me encuentro bien… necesito dormir.", "Me siento fatal… estoy sin fuerzas."],
-    hygiene: ["No me encuentro bien… necesito un baño.", "Me siento fatal… y huelo raro."],
-    fun: ["No me encuentro bien… me aburro muchísimo.", "Me siento fatal… ¿jugamos a algo?"],
-    affection: ["No me encuentro bien… necesito mimos.", "Me siento fatal… ¿me das un abrazo?"],
-  } satisfies Record<string, Phrases>,
+    hunger: [
+      "No me encuentro bien… creo que necesito comer.",
+      "Me siento fatal… y tengo mucha hambre.",
+      "Me duele la tripa… y creo que es de hambre.",
+      "Tengo mal cuerpo… ¿algo de comer?",
+      "No estoy bien… me sentaría bien comer algo.",
+      "Ay… la tripa me suena y me siento fatal.",
+    ],
+    energy: [
+      "No me encuentro bien… necesito dormir.",
+      "Me siento fatal… estoy sin fuerzas.",
+      "Ay… me pesan los ojos y me duele todo.",
+      "Necesito descansar para ponerme bien…",
+      "No me encuentro bien… ¿me acuestas?",
+      "Uf… sin fuerzas y con mal cuerpo.",
+    ],
+    hygiene: [
+      "No me encuentro bien… necesito un baño.",
+      "Me siento fatal… y huelo raro.",
+      "Ay… un baño me haría sentir mejor.",
+      "No me encuentro bien… necesito agua y jabón.",
+      "Me siento fatal… ¿me limpias un poco?",
+      "Mal cuerpo… y mejor me baño.",
+    ],
+    fun: [
+      "No me encuentro bien… me aburro muchísimo.",
+      "Me siento fatal… ¿jugamos a algo?",
+      "Me siento fatal… y para colmo, me aburro.",
+      "Ay… ¿me haces compañía? Me aburro.",
+      "No me encuentro bien… algo para distraerme ayudaría.",
+      "Mal cuerpo… ¿jugamos suavecito?",
+    ],
+    affection: [
+      "No me encuentro bien… necesito mimos.",
+      "Me siento fatal… ¿me das un abrazo?",
+      "Ay… un mimo me haría sentir mejor.",
+      "No me encuentro bien… ¿te quedas conmigo?",
+      "Me siento fatal… ¿me acaricias?",
+      "Mal cuerpo… necesito cariño.",
+    ],
+  } satisfies Record<string, Resting>,
   // A need under 30: what it asks for (GLOSSARY.md, «Petición»).
   asks: {
-    hunger: ["¡Tengo hambre!", "Mi tripa hace ruidos…", "¿Hay algo de comer?"],
-    energy: ["Tengo sueño…", "Uaaah… necesito dormir.", "Se me cierran los ojos…"],
-    hygiene: ["Necesito un baño…", "¡Huelo un poco raro!", "¿Me bañas?"],
-    fun: ["¡Me aburro!", "¿Jugamos a algo?", "Qué aburrimiento…"],
-    affection: ["¿Me das un mimo?", "Necesito cariño…", "¿Me acaricias?"],
-  } satisfies Record<string, Phrases>,
+    hunger: [
+      "¡Tengo hambre!",
+      "Mi tripa hace ruidos…",
+      "¿Hay algo de comer?",
+      "Mmm… ¿huele a comida por ahí?",
+      "¡Me comería cualquier cosa!",
+      "Mi tripa pide algo rico…",
+    ],
+    energy: [
+      "Tengo sueño…",
+      "Uaaah… necesito dormir.",
+      "Se me cierran los ojos…",
+      "Qué ganas de una cama…",
+      "Me caigo de sueño…",
+      "¿Y si descansamos un ratito?",
+    ],
+    hygiene: [
+      "Necesito un baño…",
+      "¡Huelo un poco raro!",
+      "¿Me bañas?",
+      "Unas burbujitas me vendrían genial.",
+      "Creo que me hace falta una ducha…",
+      "Uf, necesito agua y jabón.",
+    ],
+    fun: [
+      "¡Me aburro!",
+      "¿Jugamos a algo?",
+      "Qué aburrimiento…",
+      "¡Quiero hacer algo divertido!",
+      "Se me ocurre un juego… ¿jugamos?",
+      "Mmm… no sé qué hacer. ¿Jugamos?",
+    ],
+    affection: [
+      "¿Me das un mimo?",
+      "Necesito cariño…",
+      "¿Me acaricias?",
+      "Un abracito no me vendría mal…",
+      "¿Te acercas un poquito?",
+      "Me apetece un mimo…",
+    ],
+  } satisfies Record<string, Resting>,
   // Nothing urgent: something of its mood.
   moods: {
-    happy: ["¡Qué bien se está aquí!", "¡Hoy es un gran día!", "¡Te quiero mucho!"],
-    normal: ["Aquí estoy.", "¿Qué hacemos?", "Hola, hola."],
-    sad: ["Hoy no tengo un buen día…", "Me siento un poco de bajón…", "Estoy un poco triste…"],
-  } satisfies Record<string, Phrases>,
+    happy: [
+      "¡Qué bien se está aquí!",
+      "¡Hoy es un gran día!",
+      "¡Te quiero mucho!",
+      "¡Hoy me siento genial!",
+      "¡Estar contigo es lo mejor!",
+      "¡Ji, ji! ¡Qué felicidad!",
+    ],
+    normal: [
+      "Aquí estoy.",
+      "¿Qué hacemos?",
+      "Hola, hola.",
+      "Tranquilidad total por aquí.",
+      "¿Todo bien por ahí?",
+      "Mmm… aquí, mirando.",
+    ],
+    sad: [
+      "Hoy no tengo un buen día…",
+      "Me siento un poco de bajón…",
+      "Estoy un poco triste…",
+      "No sé, hoy todo me pesa un poco…",
+      "Un mimo me vendría bien, creo.",
+      "Mmm… ¿te quedas un ratito conmigo?",
+    ],
+  } satisfies Record<string, Resting>,
 } as const;

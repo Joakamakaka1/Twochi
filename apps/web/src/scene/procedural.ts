@@ -99,3 +99,85 @@ export function sickTremble(seconds: number, reducedMotion: boolean): number {
   const { amplitude, period } = reducedMotion ? CALM_SWAY : SHIVER;
   return amplitude * wave(Math.max(seconds, 0), period);
 }
+
+// How long a blink lasts, and the seconds between the start of one and the next.
+const BLINK_SECONDS = 0.18;
+const BLINK_EVERY = { least: 3, most: 6 };
+// A glance to one side: how long it lasts, and the seconds between the start of one and the next.
+const GLANCE_SECONDS = { least: 1, most: 2 };
+const GLANCE_EVERY = { least: 4, most: 10 };
+
+/** What the eyes do at one instant on top of the pose: the lids and where they look. */
+export interface EyeLook {
+  /** How much the lids let the eyes open: 1 open, 0 closed in the middle of a blink. */
+  lid: number;
+  /** Where the eyes look, from -1 (to one side) to 1 (to the other); 0 ahead. */
+  gaze: number;
+}
+
+/** The eyes of a figure at rest: they blink every few seconds and sometimes glance aside. */
+export interface EyeLife {
+  /** The eyes `seconds` on a running clock, which only goes forward. Reduced motion keeps the blinks and drops the glances. */
+  look: (seconds: number, reducedMotion: boolean) => EyeLook;
+}
+
+// A moment that comes `least` to `most` seconds after `from`, or after `now` when `from`
+// is already past (a frame that took long, a tab that was hidden).
+function after(from: number, now: number, range: { least: number; most: number }, random: () => number): number {
+  const next = from + range.least + random() * (range.most - range.least);
+  return next > now ? next : now + range.least + random() * (range.most - range.least);
+}
+
+/** A figure's eyes: `random` (as Math.random) draws when it blinks and where it looks. */
+export function createEyeLife(random: () => number): EyeLife {
+  let blinkAt: number | null = null;
+  let glance: { at: number; seconds: number; side: 1 | -1 } | null = null;
+
+  const blink = (t: number): number => {
+    blinkAt ??= after(t, t, BLINK_EVERY, random);
+    if (t < blinkAt) return 1;
+    const progress = (t - blinkAt) / BLINK_SECONDS;
+    if (progress < 1) return 1 - Math.sin(Math.PI * progress);
+    blinkAt = after(blinkAt, t, BLINK_EVERY, random);
+    return 1;
+  };
+
+  const glanceAside = (t: number): number => {
+    const draw = (at: number) => ({
+      at,
+      seconds: GLANCE_SECONDS.least + random() * (GLANCE_SECONDS.most - GLANCE_SECONDS.least),
+      side: random() < 0.5 ? (-1 as const) : (1 as const),
+    });
+    glance ??= draw(after(t, t, GLANCE_EVERY, random));
+    if (t < glance.at) return 0;
+    const progress = (t - glance.at) / glance.seconds;
+    // Quick to the side, held, quick back.
+    if (progress < 1) return glance.side * Math.min(1, 2.5 * Math.sin(Math.PI * progress));
+    glance = draw(after(glance.at, t, GLANCE_EVERY, random));
+    return 0;
+  };
+
+  return {
+    look: (seconds, reducedMotion) => {
+      const t = Math.max(seconds, 0);
+      return { lid: blink(t), gaze: reducedMotion ? 0 : glanceAside(t) };
+    },
+  };
+}
+
+// Where the eyes sit on the face: out from the body's vertical axis by the same distance
+// whichever way they look.
+const EYE_X = 0.2;
+const EYE_Z = 0.53;
+const EYE_RADIUS = Math.hypot(EYE_X, EYE_Z);
+// How far round the face the eyes slide at full gaze, in radians.
+const MAX_GLANCE = 0.45;
+
+/**
+ * Where an eye sits on the face looking at `gaze` (-1 to 1; 0 ahead): `side` -1 for the
+ * left eye and 1 for the right, `x` sideways and `z` forward of the body's centre.
+ */
+export function eyePlace(side: -1 | 1, gaze: number): { x: number; z: number } {
+  const angle = Math.atan2(side * EYE_X, EYE_Z) + gaze * MAX_GLANCE;
+  return { x: EYE_RADIUS * Math.sin(angle), z: EYE_RADIUS * Math.cos(angle) };
+}
