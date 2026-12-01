@@ -1,5 +1,5 @@
 import { onlineManager } from "@tanstack/react-query";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ApiError, createApi, LeftBehindError, NetworkError, texts } from "../../shared";
 import type { ChatMessage } from "../../shared";
@@ -124,9 +124,13 @@ describe("sending a turn", () => {
       },
     });
 
-    await expect(sendTurn(quiet, "a-pet", body, 20)).rejects.toMatchObject({ kind: "server", timedOut: true });
+    const outcome = expect(sendTurn(quiet, "a-pet", body, 50)).rejects.toMatchObject({ kind: "server", timedOut: true });
+    await vi.waitFor(() => {
+      expect(inFlight).toHaveLength(1);
+    });
+    await outcome;
     expect(inFlight[0]?.signal.aborted).toBe(true);
-  }, 1000);
+  }, 2000);
 
   it("sends the same key in every attempt", async () => {
     const seen: string[] = [];
