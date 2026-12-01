@@ -69,7 +69,21 @@
   padding: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
+  /* The sheet keeps the line being read in place itself when older ones come above it. */
+  overflow-anchor: none;
   list-style: none;
+}
+
+.older {
+  align-self: center;
+}
+
+.olderButton {
+  --button-fill: var(--color-quiet);
+  --button-edge: var(--color-quiet-edge);
+  min-height: var(--tap-size-small);
+  padding: var(--space-1) var(--space-4);
+  font-size: var(--text-sm);
 }
 
 .empty {

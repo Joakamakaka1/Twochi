@@ -1,0 +1,125 @@
+import { useEffect, useId, useRef, useState } from "react";
+import type { SubmitEvent } from "react";
+
+import { texts } from "../../shared";
+import styles from "./AnswerMarks.module.css";
+import { feedbackBody, noteDraft } from "./feedback";
+import type { Mark, MessageFeedback, Verdict } from "./feedback";
+
+export interface AnswerMarksProps {
+  petName: string;
+  messageId: number;
+  /** The mark the person already gave this answer, if any. */
+  feedback: MessageFeedback | null;
+  noteMaxLength: number;
+  /** Sends the mark; rejects if the API did not keep it. */
+  onMark: (mark: Mark) => Promise<unknown>;
+}
+
+const VERDICTS = ["not_me", "love_it"] as const;
+
+/**
+ * «Eso no lo diría» and «me encanta» under a pet's answer, each a toggle that shows the
+ * mark given. Tapping one opens the note, optional, and saving sends the mark, which
+ * replaces the earlier one.
+ */
+export function AnswerMarks({ petName, messageId, feedback, noteMaxLength, onMark }: AnswerMarksProps) {
+  const [verdict, setVerdict] = useState<Verdict | null>(null);
+  const [note, setNote] = useState("");
+  const [failed, setFailed] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const field = useRef<HTMLTextAreaElement>(null);
+  const noteId = useId();
+  const countId = useId();
+  const draft = noteDraft(note, noteMaxLength);
+
+  // The note opens ready to write, and in sight even when the answer is at the list's end.
+  useEffect(() => {
+    if (verdict !== null) field.current?.focus();
+  }, [verdict]);
+
+  const open = (next: Verdict) => {
+    setVerdict(next);
+    setNote(feedback?.note ?? "");
+    setFailed(false);
+  };
+
+  const save = (event: SubmitEvent) => {
+    event.preventDefault();
+    if (verdict === null || !draft.canSave || saving) return;
+    setSaving(true);
+    setFailed(false);
+    onMark({ messageId, body: feedbackBody(verdict, note) })
+      .then(() => {
+        setVerdict(null);
+      })
+      .catch(() => {
+        setFailed(true);
+      })
+      .finally(() => {
+        setSaving(false);
+      });
+  };
+
+  return (
+    <div className={styles.marks}>
+      <div role="group" aria-label={texts.chat.marks.group(petName)} className={styles.verdicts}>
+        {VERDICTS.map((candidate) => (
+          <button
+            key={candidate}
+            type="button"
+            className={styles.verdict}
+            aria-pressed={feedback?.verdict === candidate}
+            onClick={() => {
+              open(candidate);
+            }}
+          >
+            {texts.chat.marks.verdicts[candidate]}
+          </button>
+        ))}
+      </div>
+      {verdict === null && feedback?.note != null && <p className={styles.given}>{feedback.note}</p>}
+      {verdict !== null && (
+        <form className={styles.note} onSubmit={save}>
+          <label htmlFor={noteId} className={styles.label}>
+            {texts.chat.marks.note}
+          </label>
+          <textarea
+            id={noteId}
+            ref={field}
+            className={styles.field}
+            value={note}
+            rows={2}
+            aria-describedby={countId}
+            aria-invalid={draft.over || undefined}
+            onChange={(event) => {
+              setNote(event.target.value);
+            }}
+          />
+          <div className={styles.row}>
+            <span id={countId} className={styles.count} data-over={draft.over || undefined}>
+              {texts.chat.count(draft.count, noteMaxLength)}
+            </span>
+            <button
+              type="button"
+              className={styles.cancel}
+              onClick={() => {
+                setVerdict(null);
+              }}
+            >
+              {texts.chat.marks.cancel}
+            </button>
+            <button type="submit" className={styles.save} aria-disabled={!draft.canSave || saving || undefined}>
+              {texts.chat.marks.save}
+            </button>
+          </div>
+          {failed && (
+            <p className={styles.failure} role="alert">
+              {texts.failure}
+            </p>
+          )}
+        </form>
+      )}
+    </div>
+  );
+}
