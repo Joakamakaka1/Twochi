@@ -31,6 +31,12 @@ from app.pets p
 where p.represents_user_id = $1
 """
 
+_TIMEZONE = """
+select c.timezone
+from app.couples c
+where c.id = $1
+"""
+
 _PEOPLE = """
 select p.represents_user_id, p.caretaker_user_id
 from app.pets p
@@ -75,6 +81,12 @@ class PostgresPetRepository:
         """The pet that represents this person, or None if not born yet or hidden."""
         rows = await self._connection.fetch(_REPRESENTING, user_id)
         return PetId(uuid_at(rows[0], "id")) if rows else None
+
+    async def timezone_of(self, couple_id: CoupleId) -> str:
+        """The IANA time zone of the couple. Its pet is visible to the actor, so the
+        couple is too."""
+        rows = await self._connection.fetch(_TIMEZONE, couple_id)
+        return text_at(rows[0], "timezone")
 
     async def people(self, pet_id: PetId) -> PetPeople | None:
         """Who the pet represents and who cares for it; None if hidden."""

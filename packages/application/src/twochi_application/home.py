@@ -2,11 +2,13 @@
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from zoneinfo import ZoneInfo
 
 from twochi_application.actors import UserActor
 from twochi_application.ports import Clock, Database
 from twochi_domain.catalog import Affinity, ItemKey
 from twochi_domain.pet import PetReading, read_pet
+from twochi_domain.streak import Streak, couple_streak, local_day, local_days
 
 
 @dataclass(frozen=True, slots=True)
@@ -18,12 +20,15 @@ class Home:
     from the pet's events, never from its tastes, so a taste changed since shows only
     once that item is given again. No use case shows the caretaker the tastes themselves
     (ADR 0015).
+
+    `streak` is the couple's (GLOSSARY.md, «Racha»); zero until there is a pet.
     """
 
     pet: PetReading | None
     discovered: Mapping[ItemKey, Affinity] = field(
         default_factory=dict[ItemKey, Affinity]
     )
+    streak: Streak = field(default_factory=lambda: Streak(current=0))
 
 
 async def get_home(actor: UserActor, *, db: Database, clock: Clock) -> Home:
@@ -33,4 +38,14 @@ async def get_home(actor: UserActor, *, db: Database, clock: Clock) -> Home:
         if pet is None:
             return Home(pet=None)
         discovered = await tx.events.last_reactions(pet.id)
-    return Home(pet=read_pet(pet, now=clock.now()), discovered=discovered)
+        timezone = await tx.pets.timezone_of(pet.couple_id)
+        care = await tx.events.care_instants(pet.couple_id)
+    now = clock.now()
+    # The days are the couple's own, so the streak is read in its zone.
+    zone = ZoneInfo(timezone)
+    streak = couple_streak(
+        local_days(care.get(pet.caretaker_user_id, ()), zone),
+        local_days(care.get(pet.represents_user_id, ()), zone),
+        today=local_day(now, zone),
+    )
+    return Home(pet=read_pet(pet, now=now), discovered=discovered, streak=streak)

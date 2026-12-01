@@ -2,16 +2,16 @@
 
 import json
 import logging
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from datetime import datetime
 from typing import cast
 
 from twochi_application.ports import CareRecord, StoredCare
-from twochi_data.sql import Connection, Row, int_at, text_at, uuid_at
+from twochi_data.sql import Connection, Row, int_at, moment_at, text_at, uuid_at
 from twochi_domain.care import RULES_VERSION, CareAction, Reaction, SicknessChange
 from twochi_domain.catalog import Affinity, ItemKey, item_key
 from twochi_domain.errors import TwochiError
-from twochi_domain.ids import PetId, UserId
+from twochi_domain.ids import CoupleId, PetId, UserId
 from twochi_domain.needs import Need
 
 _log = logging.getLogger(__name__)
@@ -47,6 +47,19 @@ where pet_id = $1
   and action in ('feed', 'play')
   and payload ->> 'item_key' is not null
 order by payload ->> 'item_key', id desc
+"""
+
+# What counts as care: the actions the caretaker applies to the pet they care for, from
+# the interface or the chat. A refusal leaves no event; the system's own events have
+# another source.
+_CARE_INSTANTS = """
+select e.actor_user_id, e.created_at
+from app.pet_events e
+join app.pets p on p.id = e.pet_id and p.caretaker_user_id = e.actor_user_id
+where e.couple_id = $1
+  and e.source in ('ui', 'chat')
+  and e.action = any($2::text[])
+order by e.created_at
 """
 
 _RECORD_CARE = """
@@ -121,6 +134,21 @@ class PostgresPetEventRepository:
                 continue
             seen[item] = Affinity(affinity)
         return seen
+
+    async def care_instants(
+        self, couple_id: CoupleId
+    ) -> Mapping[UserId, Sequence[datetime]]:
+        """When each person of the couple cared for their pet: the care actions
+        applied from the interface or the chat. Neither a refusal, which leaves no
+        event, nor what the system does counts. A person who never cared is absent."""
+        rows = await self._connection.fetch(
+            _CARE_INSTANTS, couple_id, [action.value for action in CareAction]
+        )
+        instants: dict[UserId, list[datetime]] = {}
+        for row in rows:
+            person = UserId(uuid_at(row, "actor_user_id"))
+            instants.setdefault(person, []).append(moment_at(row, "created_at"))
+        return instants
 
 
 class UnexpectedDeltasError(TwochiError):

@@ -43,10 +43,19 @@ class HomePetOut(PetOut):
     discovered: AffinityByItem
 
 
+class StreakOut(BaseModel):
+    """The couple's streak: the days in a row on which both people cared for their
+    pet. Today does not break it while it has not ended."""
+
+    current: int
+
+
 class HomeOut(BaseModel):
-    """The pet the caller cares for, or null until both people have arrived."""
+    """The pet the caller cares for, or null until both people have arrived, and the
+    couple's streak, zero until they have cared."""
 
     pet: HomePetOut | None
+    streak: StreakOut
     # Whether the chat answers: false while the API runs without a voice, as in
     # production before the real one (TWO-65). Casa shows no way into it then.
     chat_available: bool = False
@@ -54,11 +63,13 @@ class HomeOut(BaseModel):
 
 def home_out(home: Home, *, chat_available: bool) -> HomeOut:
     """Map the use case's result to the response."""
+    streak = StreakOut(current=home.streak.current)
     if home.pet is None:
-        return HomeOut(pet=None, chat_available=chat_available)
+        return HomeOut(pet=None, streak=streak, chat_available=chat_available)
     pet = pet_out(home.pet)
     return HomeOut(
         pet=HomePetOut(**dict(pet), discovered=dict(home.discovered)),
+        streak=streak,
         chat_available=chat_available,
     )
 
