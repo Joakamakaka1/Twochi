@@ -6,14 +6,15 @@ morning and should be sad (or sick) only a small part of the time.
 """
 
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
-from twochi_domain.care import Applied, CareAction, Rejected, apply_care
-from twochi_domain.catalog import ActivityKey, Affinity, FoodKey
+from twochi_domain.care import PETTING_WINDOW, Applied, CareAction, Rejected, apply_care
+from twochi_domain.catalog import ActivityKey, Affinity, FoodKey, ItemKey
 from twochi_domain.ids import CoupleId, PetId, UserId
 from twochi_domain.needs import Need, NeedState
-from twochi_domain.pet import Mood, Pet, read_pet
+from twochi_domain.pet import BIRTH_NEED_VALUE, Mood, Pet, read_pet
 
 ALICE = UserId(UUID("00000000-0000-4000-8000-00000000000a"))
 BRUNO = UserId(UUID("00000000-0000-4000-8000-00000000000b"))
@@ -28,14 +29,33 @@ TAP_EVERY = timedelta(seconds=4)
 FILL_TO = 75.0
 PLAYS_PER_VISIT = 6
 PETTINGS_PER_VISIT = 3
-# The caretaker's visits: 8:00 and 14:00, and at 22:30 they put the pet to bed.
-VISITS = ((8.0, False), (14.0, False), (22.5, True))
+
+
+@dataclass(frozen=True, slots=True)
+class Visit:
+    """When the caretaker opens the app in a day, and what they do at the end."""
+
+    at: timedelta
+    morning: bool = False
+    puts_to_bed: bool = False
+
+
+# 8:00 and 14:00, and at 22:30 they put the pet to bed.
+VISITS = (
+    Visit(timedelta(hours=8), morning=True),
+    Visit(timedelta(hours=14)),
+    Visit(timedelta(hours=22, minutes=30), puts_to_bed=True),
+)
 SAD_MOODS = {Mood.SAD, Mood.SICK}
 MAX_SAD_SHARE = 0.10
 
 
-def newborn_asleep() -> Pet:
-    """A pet at 80 in every need, already in bed on the Sunday night before."""
+def asleep_with_the_routine_running() -> Pet:
+    """A pet at the birth value in every need, in bed since the Sunday night before.
+
+    This is the normal state of a caretaker who puts the pet to bed every night; the
+    ADR also gives the figures when the first night is spent awake.
+    """
     return Pet(
         id=PetId(UUID("00000000-0000-4000-8000-0000000000f1")),
         couple_id=CoupleId(UUID("00000000-0000-4000-8000-0000000000c1")),
@@ -43,7 +63,7 @@ def newborn_asleep() -> Pet:
         caretaker_user_id=BRUNO,
         name="Ali",
         model_key="ali",
-        needs={n: NeedState(value=80, updated_at=MONDAY) for n in Need},
+        needs={n: NeedState(value=BIRTH_NEED_VALUE, updated_at=MONDAY) for n in Need},
         asleep=True,
         sick_since=None,
     )
@@ -59,10 +79,8 @@ class Caretaker:
     def _value(self, need: Need, now: datetime) -> float:
         return read_pet(self.pet, now=now).needs[need].value
 
-    def _do(
-        self, action: CareAction, now: datetime, item: FoodKey | ActivityKey | None
-    ) -> bool:
-        recent = sum(1 for t in self._pettings if now - timedelta(hours=1) < t <= now)
+    def _do(self, action: CareAction, now: datetime, item: ItemKey | None) -> bool:
+        recent = sum(1 for t in self._pettings if now - PETTING_WINDOW < t <= now)
         outcome = apply_care(
             self.pet,
             action,
@@ -106,20 +124,20 @@ class Caretaker:
 def attentive_week() -> tuple[list[Mood], list[Mood]]:
     """The mood every quarter hour of the week, and the one met each morning."""
     visits = [
-        (MONDAY + timedelta(days=day, hours=hour), bed)
+        (MONDAY + timedelta(days=day) + visit.at, visit)
         for day in range(DAYS)
-        for hour, bed in VISITS
+        for visit in VISITS
     ]
-    caretaker = Caretaker(newborn_asleep())
+    caretaker = Caretaker(asleep_with_the_routine_running())
     sampled: list[Mood] = []
     greeted: list[Mood] = []
     moment = MONDAY
     while moment < MONDAY + timedelta(days=DAYS):
         while visits and visits[0][0] <= moment:
-            visit_at, bed = visits.pop(0)
-            if visit_at.hour == VISITS[0][0]:
+            visit_at, visit = visits.pop(0)
+            if visit.morning:
                 greeted.append(read_pet(caretaker.pet, now=visit_at).mood)
-            caretaker.visit(visit_at, put_to_bed=bed)
+            caretaker.visit(visit_at, put_to_bed=visit.puts_to_bed)
         sampled.append(read_pet(caretaker.pet, now=moment).mood)
         moment += SAMPLE_EVERY
     return sampled, greeted

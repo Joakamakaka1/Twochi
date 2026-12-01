@@ -2,7 +2,7 @@
 
 - Estado: aceptada
 - Fecha: 2026-12-01
-- Se aparta de los «Números de partida» del documento de diseño (las tasas por hora, lo que cuesta jugar y el umbral de curarse) y del [ADR 0014](0014-game-first-care-is-v1-and-the-ai-merges.md) en nada más. Completa el [ADR 0015](0015-tastes-hidden-by-the-api-not-by-rls.md) en el cariño de los gustos. Ticket TWO-113, de la spec TWO-112
+- Se aparta de los «Números de partida» del documento de diseño: las tasas por hora, lo que cuesta jugar, el umbral de curarse y el cariño de los gustos. Ticket TWO-113, de la spec TWO-112
 
 ## Contexto
 
@@ -44,18 +44,19 @@ Dormida, la media de las necesidades ahora sube mientras la energía no está ll
 
 ## Evidencia
 
-Simulación del motor real, siete días, un cuidador que rellena lo que está por debajo de 75 y da tres caricias en cada visita, con comida y actividad neutras. Los scripts de la simulación no están en el repositorio.
+Simulación del motor real, siete días, un cuidador que rellena lo que está por debajo de 75 y da tres caricias en cada visita, con comida y actividad neutras. «Antes» son las cifras de la auditoría. «Ahora» se midió con el motor tal como queda en este ADR, en dos arranques: con la primera noche despierta, como en la auditoría, y con la rutina ya en marcha (dormida a 80 desde el domingo). Los scripts de la simulación no están en el repositorio.
 
-| Perfil | Antes | Con estos números |
-| -- | -- | -- |
-| Atento: 8:00, 14:00 y 22:30, dormida de noche | 25 % del tiempo feliz, 50 % triste; «necesito dormir antes de jugar» 8 veces por semana | 64 % feliz, 7 % triste; 3 veces por semana |
-| Dos visitas: 8:30 y 21:30 | 60 % triste | 19 % triste |
-| Se olvida un día y la dejó dormida | enferma ese día | ya no enferma |
-| Una visita al día y la duerme | n. d. | 21 % triste: olvidarse sigue costando |
+| Perfil | Antes | Ahora, primera noche despierta | Ahora, rutina en marcha |
+| -- | -- | -- | -- |
+| Atento: 8:00, 14:00 y 22:30, dormida de noche | 25 % feliz, 50 % triste; «necesito dormir antes de jugar» 8 veces por semana | 64 % feliz, 11 % triste; 3 veces | 76 % feliz, 0 % triste; ninguna |
+| Dos visitas: 8:30 y 21:30 | 60 % triste | 22 % triste | 13 % triste |
+| Atento que olvida el día 3 y la deja dormida | enferma ese día | no enferma; 14 % triste | no enferma; 4 % triste |
+| Una visita al día, a las 21:00, y la duerme | n. d. | 21 % triste y 19 % enferma (el primer día, despierta desde el domingo) | 2 % triste, nunca enferma |
+| Una visita al día, a las 8:00, y no la duerme | n. d. | 87 % enferma | 85 % enferma |
 
-Curar desde todo a 0 pasa de unas 4,7 horas de sueño a unas 3,3.
+Según la auditoría, curar desde todo a 0 pasa de unas 4,7 horas de sueño a unas 3,3.
 
-El 7 % triste de la tabla salió de una variante que además quita la energía del suelo de «triste»: el cansancio dejaba de entristecerla. Esa regla no se adopta: el [glosario](../../GLOSSARY.md) dice que una necesidad muy baja deja a la mascota como mucho triste, la energía incluida. Con las reglas del motor tal como quedan, el atento da:
+El 7 % triste de la auditoría salió de una variante que además quita la energía del suelo de «triste»: el cansancio dejaba de entristecerla. Esa regla no se adopta: el [glosario](../../GLOSSARY.md) dice que una necesidad muy baja deja a la mascota como mucho triste, la energía incluida. Con las reglas del motor tal como quedan, el atento da:
 
 - **11 % triste y 64 % feliz** si arranca la semana con la primera noche despierta (la simulación de la auditoría: la mañana del segundo día la encuentra triste, con la diversión a 0; desde el tercer día ninguna mañana está triste).
 - **0 % triste y 76,5 % feliz** con la rutina ya en marcha, es decir, dormida a 80 desde el domingo por la noche: el estado normal de quien la duerme cada noche.
@@ -71,7 +72,7 @@ El 7 % triste de la tabla salió de una variante que además quita la energía d
 
 ## Riesgos
 
-- **Cuidar menos sale más barato.** La noche suave y el curarse en 30 bajan el coste de olvidarse. Se mide: una visita al día sigue dejándola triste el 21 % del tiempo.
+- **Cuidar menos sale más barato, y con la rutina en marcha casi gratis si la duermes.** Una visita al día a las 21:00, en la que la duermes, la deja triste el 2 % del tiempo y nunca enferma; lo que sí cuesta es no dormirla (una visita a las 8:00 sin dormirla la deja enferma el 85 % del tiempo) y no tener la rutina (el 21 % triste y el 19 % enferma del primer día). Es el precio de que cuidar bien se note; si resulta demasiado barato, se sube la caída dormida en un ADR nuevo.
 - **Los números salen de una simulación con un cuidador inventado.** Con una pareja real pueden moverse; son números de partida y se cambian con un ADR y un `RULES_VERSION` nuevos.
 - **Los eventos anteriores** siguen anotando `2026-11-26`: el histórico no se reescribe.
 
@@ -81,6 +82,6 @@ Se devuelven los números de la tabla a su valor de «Antes» en `needs.py` y `c
 
 ## Consecuencias
 
-- El glosario («Enferma») recoge el umbral de curarse.
+- El glosario recoge el umbral de curarse («Enferma») y que el cariño del gusto solo entra si la necesidad sube («Afinidad»).
 - Los tests del dominio que fijaban los números viejos cambian con su motivo en el PR: las tasas, jugar, curarse, el cariño del gusto y la propiedad de la media dormida.
 - Esta decisión no toca el front. Las frases del bocadillo, las marcas de la bandeja y el resto de la spec TWO-112 van en sus tickets.
