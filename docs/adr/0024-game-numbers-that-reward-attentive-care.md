@@ -16,7 +16,7 @@ Dejar la mascota dormida todo el día salía casi gratis: las necesidades bajaba
 
 ## Decisión
 
-Decidido por el orquestador, con la simulación de la auditoría (variante «V4») y dentro del alcance de la v1 ([ADR 0023](0023-the-v1-scope-and-deadline-progress-by-layer-and-three-more-sensitive-kinds.md)). Los números cambian en `needs.py` y `care.py` del dominio; cambia también `RULES_VERSION`, de `2026-11-26` a `2026-12-01`, para que los eventos nuevos lo anoten.
+Decidido por el orquestador, con la simulación de la auditoría (variante «V4») y dentro del alcance de la v1 ([ADR 0023](0023-the-v1-scope-and-deadline-progress-by-layer-and-three-more-sensitive-kinds.md)). Los números cambian en `needs.py` y `care.py` del dominio; cambia también `RULES_VERSION`, de `2026-11-26` a `2026-12-01`, para que los eventos nuevos lo anoten. Los nacimientos leen la versión de la función SQL `app.rules_version()`, así que la migración `20261201160100_bump_rules_version.sql` la reemplaza con `create or replace` y nada más: conserva su propietario, sus permisos y su `search_path`.
 
 | Número | Antes | Ahora |
 | -- | -- | -- |
@@ -40,7 +40,7 @@ El +5 o +10 de cariño de una comida o actividad que le gusta se suma solo si es
 
 ### Lo que deja de valer del motor
 
-Dormida, la media de las necesidades ahora sube mientras la energía no está llena (la energía gana 12 por hora y las otras cuatro pierden 8,5 juntas), antes bajaba. Lo que importa a la enfermedad sigue cierto: entre dos acciones la media nunca baja de 20 y vuelve a subir, así que quien la marca sigue siendo la siguiente acción. Los tests de ese invariante se reescriben para decir exactamente eso.
+Dormida, la media de las necesidades ahora sube mientras la energía no está llena (la energía gana 12 por hora y las otras cuatro pierden 8,5 juntas), antes bajaba. Lo que importa a la enfermedad sigue cierto: entre dos acciones la media nunca baja de 20 y vuelve a subir, así que quien la marca sigue siendo la siguiente acción. Con las tasas nuevas la media sube dormida, y por eso la propiedad «la media nunca sube» se sustituye por tres: despierta, la media solo baja; dormida, sube con la energía; y dormida, desde una media de 20 o más, nunca baja de 20.
 
 ## Evidencia
 
@@ -55,7 +55,12 @@ Simulación del motor real, siete días, un cuidador que rellena lo que está po
 
 Curar desde todo a 0 pasa de unas 4,7 horas de sueño a unas 3,3.
 
-El 7 % triste de la tabla sale con una variante que además deja que el cansancio no entristezca. Esa regla no entra: el [glosario](../../GLOSSARY.md) dice que una necesidad muy baja deja a la mascota como mucho triste, la energía incluida. Con las reglas del motor tal como son, la misma simulación da 64 % feliz y 11 % triste para el atento que empieza despierto su primera noche. `packages/domain/tests/test_attentive_week.py` guarda la intención con el atento que ya está durmiendo desde el primer domingo: ni una mañana triste y como mucho un 10 % del tiempo triste o enferma.
+El 7 % triste de la tabla salió de una variante que además quita la energía del suelo de «triste»: el cansancio dejaba de entristecerla. Esa regla no se adopta: el [glosario](../../GLOSSARY.md) dice que una necesidad muy baja deja a la mascota como mucho triste, la energía incluida. Con las reglas del motor tal como quedan, el atento da:
+
+- **11 % triste y 64 % feliz** si arranca la semana con la primera noche despierta (la simulación de la auditoría: la mañana del segundo día la encuentra triste, con la diversión a 0; desde el tercer día ninguna mañana está triste).
+- **0 % triste y 76,5 % feliz** con la rutina ya en marcha, es decir, dormida a 80 desde el domingo por la noche: el estado normal de quien la duerme cada noche.
+
+`packages/domain/tests/test_attentive_week.py` guarda la intención con la segunda: ni una mañana triste ni enferma y, como mucho, un 10 % del tiempo triste o enferma. No está ajustado para pasar: con el arranque despierto el 10 % no se cumpliría por un punto.
 
 ## Alternativas descartadas
 
@@ -72,7 +77,7 @@ El 7 % triste de la tabla sale con una variante que además deja que el cansanci
 
 ## Cómo se deshace
 
-Se devuelven los números de la tabla a su valor de «Antes» en `needs.py` y `care.py` y se sube `RULES_VERSION` otra vez. Los tests de tasas, de jugar, de curarse y del cariño del gusto dicen cuál es cada número, y `test_attentive_week.py` dejará de pasar: es la señal de que se vuelve al comportamiento anterior.
+Se devuelven los números de la tabla a su valor de «Antes» en `needs.py` y `care.py`, se sube `RULES_VERSION` otra vez y una migración nueva reemplaza `app.rules_version()` con esa versión; ninguna migración se borra. Los tests de tasas, de jugar, de curarse y del cariño del gusto dicen cuál es cada número, y `test_attentive_week.py` dejará de pasar: es la señal de que se vuelve al comportamiento anterior.
 
 ## Consecuencias
 
