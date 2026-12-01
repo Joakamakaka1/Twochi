@@ -146,7 +146,16 @@ export const texts = {
     petFigure: (petName: string) => `${petName} en su casa`,
     // The couple's streak (GLOSSARY.md, «Racha»): the days in a row both have cared.
     streakDays: (days: number) => (days === 1 ? "1 día seguido" : `${String(days)} días seguidos`),
-    streakStart: "Empezad vuestra racha: cuidad los dos hoy",
+    streakStart: "Empezad vuestra racha",
+    // The best the couple ever had, after the current one.
+    streakBest: (days: number) => `· récord ${String(days)}`,
+    // Today, from the side of the person looking.
+    streakToday: {
+      counted: "Hoy ya cuenta",
+      you_missing: "Te falta cuidar hoy",
+      partner_missing: "A tu pareja le falta cuidar hoy",
+      both_missing: "Os falta cuidar hoy a los dos",
+    },
     asleep: "Está dormida",
     awake: "Está despierta",
     needsTitle: "Necesidades",
