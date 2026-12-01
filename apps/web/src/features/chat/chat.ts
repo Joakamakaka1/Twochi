@@ -5,11 +5,13 @@ import {
   ApiError,
   apiError,
   dropInvisible,
+  errorKind,
   hasSomethingToRead,
   isAuthFailure,
   isStillWanted,
   LeftBehindError,
   LINE_BREAK,
+  NetworkError,
   retryApiRead,
   texts,
 } from "../../shared";
@@ -47,26 +49,51 @@ export function turnRequest(text: string): TurnBody {
   return { client_message_id: crypto.randomUUID(), text: cleanMessageText(text).trim() };
 }
 
-// Enough to outlast the API's 60 s, after which a message lost on the way gets the fixed
-// phrase instead of another 409: 2 + 4 + 8 + 10 × 5 seconds.
-const TURN_RETRIES = 8;
+// How long one attempt may wait for the API: its own budget for the pet's voice is 25 s, and
+// after it the turn is a fixed phrase, so a longer wait is a lost connection, not a pet thinking.
+const TURN_TIMEOUT_MS = 30_000;
 
-/**
- * A message is sent again, with its same key, when the API may not have it yet (a network
- * failure or a 5xx) or while the first sending is still waiting for the pet (409): a
- * retry gets the stored turn, never a second answer. Any other refusal would get the
- * same answer, and a chat without a voice stays without one.
- */
-export function retryTurn(failureCount: number, error: unknown): boolean {
-  if (failureCount >= TURN_RETRIES || error instanceof LeftBehindError) return false;
-  if (!(error instanceof ApiError)) return true;
-  if (error.code === "chat_unavailable") return false;
-  return error.status >= 500 || (error.status === 409 && error.code === "turn_in_progress");
+// A failure on the server's side (a lost connection, a 5xx) is tried again twice, after 1 s
+// and 2 s: a person told «sin respuesta» in about three seconds, not in a minute.
+const SERVER_RETRIES = 2;
+
+// A pet still answering the first sending (409) is waited for until the API's claim on it goes
+// stale (60 s), after which the retry gets the fixed phrase: 2 + 4 + 8 + 5 × 10 seconds.
+const IN_PROGRESS_RETRIES = 8;
+
+function turnInProgress(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 409 && error.code === "turn_in_progress";
 }
 
-/** Waits for a pet still answering: 2, 4 and 8 seconds, then 10 each time. */
-export function retryTurnDelay(failureCount: number): number {
-  return Math.min(2000 * 2 ** failureCount, 10_000);
+/**
+ * A message is sent again, with its same key, when the API may not have it yet (the
+ * server unreachable, or a 5xx) or while the first sending is still waiting for the pet
+ * (409): a retry gets the stored turn, never a second answer. Not with no network, nor
+ * after an attempt waited out its whole timeout (the person is told, and the history shows
+ * whether the message arrived); and any other refusal would get the same answer, so a chat
+ * without a voice stays without one.
+ */
+export function retryTurn(failureCount: number, error: unknown): boolean {
+  if (turnInProgress(error)) return failureCount < IN_PROGRESS_RETRIES;
+  if (failureCount >= SERVER_RETRIES) return false;
+  if (error instanceof NetworkError) return error.kind === "server" && !error.timedOut;
+  return error instanceof ApiError && error.code !== "chat_unavailable" && error.status >= 500;
+}
+
+/** Waits to send again: 1 s then 2 s after a failure, but 2, 4, 8 and then 10 s for a pet still answering. */
+export function retryTurnDelay(failureCount: number, error: unknown): number {
+  if (turnInProgress(error)) return Math.min(2000 * 2 ** failureCount, 10_000);
+  return 1000 * 2 ** failureCount;
+}
+
+/**
+ * Whether the message may have reached the API even though the person got an error: the wait
+ * ran out, or a gateway or the API itself failed once it had it. After a refused connection
+ * it cannot have.
+ */
+export function mayHaveArrived(error: unknown): boolean {
+  if (error instanceof NetworkError) return error.timedOut;
+  return error instanceof ApiError && error.status >= 500;
 }
 
 /** What the chat says when a message failed: nothing after an auth failure, as the gate takes over. */
@@ -74,7 +101,8 @@ export function chatFailureText(error: unknown): string | null {
   if (error === null || isAuthFailure(error)) return null;
   if (error instanceof ApiError && error.code === "message_too_long") return texts.chat.tooLong;
   if (error instanceof ApiError && error.code === "chat_unavailable") return texts.chat.unavailable;
-  return texts.failure;
+  const kind = errorKind(error);
+  return kind === "api" ? texts.failure : texts.chat.errors[kind];
 }
 
 /** One line of the chat: who says it, and a short note under it, or null. A pet's answer
@@ -141,13 +169,28 @@ export function messagesQuery(api: ApiClient, petId: string) {
   });
 }
 
-export async function sendTurn(api: ApiClient, petId: string, body: TurnBody): Promise<Turn> {
-  const { data, error, response } = await api.POST("/api/pets/{pet_id}/turns", {
-    params: { path: { pet_id: petId } },
-    body,
-  });
-  if (data === undefined) throw apiError(response.status, error);
-  return data;
+export async function sendTurn(
+  api: ApiClient,
+  petId: string,
+  body: TurnBody,
+  timeoutMs: number = TURN_TIMEOUT_MS,
+): Promise<Turn> {
+  // A timer of our own rather than AbortSignal.timeout, which Safari before 16.4 lacks.
+  const wait = new AbortController();
+  const timer = setTimeout(() => {
+    wait.abort(new DOMException("The turn got no answer in time", "TimeoutError"));
+  }, timeoutMs);
+  try {
+    const { data, error, response } = await api.POST("/api/pets/{pet_id}/turns", {
+      params: { path: { pet_id: petId } },
+      body,
+      signal: wait.signal,
+    });
+    if (data === undefined) throw apiError(response.status, error);
+    return data;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 const TURN_KEY = ["turn"] as const;
@@ -160,12 +203,19 @@ const TURN_KEY = ["turn"] as const;
 export function turnMutation(api: ApiClient, petId: string, queryClient: QueryClient, onTurn: (turn: Turn) => void) {
   return mutationOptions({
     mutationKey: TURN_KEY,
+    // With no network the send fails at once and says so, instead of waiting paused for a network
+    // that may not come while the person looks at «está pensando».
+    networkMode: "always",
     mutationFn: (body: TurnBody) => {
       if (!isStillWanted(queryClient, TURN_KEY, body)) return Promise.reject(new LeftBehindError());
       return sendTurn(api, petId, body);
     },
     retry: retryTurn,
     retryDelay: retryTurnDelay,
+    // The history says whether it arrived, which the error text cannot.
+    onError: (error) => {
+      if (mayHaveArrived(error)) void queryClient.invalidateQueries({ queryKey: messagesKey(petId) });
+    },
     onSuccess: async (turn) => {
       onTurn(turn);
       await queryClient.invalidateQueries({ queryKey: messagesKey(petId) });

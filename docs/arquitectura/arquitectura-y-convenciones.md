@@ -65,11 +65,11 @@ async def take_turn(
     deadline = clock.now() + TURN_BUDGET                 # 25 s para todo el turno
 
     async with db.transaction(cmd.actor) as tx:          # 1. reservar y leer, con RLS
+        pet = await tx.pets.lock(cmd.pet_id)             # ADR 0009: un duplicado espera aquí
         claim = await tx.conversations.claim(cmd)        # único por client_message_id
         if claim.duplicate:
             return claim.stored or TurnInProgress()
         await tx.usage.count_turn(cmd.actor)             # topes, en la misma transacción
-        pet = await tx.pets.get(cmd.pet_id)
         history = await tx.conversations.recent(pet.id)
 
     query = await embedder.embed(cmd.message, timeout=2) # red; None si falla
@@ -84,20 +84,19 @@ async def take_turn(
         build_context(pet, memories, history, now), cmd.message,
         deadline=deadline, max_calls=2)
 
-    async with db.transaction(cmd.actor) as tx:          # 3. decidir y guardar
-        pet = await tx.pets.get_for_update(cmd.pet_id)
-        outcome = apply_proposals(pet, turn.proposed_actions, clock.now())
-        await tx.pets.save(outcome.pet)
+    async with db.transaction(cmd.actor) as tx:          # 3. guardar la respuesta
+        pet = await tx.pets.get(cmd.pet_id)              # sin bloquear: no se escribe
+        buttons = would_accept(pet, turn.proposed_actions, clock.now())  # en seco, 2 como mucho
         await tx.conversations.complete(claim, turn)     # pendiente -> hecho
 
     await queue.enqueue_or_skip(TurnRecorded(pet.id, cmd.conversation_id))  # 4. lo lento
-    return TurnResult(turn, outcome.applied, outcome.rejected)
+    return TurnResult(turn, buttons)
 
 ```
 - Nunca una transacción abierta mientras responde el modelo. La llamada dura segundos; el pooler va en modo transacción y `for update` bloquea la mascota a tu pareja.
-- Se relee antes de decidir. El estado pudo cambiar durante la llamada, así que el paso 3 bloquea, relee y deja que el motor valide contra lo que hay ahora.
+- El turno no cambia la mascota ([ADR 0016](../adr/0016-proposed-actions-are-buttons-the-caretaker-taps.md)). Una acción propuesta sale como botón y el motor solo dice, en seco y con el estado de ahora, cuáles aceptaría. Aplicarla es el toque del cuidador en la ruta de cuidado. Los botones llegan con TWO-67: hasta entonces el turno no propone ninguno.
 - Las dependencias entran por parámetro, con nombre y tipo de puerto. El caso de uso no importa asyncpg, Pydantic AI ni boto3.
-- Un rechazo del motor es un resultado, no una excepción. `outcome.rejected` viaja al front, que puede animar la negativa.
+- Un rechazo del motor es un resultado, no una excepción. Si el estado cambió entre el turno y el toque, la ruta de cuidado devuelve el rechazo de siempre y el front puede animar la negativa.
 - La ruta que lo llama cabe en diez líneas: valida el JWT `aal2`, construye `TakeTurn`, llama y devuelve el esquema Pydantic de respuesta.
 - La clave se reserva antes del modelo. El mensaje del usuario entra como pendiente en la primera transacción; un duplicado en vuelo recibe la respuesta guardada o un 409, y no paga otra llamada.
 - Un plazo, dos llamadas. El turno tiene 25 s y el puerto `PetVoice` hace dos llamadas al modelo como máximo, sea cual sea el fallo.
@@ -113,7 +112,7 @@ Seis patrones entran, cada uno en su forma más corta. Seis se quedan fuera con 
 
 | Patrón | Cómo queda aquí |
 | --- | --- |
-| Puertos y adaptadores | Los diez puertos de arriba y un adaptador por tecnología |
+| Puertos y adaptadores | Los once puertos de arriba y un adaptador por tecnología |
 | Núcleo funcional, borde imperativo | El motor recibe estado y `now`, y devuelve estado nuevo y efectos. No hace E/S ni lee el reloj |
 | Repositorio | Uno por tabla raíz en `data`, con SQL a mano, que devuelve tipos del dominio |
 | Unidad de trabajo | `db.transaction(actor)`, sin seguimiento automático de cambios: se guarda lo que el caso de uso pide guardar |
@@ -146,7 +145,7 @@ Tipado estricto, dominio sin dependencias y efectos solo en los bordes. Casi tod
 - Lint y formato: `ruff format` y `ruff check` con las familias `E`, `F`, `I`, `B`, `UP`, `SIM`, `N`, `S`, `DTZ`, `ASYNC`, `PT`, `T20`, `TID` y `RUF`.
 - Nombres: casos de uso con verbo (`take_turn`, `apply_care_action`); puertos con nombre de papel; adaptadores con tecnología y papel (`SqsJobQueue`). Sin `utils.py` ni `helpers.py`: cada módulo se llama como su tema.
 - Funciones antes que clases. Una clase aparece cuando hay estado que mantener o un puerto que implementar.
-- Logs: estructurados con Powertools y con el identificador del turno. Nunca el texto de un mensaje, de una memoria o de la ficha.
+- Logs: el `logging` de la biblioteca estándar, con un `logging.getLogger(__name__)` en el módulo que registra algo, y sin Powertools. Solo cifras, tipos de error y motivos; nunca el texto de un mensaje, de una memoria o de la ficha, ni el mensaje de una excepción del proveedor, que puede repetirlo.
 - Comentarios y docstrings en inglés, y solo donde explican un porqué. Cada función pública de dominio y de aplicación lleva una línea de docstring.
 
 ## Convenciones de API y base de datos
@@ -196,7 +195,14 @@ apps/web/src/
 ## Convenciones de prompts, Terraform y workflows
 
 Tres sitios donde un cambio pequeño tiene un efecto grande; cada uno con su regla corta.
-- Prompts: ficheros en `packages/agent/prompts/`, en español y con el hash como versión. Lo que puede decidir el código no se le pide al prompt. Ficha y memorias entran delimitadas como datos.
+- Prompts: ficheros en `packages/agent/src/twochi_agent/prompts/`, en español y con el hash como versión. Lo que puede decidir el código no se le pide al prompt. Ficha y memorias entran delimitadas como datos.
+- Toda llamada al modelo cumple estas reglas, que `pydantic_ai_voice.py` ya sigue y es el ejemplo. Dan 400 o rompen la caché, y no las nota ningún check:
+  - `effort` en cada llamada, aunque valga el valor por defecto del modelo. Nunca `temperature`, `top_p`, `top_k`, prefill ni un `tool_choice` forzado (`any` o `tool`), y el thinking se deja adaptativo: Sonnet 5.5 rechaza esos parámetros.
+  - `max_tokens` es el tope de coste de la llamada, con el thinking dentro. Un `stop_reason: max_tokens` es un fallo aunque el JSON sea válido, y el reintento no sube el tope.
+  - El SDK con `max_retries=0` y Pydantic AI con `retries={'output': 0}`. En el turno cabe un solo reintento propio, y solo si queda plazo. Un trabajo del worker no tiene plazo de usuario: lo reintenta la cola, no la llamada.
+  - El historial entra solo como texto, reconstruido desde la base, sin bloques de thinking. Lo fijo (reglas, ficha) va antes de los puntos de caché y lo que cambia en cada llamada (fecha, estado, memorias, resumen, aviso de reintento, mensaje), después.
+  - Tools, `tool_choice`, `effort`, thinking y esquema de salida son fijos por tipo de llamada: cambiar uno invalida la caché. El esquema va por `NativeOutput`, no por una tool forzada.
+  - Los enums que escribe el modelo se leen sin distinguir mayúsculas y no llevan valores que solo difieran en ellas; longitudes y rangos se validan en código, porque el esquema no los aplica.
 - Un cambio de prompt, de esquema o de modelo pasa por las evals. No se fusiona porque «suena mejor».
 - Terraform: nombres `twochi-<pieza>`, un rol de IAM por Lambda con lo mínimo y ningún recurso creado a mano fuera de `infra/bootstrap`. Un módulo aparece a la segunda copia, no antes.
 - Workflows: valen las reglas de CI/CD e IaC, sin añadidos: acciones fijadas a un commit, sin `pull_request_target` y sin texto del PR dentro de un `run`. La única excepción es `gate.yml`, la puerta de fusión del [ADR 0020](../adr/0020-the-agent-team-decides-and-a-gate-it-cannot-change-merges.md): corre con `pull_request_target`, sin secretos ni acciones, y no ejecuta nada del PR.
@@ -225,11 +231,11 @@ Cada capa se prueba donde su fallo sale más barato. Los casos de uso van contra
 Un PR es un commit en `main` y un solo `git revert`: squash y Conventional Commits, como decidiste.
 - Título del PR: `tipo(ámbito): resumen en inglés (ID)`. Por ejemplo, `feat(domain): add affinity bonus to feeding (TWO-42)`. El prefijo real del identificador lo da Linear. Un trivial y un PR de Dependabot van sin identificador.
 - Tipos: `feat`, `fix`, `refactor`, `perf`, `test`, `docs`, `build`, `ci` y `chore`. Un `!` tras el ámbito marca un cambio que rompe un contrato.
-- Ámbito: el paquete o la app que más cambia: `domain`, `application`, `agent`, `data`, `api`, `worker`, `web` o `infra`.
+- Ámbito: el paquete o la app que más cambia: `domain`, `application`, `agent`, `data`, `api`, `worker`, `web` o `infra`. Lo que no es un paquete lleva el suyo: `adr` para los ADR, `checks` para los checks del CI y `gate` para la puerta de fusión.
 - Rama: `<id>-<resumen-corto>`, por ejemplo `two-42-affinity-bonus`.
 - Solo squash activado en el repositorio. Los commits de la rama son libres; el título del PR es el mensaje que queda en `main`.
 - Un PR, una rebanada. Si el diff mezcla un refactor con una funcionalidad, son dos PR: primero el refactor, sin cambio de comportamiento.
-- Cuerpo del PR: las secciones que ya pide Forma de trabajo: evidencia, prueba de antes y después, y peligro de fusión.
+- Cuerpo del PR: las secciones de `.github/pull_request_template.md`. Qué exige cada una lo fija `docs/agents/issue-tracker.md`, y lo comprueban los checks `flujo` y `gate`.
 - Antes de abrir el PR, `just check` completo en local: los mismos pasos que el CI. Un PR no se abre para descubrir si pasa.
 
 ## Principios
