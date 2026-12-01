@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { ACTIVITIES, FOODS, phrases } from "../../shared";
 import type { Affinity, CareAction, CareActionResult, ItemKey, Mood, Need, Pet, Rejection } from "../../shared";
-import { BUBBLE_MS, bubbleKey, celebrating, chooseBubble, heard, tickled } from "./bubble";
+import { BUBBLE_MS, bubbleKey, bubbleSituation, celebrating, chooseBubble, heard, spoken, tickled } from "./bubble";
 import type { BubbleState, LastOutcome } from "./bubble";
 import { needBars } from "./needBars";
 import type { Discovered } from "./tray";
@@ -608,5 +608,66 @@ describe("the bubble after a care action failed", () => {
 
   it("goes on sleeping when it is asleep", () => {
     expect(phrases.asleep.afternoon).toContain(neutral({ asleep: true }));
+  });
+});
+
+describe("bubbleSituation: what the bubble is about, whichever phrase of it comes up", () => {
+  const about = (state: Parameters<typeof stateOf>[0], last: LastOutcome | null = null) =>
+    bubbleSituation(stateOf(state), last);
+
+  it("stays the same while only the round or the clock moves", () => {
+    for (const mood of ["happy", "normal", "sad"] as const) {
+      expect(about({ mood, round: 5 })).toBe(about({ mood, round: 0 }));
+    }
+    expect(about({ needs: { hunger: 10 }, round: 3 })).toBe(about({ needs: { hunger: 10 }, round: 0 }));
+    expect(about({ asleep: true, round: 2, hour: 3 })).toBe(about({ asleep: true, round: 0, hour: 14 }));
+    expect(about({ mood: "normal", hour: 23 })).toBe(about({ mood: "normal", hour: 14 }));
+    expect(about({ mood: "normal", discovered: {} })).toBe(about({ mood: "normal" }));
+  });
+
+  it("changes when its mood, its sleep, what it asks for or its sickness do", () => {
+    const situations = [
+      about({ mood: "happy" }),
+      about({ mood: "sad" }),
+      about({ asleep: true }),
+      about({ needs: { hunger: 10 } }),
+      about({ needs: { fun: 10 } }),
+      about({ mood: "sick", needs: { hunger: 5 } }),
+      about({ mood: "sick", needs: { fun: 5 } }),
+      about({ careFailed: true }),
+    ];
+
+    expect(new Set(situations).size).toBe(situations.length);
+  });
+
+  it("is each outcome's own, even the same one twice", () => {
+    const first = outcome("pet", { deltas: { affection: 0 } }, NOW);
+    const second = outcome("pet", { deltas: { affection: 0 } }, NOW + 1500);
+
+    expect(bubbleSituation({ ...stateOf({}), now: NOW + 1500 }, second)).not.toBe(bubbleSituation(stateOf({}), first));
+  });
+
+  it("is the failure's while a care action has failed, and the state's again after", () => {
+    expect(about({ careFailed: true })).toBe(about({ careFailed: true, mood: "happy", round: 4 }));
+    expect(about({ careFailed: false })).not.toBe(about({ careFailed: true }));
+  });
+});
+
+describe("spoken: what a screen reader is told", () => {
+  it("tells the first phrase", () => {
+    expect(spoken(null, "mood:happy", "¡Hola!")).toEqual({ situation: "mood:happy", text: "¡Hola!" });
+  });
+
+  it("keeps what it told while the situation is the same, whatever phrase comes up", () => {
+    const told = spoken(null, "mood:happy", "¡Hola!");
+
+    expect(spoken(told, "mood:happy", "¡Qué bien!")).toBe(told);
+  });
+
+  it("tells the new phrase when the situation changes, or comes from a new outcome", () => {
+    const told = spoken(null, "mood:happy", "¡Hola!");
+
+    expect(spoken(told, "asks:hunger", "¡Tengo hambre!")).toEqual({ situation: "asks:hunger", text: "¡Tengo hambre!" });
+    expect(spoken(told, "failure", "Vaya…")).toEqual({ situation: "failure", text: "Vaya…" });
   });
 });
