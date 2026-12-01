@@ -148,7 +148,7 @@ export function ChatSheet({ petId, petName, opener, onTurn, onClose }: ChatSheet
                   messageId={line.answer.id}
                   feedback={line.answer.feedback}
                   noteMaxLength={chat.noteMaxLength}
-                  onMark={chat.mark.mutateAsync}
+                  onMark={chat.mark}
                 />
               )}
             </li>

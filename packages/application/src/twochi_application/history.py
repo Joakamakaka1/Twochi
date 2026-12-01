@@ -73,8 +73,8 @@ class MessageHistoryRepository(Protocol):
 class FeedbackRepository(Protocol):
     """The marks the actor gave the pet's answers: only theirs, under RLS."""
 
-    async def mode_of(self, message_id: int) -> ChatMode | None:
-        """The mode of the conversation of a pet's answer of the actor's; None for any
+    async def mode_of(self, message_id: int, user: UserId) -> ChatMode | None:
+        """The mode of the conversation of a pet's answer of the person's; None for any
         other message, which is hidden from them or not an answer."""
         ...
 
@@ -201,7 +201,7 @@ async def give_feedback(
     """
     feedback = Feedback(verdict=cmd.verdict, note=cmd.note)
     async with db.transaction(cmd.actor) as tx:
-        mode = await tx.feedback.mode_of(cmd.message_id)
+        mode = await tx.feedback.mode_of(cmd.message_id, cmd.actor.user_id)
         if mode is None or not await tx.feedback.give(
             cmd.message_id,
             cmd.actor.user_id,

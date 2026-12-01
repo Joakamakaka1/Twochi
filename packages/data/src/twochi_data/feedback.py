@@ -9,12 +9,12 @@ from twochi_domain.chat import ChatMode
 from twochi_domain.feedback import Feedback, FeedbackSource
 from twochi_domain.ids import UserId
 
-# Only a pet's answer; the conversations the join sees are already only the caller's.
+# Only a pet's answer of the person's own: RLS says the same, and this leans not on it.
 _MODE_OF = """
 select c.mode
 from app.messages m
 join app.conversations c on c.id = m.conversation_id
-where m.id = $1 and m.role = 'pet'
+where m.id = $1 and m.user_id = $2 and m.role = 'pet'
 """
 
 # One mark per answer and person: marking again replaces the verdict and the note, and
@@ -24,7 +24,7 @@ insert into app.feedback
   (couple_id, message_id, user_id, verdict, source, note, created_at, updated_at)
 select m.couple_id, m.id, $2, $3, $4, $5, $6, $6
 from app.messages m
-where m.id = $1 and m.role = 'pet'
+where m.id = $1 and m.user_id = $2 and m.role = 'pet'
 on conflict (message_id, user_id) do update
   set verdict = excluded.verdict, note = excluded.note, updated_at = excluded.updated_at
 returning message_id
@@ -37,10 +37,10 @@ class PostgresFeedbackRepository:
     def __init__(self, connection: Connection) -> None:
         self._connection = connection
 
-    async def mode_of(self, message_id: int) -> ChatMode | None:
-        """The mode of the conversation of a pet's answer of the actor's; None for any
+    async def mode_of(self, message_id: int, user: UserId) -> ChatMode | None:
+        """The mode of the conversation of a pet's answer of the person's; None for any
         other message, which is hidden from them or not an answer."""
-        rows = await self._connection.fetch(_MODE_OF, message_id)
+        rows = await self._connection.fetch(_MODE_OF, message_id, user)
         return ChatMode(text_at(rows[0], "mode")) if rows else None
 
     async def give(

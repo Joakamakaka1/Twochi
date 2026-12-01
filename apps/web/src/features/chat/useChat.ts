@@ -40,7 +40,7 @@ export function useChat(petId: string, onTurn: (turn: Turn) => void) {
     loadingOlder: messages.isFetchingNextPage,
     olderFailed: messages.isFetchNextPageError,
     loadOlder: () => void fetchNextPage(),
-    mark,
+    mark: mark.mutateAsync,
     send,
     isPending: turn.isPending,
     failure: chatFailureText(turn.error),
