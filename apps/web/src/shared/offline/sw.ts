@@ -18,6 +18,7 @@ interface WorkerScope {
   location: { origin: string };
   clients: { claim(): Promise<void> };
   skipWaiting(): Promise<void>;
+  // The worker relays requests the page made, so it uses its own fetch: it is no API caller.
   fetch: typeof fetch;
   addEventListener(type: "install" | "activate", listener: (event: WorkerEvent) => void): void;
   addEventListener(type: "fetch", listener: (event: FetchWorkerEvent) => void): void;
@@ -64,7 +65,8 @@ async function page(request: Request): Promise<Response> {
   // Only a document is the shell: a file typed into the address bar must not replace it.
   if (response.ok && response.headers.get("content-type")?.startsWith("text/html") === true) {
     const cache = await caches.open(CACHE_NAME);
-    await cache.put(SHELL, response.clone());
+    // A copy without the page's URL: a sign-in redirect's query string must not stay in the cache.
+    await cache.put(SHELL, new Response(response.clone().body, response));
   }
   return response;
 }
@@ -75,7 +77,8 @@ async function asset(request: Request): Promise<Response> {
   const saved = await cache.match(request, { ignoreVary: true });
   if (saved !== undefined) return saved;
   const response = await worker.fetch(request);
-  if (response.ok) await cache.put(request, response.clone());
+  // Only a whole file: the cache refuses a partial (206) response.
+  if (response.status === 200) await cache.put(request, response.clone());
   return response;
 }
 

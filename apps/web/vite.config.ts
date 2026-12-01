@@ -24,6 +24,8 @@ function serviceWorker(): Plugin {
       async handler(_options, bundle) {
         const worker = bundle[WORKER_FILE];
         if (worker?.type !== "chunk") throw new Error(`The build has no ${WORKER_FILE} entry.`);
+        // A classic script cannot import: a chunk shared with the app would break it silently.
+        if (worker.imports.length > 0) throw new Error(`${WORKER_FILE} must not import chunks: ${worker.imports.join(", ")}.`);
         const names = Object.keys(bundle).filter((name) => name !== WORKER_FILE && !name.endsWith(".map"));
         // A hashed name already carries its file's content; index.html is the one that does not.
         const content = names.map((name) => {

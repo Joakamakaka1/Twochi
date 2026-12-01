@@ -7,8 +7,8 @@ export type Handling =
   /** Not the worker's business: the browser sends it to the network as if the worker were not there. */
   | "network";
 
-/** Where Vite writes the hashed build files. */
-export const ASSET_PREFIX = "/assets/";
+// Where Vite writes the hashed build files.
+const ASSET_PREFIX = "/assets/";
 
 interface RequestLike {
   method: string;
