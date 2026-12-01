@@ -37,7 +37,7 @@ from twochi_application.ports import (
     VoiceRequest,
     VoiceUsage,
 )
-from twochi_application.testing import FakePetVoice, FixedClock
+from twochi_application.testing import FakeJobQueue, FakePetVoice, FixedClock
 from twochi_data.database import PostgresDatabase
 from twochi_data.sql import Row
 from twochi_domain.catalog import FoodKey
@@ -81,7 +81,9 @@ async def turn(
         client_message_id=key or str(uuid4()),
         text=text,
     )
-    return await take_turn(command, db=db, voice=voice, clock=FixedClock(at))
+    return await take_turn(
+        command, db=db, voice=voice, queue=FakeJobQueue(), clock=FixedClock(at)
+    )
 
 
 async def add_trait(
@@ -634,7 +636,10 @@ async def test_a_voice_that_outlasts_what_is_left_of_the_budget_times_out(
 
     # With a fresh TURN_BUDGET of timeout it would wait 25 s; what is left is 0.1 s.
     result = await asyncio.wait_for(
-        take_turn(command, db=db, voice=silent, clock=LateClock()), timeout=5
+        take_turn(
+            command, db=db, voice=silent, queue=FakeJobQueue(), clock=LateClock()
+        ),
+        timeout=5,
     )
 
     assert result.fallback is FallbackReason.TIMED_OUT

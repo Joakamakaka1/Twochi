@@ -20,7 +20,7 @@ from pydantic_ai.messages import TextPart, UserPromptPart
 from twochi_agent.prompt import RULES, build_prompt
 from twochi_application.chat import TakeTurn, take_turn
 from twochi_application.ports import VoiceRequest
-from twochi_application.testing import FakePetVoice, FixedClock
+from twochi_application.testing import FakeJobQueue, FakePetVoice, FixedClock
 from twochi_data.database import PostgresDatabase
 from twochi_domain.ids import PetId, UserId
 from twochi_domain.turn import Animation, Emotion, Turn
@@ -93,7 +93,9 @@ async def talk(
         client_message_id=str(uuid4()),
         text=text,
     )
-    await take_turn(command, db=db, voice=voice, clock=FixedClock(at))
+    await take_turn(
+        command, db=db, voice=voice, queue=FakeJobQueue(), clock=FixedClock(at)
+    )
     return voice.requests[0]
 
 
