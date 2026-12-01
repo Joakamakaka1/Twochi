@@ -14,6 +14,7 @@ export class FakeAuth implements AuthPort {
   // Every code that reached Auth, in order.
   readonly codesReceived: string[] = [];
 
+  #endedWithoutSignOut = false;
   #session: { userId: string; level: Assurance["level"] } | null = null;
   readonly #factors = new Map<string, Factor>();
   readonly #listeners = new Set<() => void>();
@@ -21,6 +22,7 @@ export class FakeAuth implements AuthPort {
   // The person comes back from Google (or the development login): a first-factor session.
   arrive(userId: string): void {
     this.#session = { userId, level: "aal1" };
+    this.#endedWithoutSignOut = false;
     this.#notify();
   }
 
@@ -33,6 +35,7 @@ export class FakeAuth implements AuthPort {
   // The session ended (a refresh that Auth rejected) and this tab has not heard yet.
   loseSessionUnnoticed(): void {
     this.#session = null;
+    this.#endedWithoutSignOut = true;
   }
 
   // The person already has a verified TOTP factor from an earlier sign-in.
@@ -61,7 +64,7 @@ export class FakeAuth implements AuthPort {
     const userId = this.#signedIn().userId;
     const factor = { id: `factor-${userId}`, verified: false };
     this.#factors.set(userId, factor);
-    return Promise.resolve({ factorId: factor.id, qrCode: "data:image/svg+xml;utf-8,<svg/>", secret: "SECRET" });
+    return Promise.resolve({ factorId: factor.id, qrCode: "data:image/svg+xml;utf-8,<svg/>", secret: "SECRET", uri: "otpauth://totp/Twochi:test?secret=SECRET&issuer=Twochi" });
   };
 
   verifyTotp = (factorId: string, code: string): Promise<CodeOutcome> => {
@@ -75,8 +78,11 @@ export class FakeAuth implements AuthPort {
     return Promise.resolve("verified");
   };
 
+  endedWithoutSignOut = (): boolean => this.#endedWithoutSignOut;
+
   signOut = (): Promise<void> => {
     this.#session = null;
+    this.#endedWithoutSignOut = false;
     this.#notify();
     return Promise.resolve();
   };

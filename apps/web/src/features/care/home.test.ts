@@ -1,9 +1,18 @@
 import { QueryClient, QueryObserver } from "@tanstack/react-query";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ApiError, AUTH_HEADER, createApi, isAuthFailure, texts } from "../../shared";
 import type { CareActionResult, Home, Pet, VisibilitySource } from "../../shared";
-import { homeAfterCare, homeHeadline, homeQuery, readHome, refreshHomeOnForeground } from "./home";
+import {
+  HOME_KEY,
+  HOME_REREAD_MS,
+  homeAfterCare,
+  homeHeadline,
+  homeQuery,
+  readHome,
+  refreshHomeOnForeground,
+  rereadHomeWhileVisible,
+} from "./home";
 
 const BRU_PET: Pet = {
   id: "00000000-0000-4000-8000-0000000fb20b",
@@ -161,6 +170,56 @@ describe("refreshHomeOnForeground", () => {
     await Promise.resolve();
     expect(sent).toHaveLength(2);
     stopWatching();
+  });
+});
+
+describe("rereadHomeWhileVisible", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  function watching(page: FakePage) {
+    vi.useFakeTimers();
+    const queryClient = new QueryClient();
+    const invalidate = vi.spyOn(queryClient, "invalidateQueries").mockResolvedValue();
+    const stop = rereadHomeWhileVisible(page, queryClient, HOME_REREAD_MS);
+    return { invalidate, stop };
+  }
+
+  it("reads Casa again each period while the page is visible", () => {
+    const { invalidate, stop } = watching(new FakePage());
+
+    vi.advanceTimersByTime(HOME_REREAD_MS - 1);
+    expect(invalidate).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+    expect(invalidate).toHaveBeenCalledTimes(1);
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: HOME_KEY });
+    vi.advanceTimersByTime(HOME_REREAD_MS * 2);
+    expect(invalidate).toHaveBeenCalledTimes(3);
+    stop();
+  });
+
+  it("does not read while the page is hidden, and goes on once it is visible again", () => {
+    const page = new FakePage();
+    const { invalidate, stop } = watching(page);
+
+    page.become("hidden");
+    vi.advanceTimersByTime(HOME_REREAD_MS * 5);
+    expect(invalidate).not.toHaveBeenCalled();
+
+    page.become("visible");
+    vi.advanceTimersByTime(HOME_REREAD_MS);
+    expect(invalidate).toHaveBeenCalledTimes(1);
+    stop();
+  });
+
+  it("stops reading when it is stopped", () => {
+    const { invalidate, stop } = watching(new FakePage());
+
+    stop();
+    vi.advanceTimersByTime(HOME_REREAD_MS * 3);
+
+    expect(invalidate).not.toHaveBeenCalled();
   });
 });
 

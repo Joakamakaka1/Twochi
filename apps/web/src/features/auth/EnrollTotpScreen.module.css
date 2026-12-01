@@ -25,3 +25,27 @@
   overflow-wrap: anywhere;
   user-select: all;
 }
+
+/* The link to the authenticator app is the main way in from a phone: it looks like the
+   buttons. */
+.openApp {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--tap-size);
+  margin-bottom: var(--press-depth);
+  padding: var(--space-3) var(--space-5);
+  border-radius: var(--radius-pill);
+  background: var(--color-primary);
+  box-shadow: 0 var(--press-depth) 0 var(--color-primary-edge);
+  color: var(--color-ink);
+  font-weight: var(--weight-strong);
+  line-height: var(--leading-tight);
+  text-align: center;
+  text-decoration: none;
+}
+
+.qrHint {
+  color: var(--color-ink-soft);
+  font-size: var(--text-sm);
+}

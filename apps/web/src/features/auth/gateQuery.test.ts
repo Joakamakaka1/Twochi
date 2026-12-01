@@ -115,7 +115,7 @@ describe("the gate when the API refuses the token before Auth says anything", ()
 
     await apiReadFails(queryClient, new ApiError(401, "unauthenticated"));
 
-    expect(await gate()).toEqual({ step: "sign_in" });
+    expect(await gate()).toEqual({ step: "sign_in", sessionExpired: true });
   });
 
   it("stays where it is when the API fails for another reason", async () => {
@@ -157,7 +157,7 @@ describe("the gate when the API refuses the token on a write", () => {
 
     await apiWriteFails(queryClient, new ApiError(401, "unauthenticated"));
 
-    expect(await gate()).toEqual({ step: "sign_in" });
+    expect(await gate()).toEqual({ step: "sign_in", sessionExpired: true });
   });
 
   it("stays where it is when the write fails for another reason", async () => {
