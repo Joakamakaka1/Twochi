@@ -15,6 +15,7 @@ from twochi_domain.needs import Need, NeedState
 from twochi_domain.pet import Pet
 from twochi_domain.proposals import (
     MAX_BUTTONS,
+    MIN_RISE,
     DropReason,
     care_action_of,
     vet_proposals,
@@ -128,6 +129,13 @@ def test_a_need_already_full_makes_the_proposal_no_button() -> None:
     assert vet(pet({Need.AFFECTION: 100}), PET).kept == ()
 
 
+def test_a_need_that_would_rise_by_less_than_a_point_is_taken_as_full() -> None:
+    # Needs fall all the time, so one just filled reads a hair under 100: the room says
+    # «lleno» and the chat offers no button.
+    assert vet(pet({Need.HUNGER: 99.7}), TORTILLA).kept == ()
+    assert vet(pet({Need.HUNGER: 99.4}), TORTILLA).kept == (TORTILLA,)
+
+
 def test_a_petting_past_the_hourly_limit_is_no_button() -> None:
     assert vet(pet(), PET, recent_effective_pets=3).kept == ()
     assert vet(pet(), PET, recent_effective_pets=2).kept == (PET,)
@@ -189,10 +197,14 @@ kinds = st.sampled_from(ActionKind)
 items = st.sampled_from([None, *CATALOG])
 proposals = st.builds(ProposedAction, kinds, items)
 levels = st.floats(min_value=0, max_value=100)
+
+
+def a_pet(values: list[float], asleep: bool) -> Pet:
+    return pet(dict(zip(Need, values, strict=True)), asleep=asleep)
+
+
 pets = st.builds(
-    lambda values, asleep: pet(dict(zip(Need, values, strict=True)), asleep=asleep),
-    st.lists(levels, min_size=len(Need), max_size=len(Need)),
-    st.booleans(),
+    a_pet, st.lists(levels, min_size=len(Need), max_size=len(Need)), st.booleans()
 )
 
 
@@ -219,7 +231,7 @@ def would_help(subject: Pet, proposal: ProposedAction, recent: int) -> bool:
     before = {need: state.value for need, state in subject.needs.items()}
     after = {need: state.value for need, state in outcome.pet.needs.items()}
     return outcome.pet.asleep != subject.asleep or any(
-        after[need] > before[need] for need in Need
+        after[need] - before[need] >= MIN_RISE for need in Need
     )
 
 

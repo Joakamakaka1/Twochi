@@ -34,6 +34,7 @@ from twochi_domain.persona import (
     TraitCategory,
 )
 from twochi_domain.pet import Pet, PetReading
+from twochi_domain.proposals import DroppedProposal
 from twochi_domain.turn import Animation, Emotion, Turn
 
 
@@ -454,9 +455,12 @@ class ChatRepository(Protocol):
         persona_version: PersonaVersionId,
         *,
         at: datetime,
+        dropped: Sequence[DroppedProposal] = (),
     ) -> bool:
-        """Mark a pending message done and store the pet's answer to it; False, and
-        nothing stored, if it no longer waits (given up as lost meanwhile)."""
+        """Mark a pending message done and store the pet's answer to it, with the
+        proposals the engine dropped from it; False, and nothing stored, if it no
+        longer waits (given up as lost meanwhile). The reply's turn carries only the
+        buttons."""
         ...
 
     async def fail(
