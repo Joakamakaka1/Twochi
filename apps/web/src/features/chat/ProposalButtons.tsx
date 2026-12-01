@@ -27,11 +27,14 @@ export function ProposalButtons({ proposals, send }: { proposals: readonly Propo
   const busy = Object.values(tapped).some((each) => each.state === "pending");
 
   const tap = (proposal: Proposal) => {
+    const flight = taps.tap(proposal);
+    // Another tap is in flight, perhaps in this same task, before a render disables the buttons.
+    if (flight === undefined) return;
     const id = proposalId(proposal);
     mark(id, { state: "pending" });
-    taps.tap(proposal).then(
+    flight.then(
       (result) => {
-        mark(id, result === undefined ? IDLE : { state: "answered", said: outcomePhrase(result, proposal, Math.random) });
+        mark(id, { state: "answered", said: outcomePhrase(result, proposal, Math.random) });
       },
       (error: unknown) => {
         // After an auth failure the gate takes over: nothing to say here.

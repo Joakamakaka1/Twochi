@@ -46,8 +46,8 @@ function proposalTap({ action, item_key }: Proposal, key: string): ProposalTap {
 
 /** The tap on a button: sends it under a key of its own and gives the engine's answer. */
 export interface ProposalTaps {
-  /** Resolves with the answer, or undefined when another tap is in flight: nothing is sent. */
-  tap: (proposal: Proposal) => Promise<CareActionResult | undefined>;
+  /** The answer once it comes, or undefined, with nothing sent, while another tap is in flight. */
+  tap: (proposal: Proposal) => Promise<CareActionResult> | undefined;
 }
 
 /**
@@ -58,20 +58,23 @@ export interface ProposalTaps {
 export function proposalTaps(send: SendCare, newKey: () => string = () => crypto.randomUUID()): ProposalTaps {
   const keys = new Map<string, string>();
   let inFlight = false;
+  const run = async (proposal: Proposal) => {
+    const id = proposalId(proposal);
+    const key = keys.get(id) ?? newKey();
+    keys.set(id, key);
+    try {
+      const result = await send(proposalTap(proposal, key));
+      keys.delete(id);
+      return result;
+    } finally {
+      inFlight = false;
+    }
+  };
   return {
-    tap: async (proposal) => {
+    tap: (proposal) => {
       if (inFlight) return undefined;
-      const id = proposalId(proposal);
-      const key = keys.get(id) ?? newKey();
-      keys.set(id, key);
       inFlight = true;
-      try {
-        const result = await send(proposalTap(proposal, key));
-        keys.delete(id);
-        return result;
-      } finally {
-        inFlight = false;
-      }
+      return run(proposal);
     },
   };
 }

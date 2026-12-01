@@ -99,11 +99,9 @@ describe("tapping a proposed action", () => {
     const taps = proposalTaps(send);
 
     const first = taps.tap(tortilla);
-    const second = taps.tap(tortilla);
-    const other = taps.tap(sleep);
 
-    await expect(second).resolves.toBeUndefined();
-    await expect(other).resolves.toBeUndefined();
+    expect(taps.tap(tortilla)).toBeUndefined();
+    expect(taps.tap(sleep)).toBeUndefined();
     await first;
     expect(sent).toHaveLength(1);
   });
