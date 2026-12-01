@@ -14,10 +14,13 @@ export const texts = {
     kinds: { food: "Comidas", activity: "Actividades" },
     faces: { "-2": "Lo odio", "-1": "No me gusta", "0": "Me da igual", "1": "Me gusta", "2": "Me encanta" },
   },
-  // The Ficha (GLOSSARY.md, «Ficha», «Rasgo» and «Perspectiva»), from the header.
+  // The bar at the bottom: the screens of the app, also the name of each in the tab's title.
+  nav: {
+    label: "Pantallas",
+    screens: { home: "Casa", persona: "Ficha" },
+  },
+  // The Ficha (GLOSSARY.md, «Ficha», «Rasgo» and «Perspectiva»).
   persona: {
-    open: "Ficha",
-    backHome: "Volver a Casa",
     title: "Tu ficha",
     tabs: { me: "Cómo soy yo", partner: "Cómo te veo" },
     sections: {
@@ -124,6 +127,10 @@ export const texts = {
       wrong_code: "Ese código no es correcto. Mira el que muestra ahora tu aplicación y vuelve a intentarlo.",
     },
     signOut: "Cerrar sesión",
+    signOutAsk: "¿Cerrar sesión?",
+    signOutWarning: "Para volver a entrar necesitarás el código de tu aplicación de autenticación.",
+    signOutConfirm: "Sí, cerrar sesión",
+    signOutCancel: "Cancelar",
   },
   care: {
     caringFor: (petName: string) => `Cuidas a ${petName}`,

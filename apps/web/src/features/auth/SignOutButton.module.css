@@ -13,3 +13,38 @@
   padding: var(--space-2) var(--space-4);
   font-size: var(--text-sm);
 }
+
+/* The question that comes before leaving: a card where the button was. */
+.ask {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  width: 100%;
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-card);
+}
+
+.question {
+  font-weight: var(--weight-strong);
+}
+
+.warning {
+  font-size: var(--text-sm);
+  color: var(--color-ink-soft);
+}
+
+.answers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.confirm {
+  --button-fill: var(--color-alert-soft);
+  --button-edge: var(--color-alert);
+  min-height: var(--tap-size-small);
+  padding: var(--space-2) var(--space-4);
+  font-size: var(--text-sm);
+}

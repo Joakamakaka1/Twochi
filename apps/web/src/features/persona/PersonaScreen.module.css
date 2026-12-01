@@ -39,6 +39,12 @@
   gap: var(--space-6);
 }
 
+/* The end of the Ficha: leaving the account, apart from everything the person edits. */
+.signOut {
+  padding-top: var(--space-4);
+  border-top: var(--border-width) solid var(--color-line);
+}
+
 .section {
   display: flex;
   flex-direction: column;

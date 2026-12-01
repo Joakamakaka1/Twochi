@@ -1,10 +1,13 @@
 import { QueryClientProvider } from "@tanstack/react-query";
-import { useState } from "react";
+import { Suspense, useRef } from "react";
 
 import { AuthGate, ChatSheet, HomeScreen, PersonaScreen, SignOutButton, TastesSection } from "../features";
 import type { ChatSlot } from "../features";
-import { ApiProvider, texts } from "../shared";
+import { ApiProvider, texts, useCloseOnBack } from "../shared";
+import type { Screen } from "../shared";
 import styles from "./App.module.css";
+import { BottomBar } from "./BottomBar";
+import { useNavigation } from "./useNavigation";
 import type { Wiring } from "./wiring";
 
 export function App({ wiring }: { wiring: Wiring }) {
@@ -19,35 +22,44 @@ export function App({ wiring }: { wiring: Wiring }) {
   );
 }
 
-// The chat over Casa: a feature of its own, drawn by Casa where it belongs.
-const chat: ChatSlot = (props) => <ChatSheet {...props} />;
+// The chat over Casa: a feature of its own, drawn by Casa where it belongs. Back closes it
+// instead of leaving Casa.
+const chat: ChatSlot = (props) => <ChatThatBackCloses {...props} />;
 
-// The two screens of the app: Casa and the Ficha, with «Tus gustos» inside it. Plain
-// state, no router: inside the gate, so the next person who signs in starts in Casa.
-type View = "home" | "persona";
+function ChatThatBackCloses(props: Parameters<ChatSlot>[0]) {
+  useCloseOnBack(props.onClose);
+  return <ChatSheet {...props} />;
+}
 
+// What each screen shows, with «Tus gustos» and the way out inside the Ficha. The Ficha
+// loads on its own the first time it opens.
+function Current({ screen }: { screen: Screen }) {
+  switch (screen) {
+    case "home":
+      return <HomeScreen chat={chat} />;
+    case "persona":
+      return (
+        <Suspense fallback={<p>{texts.loading}</p>}>
+          <PersonaScreen tastes={<TastesSection />} signOut={<SignOutButton />} />
+        </Suspense>
+      );
+  }
+}
+
+// The frame around the screens: the name on top and the tabs at the bottom, both pinned.
+// Inside the gate, so the next person who signs in does not inherit the one on screen.
 function Shell() {
-  const [view, setView] = useState<View>("home");
+  const main = useRef<HTMLElement>(null);
+  const { screen, go } = useNavigation(main);
   return (
     <div className={styles.shell}>
       <header className={styles.header}>
         <p className={styles.brand}>{texts.appName}</p>
-        <div className={styles.actions}>
-          <button
-            type="button"
-            className={styles.switch}
-            onClick={() => {
-              setView(view === "home" ? "persona" : "home");
-            }}
-          >
-            {view === "home" ? texts.persona.open : texts.persona.backHome}
-          </button>
-          <SignOutButton />
-        </div>
       </header>
-      <main className={styles.main}>
-        {view === "home" ? <HomeScreen chat={chat} /> : <PersonaScreen tastes={<TastesSection />} />}
+      <main ref={main} className={styles.main}>
+        <Current screen={screen} />
       </main>
+      <BottomBar screen={screen} go={go} />
     </div>
   );
 }
