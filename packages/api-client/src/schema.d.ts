@@ -561,7 +561,7 @@ export interface components {
             current: number;
             /** Best */
             best: number;
-            today: components["schemas"]["Today"];
+            today: components["schemas"]["TodayState"];
         };
         StyleSampleContent: string;
         /**
@@ -639,11 +639,11 @@ export interface components {
             };
         };
         /**
-         * Today
+         * TodayState
          * @description Whether today counts for the streak, said from the side of the person looking.
          * @enum {string}
          */
-        Today: "counted" | "you_missing" | "partner_missing" | "both_missing";
+        TodayState: "counted" | "you_missing" | "partner_missing" | "both_missing";
         /**
          * TraitAction
          * @description What a person may do with a trait they see: edit it (and delete it), switch it

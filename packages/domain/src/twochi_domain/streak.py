@@ -7,7 +7,7 @@ from datetime import date, datetime, timedelta, tzinfo
 from enum import StrEnum
 
 
-class Today(StrEnum):
+class TodayState(StrEnum):
     """Whether today counts for the streak, said from the side of the person looking."""
 
     COUNTED = "counted"
@@ -24,7 +24,7 @@ class Streak:
 
     current: int
     best: int
-    today: Today
+    today: TodayState
 
 
 def local_day(instant: datetime, zone: tzinfo) -> date:
@@ -64,10 +64,14 @@ def couple_streak(
         run = run + 1 if previous == day - timedelta(days=1) else 1
         best = max(best, run)
         previous = day
-    return Streak(current=current, best=best, today=_today(person, partner, today))
+    return Streak(
+        current=current, best=best, today=_today_state(person, partner, today)
+    )
 
 
-def _today(person: AbstractSet[date], partner: AbstractSet[date], today: date) -> Today:
+def _today_state(
+    person: AbstractSet[date], partner: AbstractSet[date], today: date
+) -> TodayState:
     if today in person:
-        return Today.COUNTED if today in partner else Today.PARTNER_MISSING
-    return Today.YOU_MISSING if today in partner else Today.BOTH_MISSING
+        return TodayState.COUNTED if today in partner else TodayState.PARTNER_MISSING
+    return TodayState.YOU_MISSING if today in partner else TodayState.BOTH_MISSING

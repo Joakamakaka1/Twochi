@@ -1,7 +1,7 @@
 from datetime import UTC, date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from twochi_domain.streak import Streak, Today, couple_streak, local_days
+from twochi_domain.streak import Streak, TodayState, couple_streak, local_days
 
 MADRID = ZoneInfo("Europe/Madrid")
 TODAY = date(2026, 11, 22)
@@ -21,7 +21,7 @@ def streak(person: frozenset[date], partner: frozenset[date]) -> int:
 
 def test_a_couple_that_never_cared_has_no_streak() -> None:
     assert couple_streak(frozenset(), frozenset(), today=TODAY) == Streak(
-        current=0, best=0, today=Today.BOTH_MISSING
+        current=0, best=0, today=TodayState.BOTH_MISSING
     )
 
 
@@ -143,7 +143,7 @@ def test_the_best_streak_does_not_count_today_until_both_have_cared() -> None:
     assert best(both | days_back(0), both | days_back(0)) == 3
 
 
-def test_the_best_streak_ignores_days_after_today() -> None:
+def test_the_best_streak_ignores_days_after_today_state() -> None:
     tomorrow = frozenset({TODAY + timedelta(days=1), TODAY + timedelta(days=2)})
     both = days_back(1)
 
@@ -154,36 +154,36 @@ def test_the_best_streak_ignores_days_after_today() -> None:
 # misses it or both do.
 
 
-def today_of(person: frozenset[date], partner: frozenset[date]) -> Today:
+def today_of(person: frozenset[date], partner: frozenset[date]) -> TodayState:
     return couple_streak(person, partner, today=TODAY).today
 
 
 def test_today_counts_once_both_have_cared() -> None:
-    assert today_of(days_back(0), days_back(0)) == Today.COUNTED
+    assert today_of(days_back(0), days_back(0)) == TodayState.COUNTED
 
 
 def test_today_is_missing_for_the_person_when_only_the_partner_cared() -> None:
-    assert today_of(days_back(1), days_back(0, 1)) == Today.YOU_MISSING
+    assert today_of(days_back(1), days_back(0, 1)) == TodayState.YOU_MISSING
 
 
 def test_today_is_missing_for_the_partner_when_only_the_person_cared() -> None:
-    assert today_of(days_back(0, 1), days_back(1)) == Today.PARTNER_MISSING
+    assert today_of(days_back(0, 1), days_back(1)) == TodayState.PARTNER_MISSING
 
 
 def test_today_is_missing_for_both_when_neither_has_cared() -> None:
-    assert today_of(days_back(1), days_back(1)) == Today.BOTH_MISSING
+    assert today_of(days_back(1), days_back(1)) == TodayState.BOTH_MISSING
 
 
 def test_the_two_sides_of_the_same_couple_see_the_opposite_missing() -> None:
     alice = days_back(0)
     bruno = frozenset[date]()
 
-    assert today_of(alice, bruno) == Today.PARTNER_MISSING
-    assert today_of(bruno, alice) == Today.YOU_MISSING
+    assert today_of(alice, bruno) == TodayState.PARTNER_MISSING
+    assert today_of(bruno, alice) == TodayState.YOU_MISSING
 
 
 def test_the_days_before_today_do_not_say_who_misses_it() -> None:
-    assert today_of(days_back(1, 2, 3), frozenset()) == Today.BOTH_MISSING
+    assert today_of(days_back(1, 2, 3), frozenset()) == TodayState.BOTH_MISSING
 
 
 # From instants to the days of the couple's zone.

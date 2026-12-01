@@ -1597,7 +1597,7 @@
             "title": "Best"
           },
           "today": {
-            "$ref": "#/components/schemas/Today"
+            "$ref": "#/components/schemas/TodayState"
           }
         },
         "type": "object",
@@ -1791,7 +1791,7 @@
         "title": "TastesOut",
         "description": "What the caller rated for the pet that represents them; `pet_id` is null and\n`tastes` empty until the pet is born. What was never rated is neutral."
       },
-      "Today": {
+      "TodayState": {
         "type": "string",
         "enum": [
           "counted",
@@ -1799,7 +1799,7 @@
           "partner_missing",
           "both_missing"
         ],
-        "title": "Today",
+        "title": "TodayState",
         "description": "Whether today counts for the streak, said from the side of the person looking."
       },
       "TraitAction": {

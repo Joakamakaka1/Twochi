@@ -9,7 +9,7 @@ from twochi_api.catalogue import AffinityByItem
 from twochi_application.home import Home
 from twochi_domain.needs import Need
 from twochi_domain.pet import Mood, NeedReading, PetReading
-from twochi_domain.streak import Today
+from twochi_domain.streak import TodayState
 
 
 class NeedOut(BaseModel):
@@ -53,7 +53,7 @@ class StreakOut(BaseModel):
 
     current: int
     best: int
-    today: Today
+    today: TodayState
 
 
 class HomeOut(BaseModel):
