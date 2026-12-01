@@ -211,7 +211,7 @@ Cada capa se prueba donde su fallo sale más barato. Los casos de uso van contra
 | Aplicación | Cada caso de uso de principio a fin | Supabase local con RLS real; dobles para modelo, Voyage, Bedrock, cola y push |
 | `data` | RLS y consultas | El test de dos parejas y uno por consulta no trivial |
 | `agent` | Prompt renderizado, esquema de salida y rechazos | El modelo falso de Pydantic AI. Llamadas reales solo en evals y en el humo |
-| `messaging` | SQS y Scheduler | El emulador de AWS ([ADR 0024](../adr/0024-the-aws-emulator-for-the-local-worker-and-ci.md)): `just up` lo arranca junto a Supabase y CI con el mismo script |
+| `messaging` | SQS y Scheduler | El emulador de AWS ([ADR 0025](../adr/0025-the-aws-emulator-for-the-local-worker-and-ci.md)): `just up` lo arranca junto a Supabase y CI con el mismo script |
 | `api` y `worker` | Autenticación `aal2`, paso de errores a HTTP y forma de la respuesta | La app montada con dobles. Pocos tests, porque ahí no hay lógica |
 | Front | Hooks y lógica de cada funcionalidad | `vitest`. Sin snapshots del 3D: la escena se prueba en el móvil |
 

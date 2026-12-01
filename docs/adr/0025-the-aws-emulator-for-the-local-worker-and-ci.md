@@ -1,4 +1,4 @@
-# 0024. El emulador de AWS para el worker en local y en CI
+# 0025. El emulador de AWS para el worker en local y en CI
 
 - Estado: aceptada
 - Fecha: 2026-12-01

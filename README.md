@@ -6,7 +6,7 @@ Architecture and conventions: [docs/arquitectura](docs/arquitectura/).
 
 ## Running it locally
 
-1. `just up` starts local Supabase with the seed's fictional couple (`alice@twochi.test` and `bruno@twochi.test`, password `twochi-local`) and the AWS emulator ([ADR 0024](docs/adr/0024-the-aws-emulator-for-the-local-worker-and-ci.md)) with the worker's queue. `just down` stops both.
+1. `just up` starts local Supabase with the seed's fictional couple (`alice@twochi.test` and `bruno@twochi.test`, password `twochi-local`) and the AWS emulator ([ADR 0025](docs/adr/0025-the-aws-emulator-for-the-local-worker-and-ci.md)) with the worker's queue. `just down` stops both.
 2. Start the API against it. `TWOCHI_ENVIRONMENT=local` gives the chat the development voice when there is no Anthropic key; without it the API runs as production, and with no key the chat stays off.
 
    ```sh
