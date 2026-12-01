@@ -96,8 +96,13 @@ function outcomePhrase(outcome: LastOutcome, state: BubbleState, random: () => n
   if (action === "pet" && result.rejection === "asleep") return pick(phrases.grumble, random);
   if (result.rejection !== null) return pick(phrases.rejections[result.rejection], random);
   // The action was applied but raised nothing, as the API's deltas say: the need was
-  // already full, and it says so instead of reacting to what it was given.
-  if ((action === "feed" || action === "play" || action === "bathe") && (result.deltas[RAISES[action]] ?? 0) <= 0) {
+  // already full, and it says so instead of reacting to what it was given. Needs drift
+  // down all the time, so a full one is a hair under 100 and the delta a hair over 0: a
+  // rise that rounds to 0 is no rise.
+  if (
+    (action === "feed" || action === "play" || action === "bathe") &&
+    Math.round(result.deltas[RAISES[action]] ?? 0) <= 0
+  ) {
     return pick(phrases.full[action], random);
   }
   // What it was given goes before falling sick: the sick look already shows, and the
