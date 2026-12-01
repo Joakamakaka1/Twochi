@@ -62,7 +62,7 @@ El estado visible de la mascota, sacado de la media de sus necesidades: feliz, n
 _Evitar_: humor, felicidad
 
 **Enferma** (`sick`):
-El ánimo más bajo. Empieza cuando la media de las necesidades cae muy abajo y dura hasta que el cuidador devuelve todas a un nivel aceptable, aunque la media ya haya subido. Ponerse enferma (`fell_sick`) y curarse (`healed`) quedan anotados en el evento de la acción que lo provocó. Estar enferma no cambia ninguna regla: solo cómo se ve y lo que dice.
+El ánimo más bajo. Empieza cuando la media de las necesidades cae por debajo de 20 y dura hasta que el cuidador devuelve todas a 30 o más, el nivel por debajo del cual la mascota pide algo, aunque la media ya haya subido ([ADR 0024](docs/adr/0024-game-numbers-that-reward-attentive-care.md)). Ponerse enferma (`fell_sick`) y curarse (`healed`) quedan anotados en el evento de la acción que lo provocó. Estar enferma no cambia ninguna regla: solo cómo se ve y lo que dice.
 
 **Bocadillo** (`Bubble`):
 Una frase corta que dice la mascota en Casa sin pasar por el chat, según su ánimo, lo que pide y lo que acaba de pasar. Es genérica: la voz de su persona la pone el chat.
@@ -96,7 +96,7 @@ Un objeto del catálogo con el que se juega en el salón y sube la diversión.
 _Evitar_: juego (es el juego entero)
 
 **Afinidad** (`affinity`):
-Cuánto le gusta a una mascota una comida o una actividad, de −2 a 2. La pone la persona a la que representa; lo que no ha puntuado vale 0. Cuanto más le gusta, más sube la necesidad, y lo que le encanta también le da cariño.
+Cuánto le gusta a una mascota una comida o una actividad, de −2 a 2. La pone la persona a la que representa; lo que no ha puntuado vale 0. Cuanto más le gusta, más sube la necesidad, y lo que le gusta o le encanta también le da cariño, pero solo si la necesidad sube de verdad: con ella ya a 100 la acción se acepta y no da cariño.
 _Evitar_: preferencia, valoración
 
 **Tus gustos** (`tastes`):

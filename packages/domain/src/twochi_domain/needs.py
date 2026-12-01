@@ -56,10 +56,10 @@ class _HourlyRate:
 _RATES = MappingProxyType(
     {
         Need.HUNGER: _HourlyRate(awake=-6, asleep=-3),
-        Need.ENERGY: _HourlyRate(awake=-5, asleep=12),
-        Need.HYGIENE: _HourlyRate(awake=-3, asleep=-3),
-        Need.FUN: _HourlyRate(awake=-7, asleep=-3.5),
-        Need.AFFECTION: _HourlyRate(awake=-4, asleep=-4),
+        Need.ENERGY: _HourlyRate(awake=-4, asleep=12),
+        Need.HYGIENE: _HourlyRate(awake=-3, asleep=-1.5),
+        Need.FUN: _HourlyRate(awake=-7, asleep=-2),
+        Need.AFFECTION: _HourlyRate(awake=-4, asleep=-2),
     }
 )
 
