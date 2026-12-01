@@ -25,6 +25,7 @@ interface Manifest {
   start_url: string;
   scope: string;
   display: string;
+  orientation: string;
   theme_color: string;
   background_color: string;
   icons: { src: string; sizes: string; type: string; purpose?: string }[];
@@ -52,6 +53,7 @@ describe("the manifest", () => {
       start_url: "/",
       scope: "/",
       display: "standalone",
+      orientation: "portrait",
     });
   });
 
@@ -86,6 +88,11 @@ describe("the page", () => {
     for (const file of ["/apple-touch-icon.png", "/favicon.ico", "/icon.svg"]) {
       expect(publicFiles).toContain(`/public${file}`);
     }
+  });
+
+  it("lets the phone keyboard resize the page instead of covering the chat input", () => {
+    expect(page).toMatch(/<meta name="viewport"[^>]*interactive-widget=resizes-content/);
+    expect(page).toContain("viewport-fit=cover");
   });
 
   it("gives iOS its title, full-screen mode and the browser bar colour", () => {
