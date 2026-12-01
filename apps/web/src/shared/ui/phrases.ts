@@ -71,6 +71,19 @@ export const phrases = {
   tickles: ["¡Jajaja! ¡Cosquillas no!", "¡Ji, ji, ji! ¡Para, para!", "¡Jajaja! ¡Que me haces cosquillas!"],
   // A petting that raised no affection: enough for now.
   enough: ["Ya vale, ¡que me despeinas!", "Vale, vale, ya está bien de mimos.", "¡Ya vale! Luego más."],
+  // A petting that raised no affection while it still lacks it: the hour's limit, and it
+  // wants more later.
+  petLater: [
+    "Mmm… qué gusto. Luego más mimos, ¿vale?",
+    "¡Gracias por los mimos! Dame un ratito y luego más.",
+    "Ya me has mimado un montón… ¡luego más!",
+  ],
+  // An action applied that raised nothing, as the need was already full.
+  full: {
+    feed: ["¡No me cabe nada más!", "¡Mi tripa no da más de sí!", "¡Gracias, pero ya he comido de sobra!"],
+    play: ["¡Ya me lo he pasado genial! Luego más.", "¡Uf, por ahora ya he jugado de sobra!", "¡Ya me he divertido un montón!"],
+    bathe: ["¡Si ya me he bañado!", "¡Ya huelo de maravilla! Luego más burbujas.", "¡Que ya me he bañado, de verdad!"],
+  } satisfies Record<string, Phrases>,
   // After an action applied without an item.
   applied: {
     feed: ["¡Ñam!", "¡Qué rico!"],

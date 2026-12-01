@@ -23,8 +23,16 @@ TURN_BUDGET = timedelta(seconds=25)
 # A message still pending this long after its claim lost its turn (the database left
 # before the answer was stored): a retry gets the fixed phrase, not a 409 forever.
 CLAIM_TIMEOUT = timedelta(seconds=60)
-# How many of the open conversation's last messages the voice hears.
-HISTORY_LIMIT = 12
+# The enqueued job that follows a turn must not hold the answer back.
+ENQUEUE_TIMEOUT = timedelta(seconds=2)
+# Past this many answered messages outside the summary, the oldest are folded into it.
+UNSUMMARIZED_LIMIT = 12
+# How many of the oldest unsummarized messages each fold takes.
+FOLD_SIZE = 6
+# How many of the conversation's unsummarized messages the voice hears.
+HISTORY_LIMIT = UNSUMMARIZED_LIMIT
+# What a summary may take in the prompt: a few short paragraphs.
+SUMMARY_MAX_LENGTH = 2000
 # How many messages of the whole history one page brings.
 HISTORY_PAGE_SIZE = 30
 
@@ -41,3 +49,14 @@ def chat_mode(people: PetPeople, user: UserId) -> ChatMode | None:
 def claim_stale(claimed_at: datetime, now: datetime) -> bool:
     """Whether a message pending since `claimed_at` lost its turn."""
     return now - claimed_at > CLAIM_TIMEOUT
+
+
+def fold_size(unsummarized: int) -> int:
+    """How many of the oldest unsummarized messages to fold into the summary now: a
+    fixed number once more than the limit are waiting, none before."""
+    return FOLD_SIZE if unsummarized > UNSUMMARIZED_LIMIT else 0
+
+
+def usable_summary(summary: str) -> bool:
+    """Whether a summary says something and fits the prompt."""
+    return bool(summary.strip()) and len(summary.strip()) <= SUMMARY_MAX_LENGTH

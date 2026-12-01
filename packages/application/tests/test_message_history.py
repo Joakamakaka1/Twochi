@@ -18,7 +18,7 @@ from twochi_application.history import (
     list_messages,
 )
 from twochi_application.ports import MessageRole, MessageStatus
-from twochi_application.testing import FakePetVoice, FixedClock
+from twochi_application.testing import FakeJobQueue, FakePetVoice, FixedClock
 from twochi_data.database import PostgresDatabase
 from twochi_domain.chat import CLAIM_TIMEOUT, CONVERSATION_IDLE, HISTORY_PAGE_SIZE
 from twochi_domain.ids import PetId
@@ -51,7 +51,13 @@ async def say(
     command = TakeTurn(
         actor=actor, pet_id=pet_id, client_message_id=key or str(uuid4()), text=text
     )
-    await take_turn(command, db=db, voice=FakePetVoice(HELLO), clock=FixedClock(at))
+    await take_turn(
+        command,
+        db=db,
+        voice=FakePetVoice(HELLO),
+        queue=FakeJobQueue(),
+        clock=FixedClock(at),
+    )
 
 
 def apart(n: int) -> datetime:

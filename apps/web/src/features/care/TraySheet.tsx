@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef } from "react";
 
-import { texts } from "../../shared";
+import { texts, useCloseOnBack } from "../../shared";
 import type { ItemKey } from "../../shared";
 import { returnFocus } from "./sheetFocus";
 import { trayFor } from "./tray";
@@ -21,12 +21,13 @@ interface TraySheetProps {
 /**
  * The tray as a sheet that rises from the bottom: a modal `dialog`, so focus moves into
  * it when it opens and stays there. It closes without choosing with its button, Escape
- * or a tap outside it; however it goes, even removed while open, focus goes back to the
- * button that opened it.
+ * a tap outside it or «atrás» (useCloseOnBack); however it goes, even removed while open,
+ * focus goes back to the button that opened it.
  */
 export function TraySheet({ action, discovered, opener, onChoose, onClose }: TraySheetProps) {
   const dialog = useRef<HTMLDialogElement>(null);
   const titleId = useId();
+  useCloseOnBack(onClose);
 
   useEffect(() => {
     // StrictMode runs this twice: the second time the sheet is already open. Closing it in
@@ -81,7 +82,12 @@ export function TraySheet({ action, discovered, opener, onChoose, onClose }: Tra
                   {item.icon}
                 </span>
                 {item.name}
-                {item.seen !== null && (
+                {item.seen === null ? (
+                  // Words, not only a colour or a face; the button's label says it too.
+                  <span className={styles.untried} aria-hidden="true">
+                    {texts.care.untried}
+                  </span>
+                ) : (
                   <span className={styles.seen} aria-hidden="true">
                     {item.seen.face}
                   </span>

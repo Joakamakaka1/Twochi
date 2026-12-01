@@ -39,7 +39,7 @@ export function AuthGate({ auth, children }: AuthGateProps) {
     }
     switch (gate.data.step) {
       case "sign_in":
-        return <SignInScreen />;
+        return <SignInScreen sessionExpired={gate.data.sessionExpired === true} />;
       case "enroll_totp":
         return <EnrollTotpScreen />;
       case "verify_totp":

@@ -39,10 +39,16 @@ describe("trayFor", () => {
       key: "strawberries",
       icon: "🍓",
       name: "Fresas",
-      label: "Fresas",
+      label: "Fresas, sin probar",
       seen: null,
     });
-    expect(trayFor("play", {})).toContainEqual({ key: "puzzle", icon: "🧩", name: "Puzle", label: "Puzle", seen: null });
+    expect(trayFor("play", {})).toContainEqual({
+      key: "puzzle",
+      icon: "🧩",
+      name: "Puzle",
+      label: "Puzle, sin probar",
+      seen: null,
+    });
   });
 
   it("puts every item of the catalogue in exactly one tray", () => {
@@ -86,6 +92,13 @@ describe("trayFor with the tastes discovered", () => {
     const tray = trayFor("feed", { pizza: 2 });
 
     expect(item(tray, "pizza")?.label).toBe("Pizza, le encanta");
-    expect(item(tray, "sushi")?.label).toBe("Sushi");
+  });
+
+  it("marks as «sin probar», for screen readers too, each item never given and no other", () => {
+    const tray = trayFor("feed", { pizza: 2, broccoli: -2 });
+
+    expect(item(tray, "sushi")?.label).toBe("Sushi, sin probar");
+    expect(tray.filter((each) => each.label.endsWith("sin probar")).length).toBe(tray.length - 2);
+    expect(item(tray, "pizza")?.label).not.toContain("sin probar");
   });
 });

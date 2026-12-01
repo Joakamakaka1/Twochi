@@ -2,8 +2,7 @@
 types. RLS keeps each person to their own conversations and marks (migrations
 20261128000300 and 20261201150100); the filters here only narrow the rows to ask for."""
 
-from twochi_application.history import HistoryMessage
-from twochi_application.ports import MessageRole, MessageStatus
+from twochi_application.ports import HistoryMessage, MessageRole, MessageStatus
 from twochi_data.sql import (
     Connection,
     Row,

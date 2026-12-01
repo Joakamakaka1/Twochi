@@ -184,6 +184,7 @@ ELSEWHERE = {
     "TWOCHI_TEST_ADMIN_URL": "postgresql://postgres:other@db.twochi.test/postgres",
     "TWOCHI_TEST_DATABASE_URL": "postgresql://twochi_api:other@db.twochi.test/postgres",
     "TWOCHI_TEST_BACKUP_URL": "postgresql://twochi_backup:other@db.twochi.test/postgres",
+    "TWOCHI_TEST_WORKER_URL": "postgresql://twochi_worker:other@db.twochi.test/postgres",
 }
 
 
@@ -227,10 +228,10 @@ def test_one_variable_does_not_excuse_a_slot_on_the_main_folders_config() -> Non
         database_urls(SLOT_2, MAIN, env={"TWOCHI_TEST_DATABASE_URL": api})
 
 
-def test_the_three_variables_say_where_and_the_config_is_not_judged() -> None:
+def test_the_four_variables_say_where_and_the_config_is_not_judged() -> None:
     urls = database_urls(SLOT_2, MAIN, env=ELSEWHERE)
 
-    assert [urls.admin, urls.api, urls.backup] == list(ELSEWHERE.values())
+    assert [urls.admin, urls.api, urls.backup, urls.worker] == list(ELSEWHERE.values())
 
 
 # --- The pre-commit guard -------------------------------------------------------------

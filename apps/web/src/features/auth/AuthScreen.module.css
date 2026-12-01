@@ -24,3 +24,8 @@
 .title {
   font-size: var(--text-xl);
 }
+
+/* A title that takes the focus when the screen opens: the ring is for the keyboard's. */
+.title:focus:not(:focus-visible) {
+  outline: none;
+}

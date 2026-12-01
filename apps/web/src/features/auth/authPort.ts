@@ -18,6 +18,8 @@ export interface TotpEnrollment {
   qrCode: string;
   // The same secret as text, for whoever cannot scan the QR.
   secret: string;
+  // The otpauth:// URI the QR holds: a phone opens it in its authenticator app.
+  uri: string;
 }
 
 export type CodeOutcome = "verified" | "wrong_code";
@@ -33,6 +35,9 @@ export interface AuthPort {
   verifyTotp: (factorId: string, code: string) => Promise<CodeOutcome>;
   // Ends the session on this device only.
   signOut: () => Promise<void>;
+  // Whether the last session on this device ended without the person signing out (a
+  // refresh Auth rejected, a session removed there) and they have not signed in since.
+  endedWithoutSignOut: () => boolean;
   // Calls the listener when the session changes; returns how to stop listening.
   onChange: (listener: () => void) => () => void;
   // The seed's email users against local Supabase. Only development builds have it.

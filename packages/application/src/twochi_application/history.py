@@ -3,116 +3,32 @@ marks they give its answers, «eso no lo diría» and «me encanta»: all their
 conversations, paged backwards; a message found by its key, to recover the pet's answer
 when the connection was lost; and one verdict per answer and person, with a note if
 they want.
-
-Its repositories and its transaction are declared here, beside their use cases, so that
-`ports.Transaction` stays as it is while the worker's repositories join it (TWO-69): the
-composition root hands these use cases a database whose transactions have both.
 """
 
-from collections.abc import Sequence
-from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, replace
 from datetime import datetime
-from typing import Protocol
 
 from twochi_application.actors import UserActor
 from twochi_application.care import PetNotFoundError
 from twochi_application.ports import (
-    ChatMessage,
     Clock,
+    Database,
+    HistoryMessage,
     MessageStatus,
-    PetRepository,
+    Transaction,
 )
 from twochi_domain.chat import HISTORY_PAGE_SIZE, ChatMode, chat_mode, claim_stale
 from twochi_domain.errors import TwochiError
 from twochi_domain.feedback import (
     Feedback,
-    FeedbackSource,
     FeedbackVerdict,
     feedback_source,
 )
 from twochi_domain.ids import PetId, UserId
 
 
-@dataclass(frozen=True, slots=True)
-class HistoryMessage(ChatMessage):
-    """A message of the history, with the mark its speaker gave it if it is a pet's
-    answer. Only their own: no one else's mark is ever readable."""
-
-    feedback: Feedback | None = None
-
-
 class MessageNotFoundError(TwochiError):
     """The message is unknown, or not the caller's to read: they cannot tell which."""
-
-
-class MessageHistoryRepository(Protocol):
-    """The actor's own messages across all their conversations with a pet."""
-
-    async def page(
-        self,
-        pet_id: PetId,
-        user: UserId,
-        mode: ChatMode,
-        *,
-        before: int | None,
-        limit: int,
-    ) -> Sequence[HistoryMessage]:
-        """At most `limit` messages of the person's conversations with the pet in this
-        mode, the newest first: all of them, or those before the message `before`."""
-        ...
-
-    async def exchange(
-        self, pet_id: PetId, user: UserId, client_message_id: str
-    ) -> Sequence[HistoryMessage]:
-        """The message the person sent to the pet with this key and the pet's answer to
-        it, if it has one, oldest first; empty if there is no such message."""
-        ...
-
-
-class FeedbackRepository(Protocol):
-    """The marks the actor gave the pet's answers: only theirs, under RLS."""
-
-    async def mode_of(self, message_id: int, user: UserId) -> ChatMode | None:
-        """The mode of the conversation of a pet's answer of the person's; None for any
-        other message, which is hidden from them or not an answer."""
-        ...
-
-    async def give(
-        self,
-        message_id: int,
-        user: UserId,
-        feedback: Feedback,
-        source: FeedbackSource,
-        *,
-        at: datetime,
-    ) -> bool:
-        """Store the mark, replacing the one the person gave the answer before; False if
-        there is no such answer."""
-        ...
-
-
-class HistoryTransaction(Protocol):
-    """What these use cases read in one open transaction."""
-
-    @property
-    def pets(self) -> PetRepository: ...
-
-    @property
-    def history(self) -> MessageHistoryRepository: ...
-
-    @property
-    def feedback(self) -> FeedbackRepository: ...
-
-
-class HistoryDatabase(Protocol):
-    """A unit of work with RLS for the actor, as `ports.Database`, for these cases."""
-
-    def transaction(
-        self, actor: UserActor
-    ) -> AbstractAsyncContextManager[HistoryTransaction]:
-        """Open a transaction that applies RLS with the actor's role and claims."""
-        ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -147,7 +63,7 @@ async def list_messages(
     pet_id: PetId,
     *,
     before: int | None,
-    db: HistoryDatabase,
+    db: Database,
     clock: Clock,
 ) -> MessagesPage:
     """A page of the caretaker's messages with the pet across all their conversations,
@@ -175,7 +91,7 @@ async def get_message(
     pet_id: PetId,
     client_message_id: str,
     *,
-    db: HistoryDatabase,
+    db: Database,
     clock: Clock,
 ) -> MessageExchange:
     """The message the caretaker sent to the pet with this key, and the pet's answer if
@@ -190,9 +106,7 @@ async def get_message(
     return MessageExchange(message=_as_seen(found[0], clock.now()), reply=reply)
 
 
-async def give_feedback(
-    cmd: GiveFeedback, *, db: HistoryDatabase, clock: Clock
-) -> Feedback:
+async def give_feedback(cmd: GiveFeedback, *, db: Database, clock: Clock) -> Feedback:
     """Store the verdict on the answer, replacing the actor's earlier one.
 
     Only a pet's answer of the actor's own conversation can be marked: any other message
@@ -213,7 +127,7 @@ async def give_feedback(
     return feedback
 
 
-async def _caretaker_chat(tx: HistoryTransaction, pet_id: PetId, user: UserId) -> None:
+async def _caretaker_chat(tx: Transaction, pet_id: PetId, user: UserId) -> None:
     people = await tx.pets.people(pet_id)
     # The mirror (TWO-70) is not open yet: only the caretaker talks.
     if people is None or chat_mode(people, user) is not ChatMode.NORMAL:

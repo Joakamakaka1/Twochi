@@ -18,7 +18,7 @@ from twochi_application.history import (
     list_messages,
 )
 from twochi_application.ports import MessageRole
-from twochi_application.testing import FakePetVoice, FixedClock
+from twochi_application.testing import FakeJobQueue, FakePetVoice, FixedClock
 from twochi_data.database import PostgresDatabase
 from twochi_data.sql import int_at
 from twochi_domain.feedback import Feedback, FeedbackVerdict
@@ -48,7 +48,13 @@ async def answer_to(
     command = TakeTurn(
         actor=bruno, pet_id=pet, client_message_id=str(uuid4()), text=text
     )
-    await take_turn(command, db=db, voice=FakePetVoice(HELLO), clock=FixedClock(T0))
+    await take_turn(
+        command,
+        db=db,
+        voice=FakePetVoice(HELLO),
+        queue=FakeJobQueue(),
+        clock=FixedClock(T0),
+    )
     page = await list_messages(bruno, pet, before=None, db=db, clock=FixedClock(T0))
     return next(m.id for m in reversed(page.messages) if m.role is MessageRole.PET)
 
