@@ -232,8 +232,9 @@ async def _replay(
 
 async def _enqueue(queue: JobQueue, job: TurnRecorded) -> None:
     # The turn is answered and stored whatever happens here: a job lost is only a
-    # summary that rolls late, and the sweep picks the conversation up (Arquitectura y
-    # convenciones, «Un caso de uso de principio a fin»). Only the type is logged.
+    # summary that rolls late: the next turn's job folds what this one left
+    # (Arquitectura y convenciones, «Un caso de uso de principio a fin»). Only the type
+    # is logged.
     try:
         async with asyncio.timeout(ENQUEUE_TIMEOUT.total_seconds()):
             await queue.enqueue(job)

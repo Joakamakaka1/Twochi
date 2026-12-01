@@ -31,7 +31,7 @@ Cuatro capas, de dentro afuera. Cada paquete Python es de nivel superior y lleva
 
 ## Puertos
 
-Diez puertos, todos `typing.Protocol` definidos en `twochi_application`. Un puerto existe solo si al otro lado hay red, dinero o azar.
+Once puertos, todos `typing.Protocol` definidos en `twochi_application`. Un puerto existe solo si al otro lado hay red, dinero o azar.
 
 | Puerto | Para qué | Adaptador real | En los tests |
 | --- | --- | --- | --- |

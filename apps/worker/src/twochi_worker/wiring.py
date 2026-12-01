@@ -8,6 +8,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from twochi_agent.haiku_session_summarizer import HaikuSessionSummarizer
 from twochi_data.database import PostgresDatabase
+from twochi_domain.errors import TwochiError
 from twochi_messaging.sqs import SqsClient, sqs_client
 from twochi_worker.handler import handle_body
 
@@ -33,7 +34,7 @@ class WorkerSettings(BaseSettings):
     )
 
 
-class WorkerConfigError(Exception):
+class WorkerConfigError(TwochiError):
     """A setting the worker cannot run without is missing."""
 
 

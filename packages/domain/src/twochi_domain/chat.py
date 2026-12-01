@@ -57,4 +57,4 @@ def fold_size(unsummarized: int) -> int:
 
 def usable_summary(summary: str) -> bool:
     """Whether a summary says something and fits the prompt."""
-    return bool(summary.strip()) and len(summary) <= SUMMARY_MAX_LENGTH
+    return bool(summary.strip()) and len(summary.strip()) <= SUMMARY_MAX_LENGTH
