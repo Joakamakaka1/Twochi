@@ -82,7 +82,7 @@ type CareOutcome = Applied | Rejected
 
 # Stored in every event, so a later change of a number never rewrites history. Bump it
 # whenever a number below, a rate or a rejection rule changes.
-RULES_VERSION = "2026-11-26"
+RULES_VERSION = "2026-12-01"
 
 # Starting numbers («Números de partida»). What a food adds to hunger and an activity
 # to fun, by affinity; what the pet loves or likes adds affection on top.
@@ -104,12 +104,13 @@ TASTE_AFFECTION: Mapping[Affinity, float] = {
     Affinity.LIKES: 5.0,
     Affinity.LOVES: 10.0,
 }
-PLAY_ENERGY = -8.0
+PLAY_ENERGY = -5.0
 PET_AFFECTION = 15.0
 # Below this energy the pet is too tired to play.
 MIN_PLAY_ENERGY = 10.0
-# A sick pet heals only when every need is back to at least this.
-HEALED_FROM = 40.0
+# A sick pet heals only when every need is back to at least this: the level at which
+# it stops asking for things.
+HEALED_FROM = 30.0
 # Pettings with effect allowed in the last hour; the next ones apply with no effect.
 EFFECTIVE_PETS_PER_HOUR = 3
 PETTING_WINDOW = timedelta(hours=1)
@@ -120,6 +121,10 @@ _ITEM_KIND: dict[CareAction, type[FoodKey | ActivityKey]] = {
     CareAction.FEED: FoodKey,
     CareAction.PLAY: ActivityKey,
 }
+
+
+# The need each kind of item raises.
+_ITEM_NEED = {FoodKey: Need.HUNGER, ActivityKey: Need.FUN}
 
 
 def check_item(action: CareAction, item: ItemKey | None) -> None:
@@ -173,7 +178,10 @@ def apply_care(
         case CareAction.WAKE:
             asleep = False
     if item is not None and affinity in TASTE_AFFECTION:
-        effects[Need.AFFECTION] = TASTE_AFFECTION[affinity]
+        taste_need = _ITEM_NEED[type(item)]
+        # What the pet likes pays affection only if it really raised the need it is for.
+        if _clamp(before[taste_need] + effects[taste_need]) > before[taste_need]:
+            effects[Need.AFFECTION] = TASTE_AFFECTION[affinity]
     after = dict(before)
     deltas: dict[Need, float] = {}
     for need, effect in effects.items():
@@ -221,7 +229,9 @@ def _sick_since(
     now: datetime,
 ) -> datetime | None:
     # Only an action moves it; reading never writes. That holds because between two
-    # actions the average does not rise, except asleep with needs already at 0.
+    # actions the average never dips below SAD_FROM and comes back: awake it only falls,
+    # asleep it rises with the energy and, once that is full, falls to no less than
+    # SAD_FROM.
     if since is None and fmean(before.values()) < SAD_FROM:
         since = now
     if since is not None and min(after.values()) >= HEALED_FROM:
