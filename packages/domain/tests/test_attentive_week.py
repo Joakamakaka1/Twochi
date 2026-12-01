@@ -104,7 +104,7 @@ class Caretaker:
 
 
 def attentive_week() -> tuple[list[Mood], list[Mood]]:
-    """The mood every quarter hour of the week, and the one met on each morning visit."""
+    """The mood every quarter hour of the week, and the one met each morning."""
     visits = [
         (MONDAY + timedelta(days=day, hours=hour), bed)
         for day in range(DAYS)
