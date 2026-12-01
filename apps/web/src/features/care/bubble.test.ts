@@ -83,6 +83,22 @@ describe("the bubble at rest", () => {
     expect(chooseBubble(state, null, FIRST)).toBe(phrases.sick.fun[0]);
   });
 
+  it("hints at sleep, not play, when it is bored but has no energy to play", () => {
+    const sick = stateOf({ mood: "sick", needs: { fun: 0, energy: 2, hunger: 60, hygiene: 60, affection: 60 } });
+    const asking = stateOf({ mood: "sad", needs: { fun: 0, energy: 9, hunger: 60, hygiene: 60, affection: 60 } });
+
+    expect(chooseBubble(sick, null, FIRST)).toBe(phrases.sick.energy[0]);
+    expect(chooseBubble(asking, null, FIRST)).toBe(phrases.asks.energy[0]);
+  });
+
+  it("still hints at play when it is bored and has the energy for it", () => {
+    const sick = stateOf({ mood: "sick", needs: { fun: 0, energy: 10, hunger: 60, hygiene: 60, affection: 60 } });
+    const asking = stateOf({ mood: "sad", needs: { fun: 0, energy: 40, hunger: 60, hygiene: 60, affection: 60 } });
+
+    expect(chooseBubble(sick, null, FIRST)).toBe(phrases.sick.fun[0]);
+    expect(chooseBubble(asking, null, FIRST)).toBe(phrases.asks.fun[0]);
+  });
+
   it("only says sleepy things while asleep, sick or asking", () => {
     const state = stateOf({ mood: "sick", asleep: true, needs: { hunger: 5 } });
 
@@ -143,11 +159,71 @@ describe("the bubble after a care action", () => {
     expect(chooseBubble(state, outcome("pet", { deltas: { affection: 15 } }), FIRST)).toBe(phrases.applied.pet[0]);
   });
 
-  it("has words for each action applied without an item", () => {
-    const actions = ["bathe", "sleep", "wake"] as const;
+  it("says «luego más mimos» to a petting that raised no affection while it still lacks affection", () => {
+    const enough = outcome("pet", { deltas: { affection: 0 } });
 
-    for (const action of actions) {
-      expect(chooseBubble(stateOf({}), outcome(action, {}), FIRST)).toBe(phrases.applied[action][0]);
+    expect(chooseBubble(stateOf({ needs: { affection: 20 } }), enough, FIRST)).toBe(phrases.petLater[0]);
+    expect(chooseBubble(stateOf({ needs: { affection: 29 } }), enough, LAST)).toBe(phrases.petLater.at(-1));
+    expect(chooseBubble(stateOf({ needs: { affection: 30 } }), enough, FIRST)).toBe(phrases.enough[0]);
+  });
+
+  it("says «luego más mimos» when sick and affection is what it lacks most, even from 30 up", () => {
+    const enough = outcome("pet", { deltas: { affection: 0 } });
+    const sick = (needs: Partial<NeedValues>) => stateOf({ mood: "sick", needs });
+
+    expect(chooseBubble(sick({ affection: 35, hunger: 60, energy: 60 }), enough, FIRST)).toBe(phrases.petLater[0]);
+    expect(chooseBubble(sick({ affection: 35, hunger: 20 }), enough, FIRST)).toBe(phrases.enough[0]);
+  });
+
+  it("says «ya vale» only when the affection is not low, and thanks a petting that raised it as ever", () => {
+    const petted = outcome("pet", { deltas: { affection: 15 } });
+
+    expect(chooseBubble(stateOf({ needs: { affection: 20 } }), petted, FIRST)).toBe(phrases.applied.pet[0]);
+  });
+
+  it("says it is full when what it was given did not raise its need, and still takes the action", () => {
+    const state = stateOf({});
+    const fed = outcome("feed", {
+      deltas: { hunger: 0, affection: 10 },
+      reaction: { item_key: "tortilla", affinity: 2 },
+    });
+    const played = outcome("play", {
+      deltas: { fun: 0, energy: -8 },
+      reaction: { item_key: "dance", affinity: 2 },
+    });
+    const bathed = outcome("bathe", { deltas: { hygiene: 0 } });
+
+    expect(chooseBubble(state, fed, FIRST)).toBe(phrases.full.feed[0]);
+    expect(chooseBubble(state, played, FIRST)).toBe(phrases.full.play[0]);
+    expect(chooseBubble(state, bathed, LAST)).toBe(phrases.full.bathe.at(-1));
+  });
+
+  it("reacts to the item as ever when the need did rise, a little included", () => {
+    const state = stateOf({});
+    const fed = outcome("feed", { deltas: { hunger: 0.5 }, reaction: { item_key: "pizza", affinity: 1 } });
+    const bathed = outcome("bathe", { deltas: { hygiene: 25 } });
+
+    expect(chooseBubble(state, fed, FIRST)).toBe(phrases.reactions.food[1][0]("Pizza"));
+    expect(chooseBubble(state, bathed, FIRST)).toBe(phrases.applied.bathe[0]);
+  });
+
+  it("celebrates healing before saying it is full, and says it is full before falling sick", () => {
+    const healed = outcome("feed", { deltas: { hunger: 0 }, sickness: "healed" });
+    const fellSick = outcome("bathe", { deltas: { hygiene: 0 }, sickness: "fell_sick" });
+
+    expect(chooseBubble(stateOf({}), healed, FIRST)).toBe(phrases.healed[0]);
+    expect(chooseBubble(stateOf({}), fellSick, FIRST)).toBe(phrases.full.bathe[0]);
+  });
+
+  it("has words for each action applied without an item", () => {
+    const applied = [
+      outcome("bathe", { deltas: { hygiene: 25 } }),
+      outcome("sleep", {}),
+      outcome("wake", {}),
+    ] as const;
+
+    for (const each of applied) {
+      expect(chooseBubble(stateOf({}), each, FIRST)).toBe(phrases.applied[each.action][0]);
     }
   });
 
@@ -261,12 +337,14 @@ describe("the bubble's variety", () => {
       phrases.healed,
       phrases.fellSick,
       phrases.enough,
+      phrases.petLater,
       phrases.asleep,
       phrases.grumble,
       phrases.tickles,
       ...Object.values(phrases.reactions.food),
       ...Object.values(phrases.reactions.activity),
       ...Object.values(phrases.rejections),
+      ...Object.values(phrases.full),
       ...Object.values(phrases.applied),
       ...Object.values(phrases.sick),
       ...Object.values(phrases.asks),
