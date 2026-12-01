@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState } from "react";
 
 import { texts } from "../../shared";
 import styles from "./TotpCodeForm.module.css";
-import { CODE_LENGTH } from "./totp";
+import { CODE_LENGTH, normalizeCode } from "./totp";
 import { useTotpCode } from "./useAuth";
 
 export function TotpCodeForm({ factorId }: { factorId: string }) {
@@ -39,15 +39,15 @@ export function TotpCodeForm({ factorId }: { factorId: string }) {
           aria-describedby={problem === null ? undefined : problemId}
           value={input}
           onChange={(event) => {
-            setInput(event.target.value);
+            setInput(normalizeCode(event.target.value));
           }}
-          // Authenticator apps show «123 456»: pasted as it is, the space would push the
-          // last digit past the length.
+          // The length limit would cut «123 456» at its sixth character, space included. A
+          // longer paste stays whole, so it is told malformed here instead of sent cut.
           onPaste={(event) => {
-            const pasted = event.clipboardData.getData("text").replace(/\s/g, "");
+            const pasted = normalizeCode(event.clipboardData.getData("text"));
             if (pasted === "") return;
             event.preventDefault();
-            setInput(pasted.slice(0, CODE_LENGTH));
+            setInput(pasted);
           }}
         />
       </label>

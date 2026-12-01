@@ -54,8 +54,9 @@ export function createSupabaseAuth(config: SupabaseAuthConfig): AuthPort {
   // code. PKCE keeps tokens out of the redirect URL: Google returns a one-use code.
   const { auth } = createClient(config.url, config.publishableKey, { auth: { flowType: "pkce" } });
   // Subscribed before Auth reads the stored session, so the stored one is seen as well.
+  let signingOut = false;
   auth.onAuthStateChange((_event, session) => {
-    if (session !== null) rememberSession();
+    if (session !== null && !signingOut) rememberSession();
   });
 
   return {
@@ -113,10 +114,20 @@ export function createSupabaseAuth(config: SupabaseAuthConfig): AuthPort {
     },
 
     signOut: async () => {
-      // Before Auth's event reaches the gate, which would read it as a lost session.
+      // Before Auth's event reaches the gate, which would read it as a lost session; and a
+      // token refresh meanwhile must not remember the session again.
+      signingOut = true;
       forgetSession();
-      const { error } = await auth.signOut({ scope: "local" });
-      if (error !== null) throw error;
+      try {
+        const { error } = await auth.signOut({ scope: "local" });
+        if (error !== null) {
+          // The session is still here: a later loss of it is still a loss.
+          rememberSession();
+          throw error;
+        }
+      } finally {
+        signingOut = false;
+      }
     },
 
     endedWithoutSignOut: hadSession,
