@@ -71,14 +71,29 @@ def app_with(
     voice: PetVoice | None = None,
 ) -> TestClient:
     verifier = TokenVerifier(issuer=ISSUER, audience=AUDIENCE, signing_key=lookup)
+    database = PostgresDatabase(database_url, require_tls=False)
     app = create_app(
         verifier,
-        db=PostgresDatabase(database_url, require_tls=False),
+        db=database,
         clock=FixedClock(NOW),
         voice=voice,
     )
     # Unexpected errors must still answer with a problem, so they are not re-raised.
-    return TestClient(app, raise_server_exceptions=False)
+    client = TestClient(app, raise_server_exceptions=False)
+    DATABASES[id(client)] = database
+    return client
+
+
+# The database of each client, so that a test that uses the client as a context manager
+# closes its connection with it instead of leaving it to the garbage collector: a suite
+# that runs fast enough would otherwise fill the connections of the local database.
+DATABASES: dict[int, PostgresDatabase] = {}
+
+
+def close_database(client: TestClient) -> None:
+    database = DATABASES.pop(id(client), None)
+    if database is not None and client.portal is not None:
+        client.portal.call(database.close)
 
 
 @pytest.fixture
@@ -237,6 +252,7 @@ def test_unexpected_error_is_a_problem_without_details() -> None:
 def game() -> Iterator[TestClient]:
     with app_with(lambda _token: public_jwk()) as client:
         yield client
+        close_database(client)
 
 
 def home(client: TestClient, auth: str | None) -> Any:
@@ -1245,6 +1261,7 @@ HELLO = Turn(Emotion.HAPPY, Animation.HAPPY, "¡Hola! ¿Me has traído tortilla?
 def chat() -> Iterator[TestClient]:
     with app_with(lambda _token: public_jwk(), voice=FakePetVoice(HELLO)) as client:
         yield client
+        close_database(client)
 
 
 def talk(client: TestClient, auth: str | None, pet_id: object, body: object) -> Any:
