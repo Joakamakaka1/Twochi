@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { ACTIVITIES, FOODS, phrases } from "../../shared";
 import type { CareAction, CareActionResult, Mood, Need, Pet } from "../../shared";
-import { BUBBLE_MS, bubbleSituation, chooseBubble, heard, sameOutcome, tickled } from "./bubble";
+import { BUBBLE_MS, bubbleSituation, chooseBubble, heard, hintedNeed, sameOutcome, tickled } from "./bubble";
 import type { BubbleState, LastOutcome } from "./bubble";
 import { NEEDS, needBars } from "./needBars";
 import type { Discovered } from "./tray";
@@ -161,9 +161,9 @@ describe("a soft request when nothing is under 30", () => {
     expect(within(saidOver(needing("hunger", 45, "happy"), null), phrases.moods.happy)).toBe(true);
   });
 
-  it("does not ask at 60 or more", () => {
-    expect(within(saidOver(needing("hunger", 60), null), phrases.moods.normal)).toBe(true);
-    expect([...saidOver(needing("hunger", 59), null)].some((phrase) => phrases.soft.hunger.includes(phrase))).toBe(true);
+  it("does not ask at 70 or more, the line of a happy pet (TWO-128)", () => {
+    expect(within(saidOver(needing("hunger", 70), null), phrases.moods.normal)).toBe(true);
+    expect([...saidOver(needing("hunger", 69), null)].some((phrase) => phrases.soft.hunger.includes(phrase))).toBe(true);
   });
 
   it("is the same situation as the mood, so a screen reader is not told each time it changes", () => {
@@ -294,5 +294,165 @@ describe("no more mimos once the pettings of the hour are spent", () => {
   it("has phrases for it", () => {
     expect(phrases.asks.loved.length).toBeGreaterThanOrEqual(6);
     expect(phrases.sick.loved.length).toBeGreaterThanOrEqual(6);
+  });
+});
+
+// TWO-128: the bubble leads to a healthy pet.
+describe("what it lacks comes first (round 0, on opening Casa and after each care)", () => {
+  const needing = (need: Need, value: number, mood: Mood = "normal") => stateOf({ mood, needs: { [need]: value } });
+
+  it.each(NEEDS)("starts with a soft request of %s, whatever the luck", (need) => {
+    for (const luck of LUCKS) {
+      expect(phrases.soft[need]).toContain(chooseBubble(needing(need, 45), null, () => luck));
+    }
+  });
+
+  it("asks for the lowest of what it lacks, a sad pet too", () => {
+    const state = stateOf({ mood: "sad", needs: { hunger: 55, hygiene: 35, fun: 65 } });
+
+    for (const luck of LUCKS) expect(phrases.soft.hygiene).toContain(chooseBubble(state, null, () => luck));
+  });
+
+  it("comes before the bedtime phrases and the invitation to try something new", () => {
+    const late = { ...needing("fun", 50), now: at(23) };
+    const untried = { ...needing("fun", 50), pet: { ...needing("fun", 50).pet, discovered: {} } };
+
+    for (const luck of LUCKS) {
+      expect(phrases.soft.fun).toContain(chooseBubble(late, null, () => luck));
+      expect(phrases.soft.fun).toContain(chooseBubble(untried, null, () => luck));
+    }
+  });
+
+  it("is what is read once the care's own words are over", () => {
+    const fed = heard(null, "feed", result({ deltas: { hunger: 30 } }), NOON);
+    const state = { ...needing("hygiene", 40), now: NOON + BUBBLE_MS };
+
+    expect(phrases.soft.hygiene).toContain(chooseBubble(state, fed, FIRST));
+    expect(phrases.soft.hygiene).toContain(chooseBubble(state, fed, () => 0.999_999));
+  });
+
+  it("goes back to rotating its mood, its requests and the rest from the next round", () => {
+    const state = needing("hunger", 45);
+    const rested = new Set<string>();
+    for (const luck of LUCKS) {
+      for (let round = 1; round < 12; round += 1) rested.add(chooseBubble({ ...state, round }, null, () => luck));
+    }
+
+    expect(within(rested, phrases.moods.normal, phrases.soft.hunger)).toBe(true);
+    expect([...rested].some((phrase) => phrases.moods.normal.includes(phrase))).toBe(true);
+  });
+
+  it("does not ask while it is happy", () => {
+    for (const luck of LUCKS) {
+      expect(phrases.moods.happy).toContain(chooseBubble(needing("hunger", 45, "happy"), null, () => luck));
+    }
+  });
+
+  it("gives way to a request under 30, sleep, sickness and a failure", () => {
+    expect(chooseBubble(stateOf({ needs: { hunger: 20, fun: 45 } }), null, FIRST)).toBe(phrases.asks.hunger[0]);
+    expect(phrases.asleep.afternoon).toContain(chooseBubble(stateOf({ asleep: true, needs: { fun: 45 } }), null, FIRST));
+    expect(chooseBubble(stateOf({ mood: "sick", needs: { fun: 45 } }), null, FIRST)).toBe(phrases.sick.fun[0]);
+    expect(chooseBubble({ ...needing("fun", 45), careFailed: true }, null, FIRST)).toBe(phrases.careTrouble[0]);
+  });
+
+  it("asks for nothing that would be a mimo once the hour's pettings are spent", () => {
+    const state = stateOf({ now: NOON + BUBBLE_MS, needs: { affection: 45 } });
+
+    for (const luck of LUCKS) expect(phrases.moods.normal).toContain(chooseBubble(state, capped(), () => luck));
+  });
+});
+
+describe("the soft request goes up to 70, the line of a happy pet", () => {
+  it("asks from 69, not from 70", () => {
+    const hungry = (value: number) => stateOf({ needs: { hunger: value } });
+
+    expect(phrases.soft.hunger).toContain(chooseBubble(hungry(69), null, FIRST));
+    expect(phrases.moods.normal).toContain(chooseBubble(hungry(70), null, FIRST));
+  });
+
+  it("remembers the hour's limit from a petting that raised nothing with the affection under 70", () => {
+    const lacking = stateOf({ now: NOON + BUBBLE_MS, needs: { affection: 10 } });
+
+    expect(within(saidOver(lacking, heard(null, "pet", spentPetting(65), NOON)), phrases.asks.loved)).toBe(true);
+    expect(within(saidOver(lacking, heard(null, "pet", spentPetting(70), NOON)), phrases.asks.affection)).toBe(true);
+  });
+});
+
+describe("the fun comes before the bed when it can still play", () => {
+  it("asks to play, not to sleep, with the energy under 30 but at 15 or more", () => {
+    expect(chooseBubble(stateOf({ needs: { energy: 20, fun: 15 } }), null, FIRST)).toBe(phrases.asks.fun[0]);
+    expect(chooseBubble(stateOf({ needs: { energy: 15, fun: 15 } }), null, FIRST)).toBe(phrases.asks.fun[0]);
+    expect(bubbleSituation(stateOf({ needs: { energy: 20, fun: 15 } }), null)).toBe("asks:fun");
+  });
+
+  it("asks for the bed when it is too tired to play: under 15", () => {
+    expect(chooseBubble(stateOf({ needs: { energy: 14, fun: 15 } }), null, FIRST)).toBe(phrases.asks.energy[0]);
+    expect(chooseBubble(stateOf({ needs: { energy: 5, fun: 0 } }), null, FIRST)).toBe(phrases.asks.energy[0]);
+  });
+
+  it("asks for the bed when the fun does not ask", () => {
+    expect(chooseBubble(stateOf({ needs: { energy: 20, fun: 30 } }), null, FIRST)).toBe(phrases.asks.energy[0]);
+    expect(chooseBubble(stateOf({ needs: { energy: 20, fun: 45 } }), null, FIRST)).toBe(phrases.asks.energy[0]);
+  });
+
+  it("still asks for food, bath or mimos first, then to play, then the bed", () => {
+    const hungry = { hunger: 20, energy: 20, fun: 15 };
+
+    expect(chooseBubble(stateOf({ needs: hungry }), null, FIRST)).toBe(phrases.asks.hunger[0]);
+    expect(chooseBubble(stateOf({ needs: { ...hungry, hunger: 60 } }), null, FIRST)).toBe(phrases.asks.fun[0]);
+    expect(chooseBubble(stateOf({ needs: { ...hungry, hunger: 60, fun: 60 } }), null, FIRST)).toBe(
+      phrases.asks.energy[0],
+    );
+  });
+
+  it("leaves mimos aside to play when the hour's pettings are spent", () => {
+    const state = stateOf({ now: NOON + BUBBLE_MS, needs: { affection: 5, energy: 20, fun: 15 } });
+
+    expect(chooseBubble(state, capped(), FIRST)).toBe(phrases.asks.fun[0]);
+  });
+
+  it("hints at it when sick too", () => {
+    const sick = stateOf({ mood: "sick", needs: { energy: 20, fun: 15 } });
+
+    expect(chooseBubble(sick, null, FIRST)).toBe(phrases.sick.fun[0]);
+    expect(chooseBubble(stateOf({ mood: "sick", needs: { energy: 14, fun: 1 } }), null, FIRST)).toBe(
+      phrases.sick.energy[0],
+    );
+  });
+});
+
+describe("the highlighted ring is the need the bubble hints at", () => {
+  it("follows the bubble: food, then fun, then the bed", () => {
+    const needs = { hunger: 20, energy: 20, fun: 15 };
+
+    expect(hintedNeed(stateOf({ needs }), null)).toBe("hunger");
+    expect(hintedNeed(stateOf({ needs: { ...needs, hunger: 60 } }), null)).toBe("fun");
+    expect(hintedNeed(stateOf({ needs: { ...needs, hunger: 60, fun: 60 } }), null)).toBe("energy");
+  });
+
+  it("is the bed's ring, not fun's, when the fun is the lowest but it is too tired to play", () => {
+    expect(hintedNeed(stateOf({ needs: { energy: 10, fun: 5, hunger: 60 } }), null)).toBe("energy");
+  });
+
+  it("is none when nothing asks", () => {
+    expect(hintedNeed(stateOf({ needs: { hunger: 45 } }), null)).toBeNull();
+    expect(hintedNeed(stateOf({ mood: "sick", needs: { hunger: 45 } }), null)).toBeNull();
+  });
+
+  it("is the need a sick pet hints at when it asks", () => {
+    expect(hintedNeed(stateOf({ mood: "sick", needs: { hunger: 25, energy: 2, fun: 60 } }), null)).toBe("hunger");
+  });
+
+  it("is the affection while it asks for something it loves, the hour's pettings being spent", () => {
+    const state = stateOf({ now: NOON + BUBBLE_MS, needs: { affection: 10 } });
+
+    expect(hintedNeed(state, capped())).toBe("affection");
+    expect(hintedNeed(stateOf({ now: NOON + BUBBLE_MS, needs: { affection: 10, hunger: 25 } }), capped())).toBe(
+      "hunger",
+    );
+  });
+
+  it("is the one that asks most when asleep, which hints at nothing", () => {
+    expect(hintedNeed(stateOf({ asleep: true, needs: { hygiene: 10, fun: 25 } }), null)).toBe("hygiene");
   });
 });
