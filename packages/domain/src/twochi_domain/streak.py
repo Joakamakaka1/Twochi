@@ -20,11 +20,16 @@ class TodayState(StrEnum):
 class Streak:
     """How the couple's streak stands. `current` is the days in a row that both cared,
     ending yesterday or, once both have cared, today; `best` is the longest such run in
-    the whole history, never less than `current`; `today` says who still has to care."""
+    the whole history, never less than `current`; `today` says who still has to care;
+    `ended` is the length of the streak that broke yesterday, 0 when none did; `to_beat`
+    is the record the current streak has to pass: the longest of the streaks that ended
+    before it, 0 when there is none."""
 
     current: int
     best: int
     today: TodayState
+    ended: int
+    to_beat: int
 
 
 def local_day(instant: datetime, zone: tzinfo) -> date:
@@ -50,23 +55,51 @@ def couple_streak(
     streak, as it has not ended: it counts only once both have cared. There is no day
     of grace: a day already over on which either did not care ends it. Days after
     `today` are ignored.
+
+    `ended` is the streak that has just broken: the run that ended the day before
+    yesterday, when yesterday did not count. It does not wait for today, so it is the
+    same whether or not today counts yet.
+
+    `to_beat` is the longest streak among those that ended before the current one (all
+    of them when there is no current one). The current streak is not part of it, even
+    when it is already the longest, and it does not move when today starts to count.
     """
     both = {day for day in person & partner if day <= today}
-    day = today if today in both else today - timedelta(days=1)
-    current = 0
-    while day in both:
-        current += 1
-        day -= timedelta(days=1)
-    best = 0
+    yesterday = today - timedelta(days=1)
+    last = today if today in both else yesterday
+    current = _run_ending(both, last)
+    ended = 0 if yesterday in both else _run_ending(both, yesterday - timedelta(days=1))
+    # The day before the current run is not in `both`, or the run would be longer.
+    current_start = last - timedelta(days=current - 1)
+    earlier = {day for day in both if day < current_start}
+    return Streak(
+        current=current,
+        best=_longest_run(both),
+        today=_today_state(person, partner, today),
+        ended=ended,
+        to_beat=_longest_run(earlier),
+    )
+
+
+def _longest_run(days: AbstractSet[date]) -> int:
+    """The most days in a row in `days`; 0 when it is empty."""
+    longest = 0
     run = 0
     previous: date | None = None
-    for day in sorted(both):
+    for day in sorted(days):
         run = run + 1 if previous == day - timedelta(days=1) else 1
-        best = max(best, run)
+        longest = max(longest, run)
         previous = day
-    return Streak(
-        current=current, best=best, today=_today_state(person, partner, today)
-    )
+    return longest
+
+
+def _run_ending(days: AbstractSet[date], last: date) -> int:
+    """The days in a row in `days` that end on `last`; 0 when `last` is not in it."""
+    run = 0
+    while last in days:
+        run += 1
+        last -= timedelta(days=1)
+    return run
 
 
 def _today_state(
