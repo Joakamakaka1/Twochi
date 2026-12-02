@@ -287,7 +287,8 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        delete?: never;
+        /** Forget */
+        delete: operations["forget_api_memories__memory_id__delete"];
         options?: never;
         head?: never;
         /** Share Memory */
@@ -1533,6 +1534,52 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MemoriesOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    forget_api_memories__memory_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Twochi-Auth"?: string | null;
+            };
+            path: {
+                memory_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such memory of the caller's to forget: unknown, retired, told by their partner or of another couple. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        type: string;
+                        title: string;
+                        status: number;
+                        /** @enum {string} */
+                        code: "not_found";
+                    };
                 };
             };
             /** @description Validation Error */

@@ -490,7 +490,7 @@ UPDATABLE_COLUMNS = {
     "persona_traits": {"content", "is_active", "deleted_at"},
     "style_samples": {"deleted_at"},
     "conversations": {"last_message_at"},
-    "messages": {"status"},
+    "messages": {"status", "forgotten_at"},
     "feedback": {"verdict", "note", "updated_at"},
 }
 
@@ -1849,11 +1849,13 @@ async def test_a_replaced_memory_stays_shared_when_the_speaker_takes_it_back(
         "update app.memories set superseded_by = $2 where id = $1", memory, new
     )
 
-    changed = await as_authenticated(
-        couple.actor(couple.bruno).claims, SHARE, memory, "speaker"
-    )
+    # The memory is the speaker's and not forgotten, so the update reaches it, but no
+    # policy lets what is left of it stand: the database refuses.
+    with pytest.raises(Exception, match="row-level security"):
+        await as_authenticated(
+            couple.actor(couple.bruno).claims, SHARE, memory, "speaker"
+        )
 
-    assert changed == 0
     assert await visibility_in_db(couples, memory) == "couple"
 
 
@@ -1865,11 +1867,9 @@ async def test_a_replaced_memory_keeps_its_visibility(couples: Couples) -> None:
         "update app.memories set superseded_by = $2 where id = $1", old, new
     )
 
-    changed = await as_authenticated(
-        couple.actor(couple.bruno).claims, SHARE, old, "couple"
-    )
+    with pytest.raises(Exception, match="row-level security"):
+        await as_authenticated(couple.actor(couple.bruno).claims, SHARE, old, "couple")
 
-    assert changed == 0
     assert await visibility_in_db(couples, old) == "speaker"
 
 
@@ -2253,7 +2253,9 @@ async def test_a_forgotten_message_drops_the_summary_that_may_carry_it(
 ) -> None:
     couple = await couples.create()
     conversation, said, _ = await add_exchange(couples, couple)
-    other, _, _ = await add_exchange(couples, couple)
+    # A conversation of someone else's, which is none of this forgetting's business.
+    elsewhere = await couples.create()
+    other, _, _ = await add_exchange(couples, elsewhere)
     await with_summary(couples, conversation)
     await with_summary(couples, other)
 

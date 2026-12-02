@@ -26,7 +26,8 @@ async def record_turn(
 
     The summarizer answers with no transaction open. Two workers may fold the same
     messages at once: the second one's store finds the summary moved on and changes
-    nothing. A summary the code cannot use is never stored.
+    nothing. A summary the code cannot use is never stored, and neither is one of a
+    conversation where something was forgotten meanwhile: it could carry it.
     """
     actor = SystemActor("record_turn")
     async with db.transaction(actor) as tx:
@@ -58,4 +59,5 @@ async def record_turn(
             summary=reply.summary.strip(),
             through_message_id=folding[-1].id,
             after_message_id=state.through_message_id,
+            last_forgotten_at=state.last_forgotten_at,
         )

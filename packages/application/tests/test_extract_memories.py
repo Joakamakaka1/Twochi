@@ -1135,9 +1135,11 @@ async def forget_as_bruno(
 
 
 async def sources_of_kept(couples: Couples, chat: Talk) -> set[int]:
+    """The messages the conversation's memories that are still kept cite."""
     return {
         source
         for row in await kept(couples, chat.id)
+        if row["deleted_at"] is None
         for source in cast(list[int], row["source_message_ids"])
     }
 
@@ -1244,7 +1246,12 @@ async def test_a_re_extraction_does_not_recover_what_was_forgotten(
     assert "Mi perro se llama Rex" not in heard
     assert "Respuesta a: Mi perro se llama Rex" not in heard
     assert "Mañana tengo examen" in heard
-    contents = {text_at(row, "content") for row in await kept(couples, chat.id)}
+    # Besides the forgotten memory, which stays retired, only what is still told is new.
+    contents = {
+        text_at(row, "content")
+        for row in await kept(couples, chat.id)
+        if row["deleted_at"] is None
+    }
     assert contents == {
         "Bruno tiene un examen mañana.",
         "Bruno habló de Rex y de su examen.",

@@ -2,8 +2,9 @@
 keeps of what they told it, what their partner shared with the pet that represents
 them, and sharing a memory or taking it back.
 
-Only the person who told a memory decides who reads it. Forgetting one is a later
-ticket's (TWO-124) and goes in this module too.
+Only the person who told a memory decides who reads it and whether it is forgotten.
+Forgetting one retires it with what it came from and what cites it (ADR 0029); the
+worker deletes it for good thirty days later (`twochi_application.memories.sweep`).
 """
 
 from dataclasses import dataclass
@@ -17,6 +18,7 @@ from twochi_domain.memory import (
     Recollections,
     Visibility,
     may_change_visibility,
+    may_forget,
     recollections_of,
 )
 
@@ -33,6 +35,14 @@ class ChangeMemoryVisibility:
     actor: UserActor
     memory_id: MemoryId
     visibility: Visibility
+
+
+@dataclass(frozen=True, slots=True)
+class ForgetMemory:
+    """Ask the pet to forget a memory the actor told."""
+
+    actor: UserActor
+    memory_id: MemoryId
 
 
 async def list_recollections(actor: UserActor, *, db: Database) -> Recollections:
@@ -73,3 +83,21 @@ async def change_memory_visibility(
     if changed is None:
         raise MemoryNotFoundError
     return changed
+
+
+async def forget_memory(cmd: ForgetMemory, *, db: Database) -> None:
+    """Forget the memory: it is retired, the messages it came from are marked forgotten
+    (they stay in the history of whoever wrote them, and nothing else reads them), the
+    memories that cite those messages are retired with it and the rolling summary of the
+    conversation is dropped, so that it is rebuilt from what is left. One transaction.
+
+    Only who told a memory, while it is active, may forget it: any other case is
+    MemoryNotFoundError, as if it did not exist, and nothing changes. The database says
+    the same through its policies; this is the rule they must also meet.
+    """
+    async with db.transaction(cmd.actor) as tx:
+        memory = await tx.recollections.get(cmd.memory_id)
+        if memory is None or not may_forget(memory, cmd.actor.user_id):
+            raise MemoryNotFoundError
+        if not await tx.recollections.forget(cmd.memory_id, cmd.actor.user_id):
+            raise MemoryNotFoundError

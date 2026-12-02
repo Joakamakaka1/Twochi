@@ -49,6 +49,7 @@ from twochi_domain.memory import (
     first_message_within,
     keep_candidates,
     nearest,
+    purge_cutoff,
     settle,
     usable_episode,
 )
@@ -73,16 +74,23 @@ async def sweep(
     extraction of one already done does nothing. One that failed three sweeps is left
     alone, and the ones that failed before wait behind those that never did, so none
     starves the newer.
+
+    The same sweep deletes for good the memories a person forgot more than thirty days
+    ago (ADR 0029), after it has enqueued: a purge that fails does not hold the
+    extractions back.
     """
+    now = clock.now()
     async with db.transaction(SystemActor("sweep")) as tx:
         due = await tx.memories.due(
-            idle_before=clock.now() - CONVERSATION_IDLE,
+            idle_before=now - CONVERSATION_IDLE,
             limit=limit,
             max_failures=MAX_EXTRACTION_FAILURES,
         )
     for conversation in due:
         await queue.enqueue(ExtractMemories(conversation))
-    _log.info("memory sweep: conversations=%d", len(due))
+    async with db.transaction(SystemActor("sweep")) as tx:
+        purged = await tx.memories.purge(forgotten_before=purge_cutoff(now))
+    _log.info("memory sweep: conversations=%d purged=%d", len(due), purged)
     return len(due)
 
 
@@ -100,7 +108,9 @@ async def extract_memories(
     exist, is a mirror's, is still open or was already extracted. The models answer with
     no transaction open. If the conversation moved on meanwhile, nothing is written and
     the sweep takes it again. A memory is born private to the person who talked, and
-    the model sees only the memories that person may read.
+    the model sees only the memories that person may read. A message the person
+    forgets while the models work is in no memory: the conversation is then no longer
+    as it was read, and the sweep takes it again without the message.
     """
     now = clock.now()
     async with db.transaction(_ACTOR) as tx:
@@ -301,6 +311,7 @@ async def _store(
                 pet_id=talk.pet_id,
                 speaker=talk.speaker,
                 last_message_at=talk.last_message_at,
+                last_forgotten_at=talk.last_forgotten_at,
                 memories=tuple(additions),
                 deletions=tuple(deletions),
                 embedding_model=embedding_model,

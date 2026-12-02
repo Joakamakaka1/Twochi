@@ -10,6 +10,7 @@ from twochi_data.sql import (
     Connection,
     Row,
     bool_at,
+    int_at,
     moment_at,
     optional_moment_at,
     text_at,
@@ -48,6 +49,52 @@ where id = $1 and speaker_user_id = $2
 returning {_COLUMNS}
 """  # noqa: S608 - fixed column list
 
+# Forgetting is one transaction, in this order. The conversation is locked first, as the
+# extraction does, so that a memory the extraction stores meanwhile is seen by the sweep
+# below (or the extraction sees the message forgotten). `$1` is the memory and `$2` the
+# speaker; every statement runs as the person under RLS, so it reaches only what is
+# theirs.
+_SOURCES = """
+select source_conversation_id, source_message_ids
+from app.memories
+where id = $1 and speaker_user_id = $2 and deleted_at is null
+"""
+
+_LOCK_CONVERSATION = """
+select id from app.conversations where id = $1 for update
+"""
+
+# What the memory came from, with the pet's answer to each of those messages and the
+# message each pet's answer replies to: a sentence the person said may be in the answer
+# and the other way round.
+_FORGOTTEN_MESSAGES = """
+select m.id
+from app.messages m
+where m.user_id = $2
+  and (m.id = any($1::bigint[])
+       or m.reply_to = any($1::bigint[])
+       or m.id in (select reply_to from app.messages
+                   where id = any($1::bigint[]) and reply_to is not null))
+"""
+
+# The memory itself and every other one of the person that cites one of those messages,
+# replaced or not: what was forgotten is in none of them. A shared one goes private in
+# the same statement (the table says a forgotten memory is private), so the partner
+# reads none of them.
+_RETIRE_MEMORIES = """
+update app.memories
+set deleted_at = now(), visibility = 'speaker'
+where speaker_user_id = $2 and deleted_at is null
+  and (id = $1 or source_message_ids && $3::bigint[])
+"""
+
+# The trigger of the table drops the summary of each conversation and marks it.
+_MARK_FORGOTTEN = """
+update app.messages
+set forgotten_at = now()
+where id = any($1::bigint[]) and forgotten_at is null
+"""
+
 
 class PostgresRecollectionRepository:
     """Memories as the transaction's actor may read and share them under RLS."""
@@ -76,6 +123,27 @@ class PostgresRecollectionRepository:
             _SET_VISIBILITY, memory_id, speaker, visibility.value
         )
         return _to_memory(rows[0]) if rows else None
+
+    async def forget(self, memory_id: MemoryId, speaker: UserId) -> bool:
+        """Forget a memory `speaker` told, with the messages it came from and every
+        memory of theirs that cites them; False, and nothing changed, if there is none.
+        The caller's transaction makes it all or nothing."""
+        found = await self._connection.fetch(_SOURCES, memory_id, speaker)
+        if not found:
+            return False
+        conversation = found[0]["source_conversation_id"]
+        if conversation is not None:
+            await self._connection.fetch(_LOCK_CONVERSATION, conversation)
+        sources = [int(source) for source in found[0]["source_message_ids"]]
+        messages = await self._connection.fetch(_FORGOTTEN_MESSAGES, sources, speaker)
+        ids = [int_at(row, "id") for row in messages]
+        retired = await self._connection.execute(
+            _RETIRE_MEMORIES, memory_id, speaker, ids
+        )
+        if retired == "UPDATE 0":
+            return False
+        await self._connection.execute(_MARK_FORGOTTEN, ids)
+        return True
 
 
 def _to_memory(row: Row) -> KeptMemory:

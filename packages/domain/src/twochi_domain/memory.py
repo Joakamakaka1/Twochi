@@ -38,6 +38,9 @@ EXTRACTION_TRANSCRIPT_LIMIT = 20_000
 # an id of 19 digits, the largest there is, and the line break. A test in `twochi_agent`
 # renders the real line and keeps this from falling behind the prompt's format.
 EXTRACTION_LINE_OVERHEAD = 64
+# How long a memory the person forgot is kept, retired and unread, before the
+# worker deletes it for good.
+FORGET_GRACE = timedelta(days=30)
 
 
 class MemoryKind(StrEnum):
@@ -297,3 +300,15 @@ def may_change_visibility(memory: KeptMemory, person: UserId) -> bool:
     """Whether `person` may share the memory or stop sharing it: only who told it, and
     only while it is active."""
     return memory.speaker == person and not memory.retired
+
+
+def may_forget(memory: KeptMemory, person: UserId) -> bool:
+    """Whether `person` may forget the memory: only who told it, and only while it is
+    active. The partner who reads a memory shared with them did not tell it."""
+    return memory.speaker == person and not memory.retired
+
+
+def purge_cutoff(now: datetime) -> datetime:
+    """The moment before which a forgotten memory is deleted for good: only those
+    forgotten more than `FORGET_GRACE` ago."""
+    return now - FORGET_GRACE

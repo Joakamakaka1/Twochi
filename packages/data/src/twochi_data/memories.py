@@ -24,6 +24,7 @@ from twochi_data.sql import (
     bool_at,
     int_at,
     moment_at,
+    optional_moment_at,
     text_at,
     uuid_at,
 )
@@ -67,6 +68,7 @@ _SPEAKER = "select set_config('twochi.speaker', $1, true)"
 
 _TALK = """
 select c.id, c.couple_id, c.pet_id, c.mode, c.user_id, c.last_message_at,
+       c.last_forgotten_at,
        c.memory_extracted_at is not null as extracted,
        speaker.display_name as speaker_name,
        pet.represents_user_id as partner_id,
@@ -115,10 +117,12 @@ order by created_at, id
 """
 
 # The conversation is read locked and written only if it is as the extraction read it
-# and still unmarked: a person who spoke again meanwhile, or another worker that
-# finished first, leaves nothing to write.
+# and still unmarked: a person who spoke again meanwhile, a message they forgot, or
+# another worker that finished first, leaves nothing to write. The forgetting locks the
+# conversation first as well, so a memory cannot slip in between its marks and its sweep
+# of the memories that cite them.
 _LOCK = """
-select last_message_at, memory_extracted_at
+select last_message_at, last_forgotten_at, memory_extracted_at
 from app.conversations
 where id = $1
 for update
@@ -150,6 +154,14 @@ update app.memories
 set deleted_at = $2
 where id = $1 and pet_id = $3 and speaker_user_id = $4
   and superseded_by is null and deleted_at is null
+"""
+
+# Only those forgotten by a person, and nothing else: the policy of the role says the
+# same. The memories a forgotten one replaced go with it (their foreign key cascades).
+_PURGE = """
+delete from app.memories
+where deleted_at is not null and deleted_at < $1
+returning id
 """
 
 _MARK = """
@@ -198,6 +210,7 @@ class PostgresMemoryRepository:
             partner_name=text_at(row, "partner_name"),
             timezone=text_at(row, "timezone"),
             last_message_at=moment_at(row, "last_message_at"),
+            last_forgotten_at=optional_moment_at(row, "last_forgotten_at"),
             extracted=bool_at(row, "extracted"),
             messages=tuple(_message(message) for message in messages),
         )
@@ -233,6 +246,8 @@ class PostgresMemoryRepository:
         if (
             locked[0]["memory_extracted_at"] is not None
             or moment_at(locked[0], "last_message_at") != write.last_message_at
+            or optional_moment_at(locked[0], "last_forgotten_at")
+            != write.last_forgotten_at
         ):
             return False
         for memory in write.memories:
@@ -245,6 +260,12 @@ class PostgresMemoryRepository:
             _MARK, write.conversation_id, write.at, write.extraction_version
         )
         return True
+
+    async def purge(self, *, forgotten_before: datetime) -> int:
+        """Delete for good what was forgotten before `forgotten_before`; how many
+        memories went, counting the ones they replaced."""
+        rows = await self._connection.fetch(_PURGE, forgotten_before)
+        return len(rows)
 
     async def _insert(self, write: MemoryWrite, memory: NewMemory) -> None:
         candidate = memory.candidate

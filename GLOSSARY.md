@@ -172,6 +172,9 @@ La memoria que resume en dos a cuatro frases de qué se habló en una conversaci
 **Recuerdos** (la pantalla, `Recollections`):
 La pantalla donde cada persona ve las memorias que la mascota que cuida guarda de lo que le contó, para compartirlas u olvidarlas, y en solo lectura lo que su pareja compartió con su propia mascota.
 
+**Olvidar** (`forget`):
+Que la persona le pida a la mascota que deje de saber una memoria que ella contó («Olvida esto» en Recuerdos). La memoria se retira y deja de leerla también la pareja si la había compartido; con ella se retiran los mensajes de los que salió (`forgotten_at`), las demás memorias que los citan y el resumen de esa conversación. Los mensajes siguen en el historial de quien los escribió. A los 30 días el barrido borra la memoria de verdad (**purga**). Solo lo decide quien la contó.
+
 **Visibilidad** (`visibility`):
 Quién puede ver una memoria: solo quien la contó (`speaker`) o los dos (`couple`). Pasar una memoria de `speaker` a `couple` es **compartirla**, y volver, **dejar de compartirla**: solo lo decide quien la contó.
 

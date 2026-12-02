@@ -246,7 +246,9 @@ async def test_the_memories_that_cite_a_forgotten_message_go_with_it(
     assert not await deleted(couples, unrelated)
     assert not await deleted(couples, elsewhere)
     kept = {m.id for m in (await list_recollections(bruno, db=db)).mine}
-    assert kept == {unrelated, elsewhere}
+    # (The memory that replaced the sibling is a fixture's, and is not about it.)
+    assert {unrelated, elsewhere} <= kept
+    assert kept.isdisjoint({forgotten_one, sibling, shared_sibling, episode})
     # What the sibling cited besides is not what was forgotten.
     assert await forgotten(couples, [chat.said[1]]) == [False]
     assert await forgotten(couples, [chat.said[0]]) == [True]
