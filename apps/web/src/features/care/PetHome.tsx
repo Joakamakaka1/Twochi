@@ -4,7 +4,7 @@ import type { MouseEvent, ReactNode } from "react";
 
 import { texts } from "../../shared";
 import type { CareAction, CareActionResult, Home, Turn } from "../../shared";
-import { bubbleKey, bubbleSituation, celebrating, chooseBubble } from "./bubble";
+import { bubbleKey, bubbleSituation, celebrating, chooseBubble, hintedNeed } from "./bubble";
 import { CareDeltas } from "./CareDeltas";
 import type { CareFeedback } from "./CareDeltas";
 import { Celebration } from "./Celebration";
@@ -133,7 +133,7 @@ export function PetHome({
         </div>
       </header>
 
-      <NeedRings bars={bars} />
+      <NeedRings bars={bars} hinted={hintedNeed(bubbleState, last)} />
 
       <div className={styles.stage} data-chat={chat !== undefined || undefined}>
         {/* Keyed by the picture, so a new room or the light going off fades in. */}

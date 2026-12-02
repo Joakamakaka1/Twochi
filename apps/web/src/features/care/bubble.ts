@@ -10,9 +10,18 @@ export const BUBBLE_MS = 4000;
 
 // Under this a need is lacking enough for a soft request, and the affection low enough for
 // a petting that raised nothing to be remembered as the hour's limit (above it, nobody asks
-// for mimos anyway). The API gives no such value: it is a hint on screen, as the 30 of the
-// rings (needBars.ts).
-const SOFT_ASK_BELOW = 60;
+// for mimos anyway). It is the line of a happy pet, so a pet that is not happy always has
+// something to ask for. The API gives no such value: it is a hint on screen, as the 30 of
+// the rings (needBars.ts).
+const SOFT_ASK_BELOW = 70;
+
+// The 30 of the rings (needBars.ts): asleep and sick, with every need from here up it is
+// well enough to say it feels better.
+const WELL_FROM = 30;
+
+// From this energy up a pet can still play: a play leaves it at 10 or more, so the engine
+// does not refuse it (a hint on screen, not the engine's rule).
+const PLAY_FROM_ENERGY = 15;
 
 /**
  * How long the hour's limit is taken to last after a petting that raised nothing. The
@@ -37,16 +46,18 @@ export interface BubbleState {
 }
 
 /**
- * Whether this is the couple's first visit (GLOSSARY.md, «Primera visita»): no taste
- * discovered, never a streak (best 0) and nobody has cared today, which is all `GET /home`
- * says of it: a petting or a bath leaves no taste and no streak, but it moves `today`.
- * Right after a care Casa also stops introducing without waiting for that read (`givenCare`).
+ * Whether this is the person's first visit (GLOSSARY.md, «Primera visita»): no taste
+ * discovered, never a streak (best 0) and they have not cared today, whether or not the
+ * partner has (`both_missing` or `you_missing`), which is all `GET /home` says of it: a
+ * petting or a bath leaves no taste and no streak, but it moves `today`. Right after a care
+ * Casa also stops introducing without waiting for that read (`givenCare`).
  */
 export function isFirstVisit(
   pet: Pick<NonNullable<Home["pet"]>, "discovered">,
   streak: Pick<Home["streak"], "best" | "today">,
 ): boolean {
-  return Object.keys(pet.discovered).length === 0 && streak.best === 0 && streak.today === "both_missing";
+  const notCaredYet = streak.today === "both_missing" || streak.today === "you_missing";
+  return Object.keys(pet.discovered).length === 0 && streak.best === 0 && notCaredYet;
 }
 
 /** Whether a care has been given by now: the engine applied this one, or one was before. */
@@ -174,6 +185,11 @@ function gcd(a: number, b: number): number {
   return b === 0 ? a : gcd(b, a % b);
 }
 
+// The phrase of `list` for this `round`, in the list's order, starting over at its end.
+function inOrder<T>(list: readonly [T, ...T[]], round: number): T {
+  return list[round % list.length] ?? list[0];
+}
+
 // The phrase of `list` for this `round` of the bubble at rest. The luck (in [0, 1), as
 // Math.random) sets where it starts and how many it skips each round, a step that is
 // coprime with the list so every phrase comes up, and never the one just said.
@@ -212,14 +228,18 @@ function givable(bars: readonly NeedBar[], spent: boolean): readonly NeedBar[] {
  * The need the bubble hints at for `need`: the same, except fun when the energy asks for
  * rest too (playing costs energy, and a pet with none cannot play: the engine refuses, so
  * sleeping is what lets it play again), and the bed goes last: when it would be sleep and
- * hunger, hygiene or affection ask too, the one it lacks most comes first.
+ * hunger, hygiene or affection ask too, the one it lacks most comes first; then fun, if
+ * it asks and the energy still lets it play; then the bed.
  */
 function hintFor(need: Need, bars: readonly NeedBar[], spent: boolean): Need {
   const tired = bars.some((bar) => bar.need === "energy" && bar.asks);
   const hinted = need === "fun" && tired ? "energy" : need;
   if (hinted !== "energy") return hinted;
-  const first = mostUrgent(givable(bars, spent).filter((bar) => bar.need !== "energy" && bar.need !== "fun"));
-  return first ?? hinted;
+  const open = givable(bars, spent);
+  const first = mostUrgent(open.filter((bar) => bar.need !== "energy" && bar.need !== "fun"));
+  if (first !== null) return first;
+  const canPlay = bars.some((bar) => bar.need === "energy" && bar.value >= PLAY_FROM_ENERGY);
+  return canPlay && open.some((bar) => bar.need === "fun" && bar.asks) ? "fun" : hinted;
 }
 
 // What it asks for awake: the most urgent need under 30 it can be given something for,
@@ -238,7 +258,7 @@ function sickHint(bars: readonly NeedBar[], spent: boolean): Hint {
   return hintFor(lowest, bars, spent);
 }
 
-// The need it is softly lacking, when nothing asks and it is not happy: the lowest under 60.
+// The need it is softly lacking, when nothing asks and it is not happy: the lowest under 70.
 function softNeed(state: BubbleState, spent: boolean): Need | null {
   if (state.pet.mood === "happy") return null;
   const open = givable(state.bars, spent);
@@ -247,7 +267,7 @@ function softNeed(state: BubbleState, spent: boolean): Need | null {
   return value < SOFT_ASK_BELOW ? lowest : null;
 }
 
-// Whether the pet still lacks affection: it is under the 60 of the soft request, as the
+// Whether the pet still lacks affection: it is under the 70 of the soft request, as the
 // hour's limit is remembered from there. A petting that raised nothing then is «later»,
 // not «enough», even when the ring does not ask yet (30 and up).
 function lacksAffection({ bars }: BubbleState): boolean {
@@ -292,10 +312,13 @@ function outcomePhrase(outcome: LastOutcome, state: BubbleState, random: () => n
   return pick(phrases.applied[action], random);
 }
 
-// Nothing urgent: its mood, and sometimes, when it fits, a soft request, a suggestion to
-// go to bed or an invitation to try something new among the phrases.
+// Nothing urgent: when it is not happy, the first phrase (round 0: on opening Casa and after
+// each care) is the soft request for what it lacks most; from there its mood, and sometimes,
+// when it fits, a soft request, a suggestion to go to bed or an invitation to try something
+// new among the phrases.
 function moodPhrase(mood: Exclude<Mood, "sick">, state: BubbleState, spent: boolean, luck: number): string {
   const soft = softNeed(state, spent);
+  if (soft !== null && state.round === 0) return rotated(phrases.soft[soft], 0, luck);
   const pool = [
     ...phrases.moods[mood],
     ...(soft === null ? [] : phrases.soft[soft]),
@@ -305,23 +328,51 @@ function moodPhrase(mood: Exclude<Mood, "sick">, state: BubbleState, spent: bool
   return rotated(pool, state.round, luck);
 }
 
+// Whether every need is well enough for a sick pet to feel better asleep.
+function feelsBetter(bars: readonly NeedBar[]): boolean {
+  return bars.every((bar) => bar.value >= WELL_FROM);
+}
+
+// What it says asleep: the time of day's dreams; with malestar, whether it already feels better.
+function asleepPhrases(state: BubbleState): readonly [string, ...string[]] {
+  if (state.pet.mood !== "sick") return phrases.asleep[dayPart(state.now)];
+  return feelsBetter(state.bars) ? phrases.asleepSick.better : phrases.asleepSick.unwell;
+}
+
 function statePhrase(state: BubbleState, spent: boolean, luck: number): string {
   const { pet, bars } = state;
-  if (pet.asleep) return rotated(phrases.asleep[dayPart(state.now)], state.round, luck);
+  if (pet.asleep) return rotated(asleepPhrases(state), state.round, luck);
   if (pet.mood === "sick") return rotated(phrases.sick[sickHint(bars, spent)], state.round, luck);
   const asked = askedHint(bars, spent);
   if (asked !== null) return rotated(phrases.asks[asked], state.round, luck);
-  if (state.firstVisit === true) return rotated(phrases.intro, state.round, luck);
+  if (state.firstVisit === true) return inOrder(phrases.intro, state.round);
   return moodPhrase(pet.mood, state, spent, luck);
+}
+
+/**
+ * The need Casa highlights on its rings (and reads out as «la que más pide»): the one the
+ * bubble hints at, so the ring and the words agree, whenever that need asks (is under 30);
+ * otherwise the one that asks most, or none.
+ */
+export function hintedNeed(state: BubbleState, last: LastOutcome | null): Need | null {
+  const { pet, bars } = state;
+  if (!pet.asleep) {
+    const spent = pettingsSpent(last, state.now);
+    const hint = pet.mood === "sick" ? sickHint(bars, spent) : askedHint(bars, spent);
+    if (hint !== null && hint !== "loved" && bars.some((bar) => bar.need === hint && bar.asks)) return hint;
+  }
+  return mostUrgent(bars);
 }
 
 /**
  * What the pet says (GLOSSARY.md, «Bocadillo»), in order: something neutral while a care
  * action has failed (unless it sleeps), the last outcome (tickles included) for a few
- * seconds, asleep, sick with a hint of what it lacks most, the most urgent request under
- * 30 (the bed last, and no mimos once the hour's pettings are spent), on the first visit
- * an introduction of the house, and its mood, with a soft request among its phrases. `random` picks among the phrases of that situation;
- * at rest, the state's `round` moves it on to another one.
+ * seconds, asleep (with its own words when it has malestar), sick with a hint of what it
+ * lacks most, the most urgent request under 30 (the bed last but after fun, and no mimos
+ * once the hour's pettings are spent), on the first visit an introduction of the house, in
+ * order, and its mood, with a soft request first when it is not happy and among its phrases
+ * afterwards. `random` picks among the phrases of that situation; at rest, the state's
+ * `round` moves it on to another one.
  */
 export function chooseBubble(state: BubbleState, last: LastOutcome | null, random: () => number): string {
   if (state.careFailed && !state.pet.asleep) return rotated(phrases.careTrouble, state.round, random());
@@ -341,7 +392,7 @@ export function bubbleSituation(state: BubbleState, last: LastOutcome | null): s
   if (state.careFailed && !pet.asleep) return "failure";
   const outcome = currentOutcome(last, state.now);
   if (outcome !== null) return `outcome:${String(outcome.at)}`;
-  if (pet.asleep) return "asleep";
+  if (pet.asleep) return pet.mood === "sick" ? `asleep:${feelsBetter(bars) ? "better" : "unwell"}` : "asleep";
   const spent = pettingsSpent(last, state.now);
   if (pet.mood === "sick") return `sick:${sickHint(bars, spent)}`;
   const asked = askedHint(bars, spent);

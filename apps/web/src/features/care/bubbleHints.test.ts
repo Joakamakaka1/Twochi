@@ -101,7 +101,7 @@ describe("what is urgent comes before the bed", () => {
   });
 
   it("goes back to the bed once what was urgent is no longer under 30", () => {
-    const fed = stateOf({ needs: { hunger: 60, energy: 20, fun: 15 } });
+    const fed = stateOf({ needs: { hunger: 60, energy: 20, fun: 45 } });
 
     expect(chooseBubble(fed, null, FIRST)).toBe(phrases.asks.energy[0]);
     expect(chooseBubble(stateOf({ needs: { hunger: 30, energy: 20 } }), null, FIRST)).toBe(phrases.asks.energy[0]);
@@ -109,7 +109,7 @@ describe("what is urgent comes before the bed", () => {
 
   it("still asks for the bed when it is all that is under 30", () => {
     expect(chooseBubble(stateOf({ needs: { energy: 20 } }), null, FIRST)).toBe(phrases.asks.energy[0]);
-    expect(chooseBubble(stateOf({ needs: { energy: 20, fun: 10 } }), null, FIRST)).toBe(phrases.asks.energy[0]);
+    expect(chooseBubble(stateOf({ needs: { energy: 14, fun: 10 } }), null, FIRST)).toBe(phrases.asks.energy[0]);
   });
 
   it("keeps asking for the most urgent when the bed is not the hint", () => {

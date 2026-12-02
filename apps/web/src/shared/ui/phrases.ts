@@ -177,9 +177,30 @@ export const phrases = {
       "Zzz… a gusto… zzz…",
     ],
   } satisfies ByDayPart<Resting>,
-  // The couple's first visit, before any care: it presents the house in its own voice, what
-  // is done in each room, what «sin probar» is and what the streak is. It never says what it
-  // likes (ADR 0015).
+  // Asleep and with malestar (sick): it does not dream of snacks. Once every need is 30 or
+  // more it says it feels better and that waking it up will be a celebration (waking it
+  // heals it); otherwise it says it is not well yet.
+  asleepSick: {
+    better: [
+      "Zzz… ya me encuentro mejor… despiértame y lo celebramos.",
+      "Mmm… zzz… creo que ya estoy bien… despiértame y lo celebramos.",
+      "Zzz… ya se me pasó… cuando despierte lo celebramos.",
+      "Zzz… mmm… me noto mucho mejor… zzz…",
+      "Zzz… dormir me ha sentado de maravilla… despiértame, anda.",
+      "Mmm… zzz… ya casi me siento otra vez yo… zzz…",
+    ],
+    unwell: [
+      "Zzz… mmm… no me encuentro bien…",
+      "Zzz… ay… me duele todo un poquito… zzz…",
+      "Mmm… zzz… necesito descansar para ponerme bien…",
+      "Zzz… no me encuentro nada bien… zzz…",
+      "Zzz… mmm… quédate cerquita, que no me siento bien…",
+      "Mmm… zzz… dormir me ayudará a ponerme mejor…",
+    ],
+  } satisfies Record<"better" | "unwell", Resting>,
+  // The first visit of each person, before any care of theirs: it presents the house in its
+  // own voice, what is done in each room, what «sin probar» is and what the streak is. It
+  // goes in this order, one phrase per round. It never says what it likes (ADR 0015).
   intro: [
     "¡Hola! Esta es mi casa. Fíjate en las habitaciones de abajo.",
     "En la cocina me das de comer, y en el salón, ¡a jugar!",
@@ -258,8 +279,9 @@ export const phrases = {
       "Me siento fatal… una sorpresa que me encante ayudaría.",
     ],
   } satisfies Record<string, Resting>,
-  // Nothing under 30 and not happy: a soft request for the need it lacks most, under 60.
-  // It does not light the ring (GLOSSARY.md, «Petición»): only the bubble says it.
+  // Nothing under 30 and not happy: a soft request for the need it lacks most, under 70, the
+  // line of a happy pet. It is the first phrase on opening Casa and after each care. It does
+  // not light the ring (GLOSSARY.md, «Petición»): only the bubble says it.
   soft: {
     hunger: [
       "Mmm… creo que un piquito no me vendría mal.",
