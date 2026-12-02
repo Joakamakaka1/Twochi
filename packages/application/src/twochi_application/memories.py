@@ -46,6 +46,7 @@ from twochi_domain.memory import (
     Subject,
     content_hash,
     conversation_closed,
+    first_message_within,
     keep_candidates,
     nearest,
     settle,
@@ -137,9 +138,18 @@ async def _extract(
     embedder: Embedder,
     now: datetime,
 ) -> bool:
+    # Only the end of a conversation too long for the prompt is read: the oldest
+    # messages go, whole, so that the answer fits the model's `max_tokens`.
+    first = first_message_within([m.text for m in talk.messages])
+    if first:
+        _log.info(
+            "extraction transcript cut: dropped=%d read=%d",
+            first,
+            len(talk.messages) - first,
+        )
     messages = [
         ExtractionMessage(m.id, m.role, m.text, m.created_at.astimezone(_zone(talk)))
-        for m in talk.messages
+        for m in talk.messages[first:]
     ]
     person = {m.id for m in messages if m.role is MessageRole.USER}
     pet = {m.id for m in messages if m.role is MessageRole.PET}

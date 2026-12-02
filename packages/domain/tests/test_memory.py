@@ -343,8 +343,8 @@ def test_a_transcript_of_exactly_the_limit_is_read_whole() -> None:
 def test_a_transcript_over_the_limit_loses_its_oldest_messages_only() -> None:
     texts = lines_of(400, 300, 300, 200)
 
-    assert first_message_within(texts, limit=800) == 2
-    assert first_message_within(texts, limit=799) == 3
+    assert first_message_within(texts, limit=800) == 1
+    assert first_message_within(texts, limit=799) == 2
 
 
 def test_the_oldest_message_goes_whole_and_is_never_cut_in_half() -> None:

@@ -12,6 +12,7 @@ from enum import StrEnum
 
 from twochi_domain.chat import CONVERSATION_IDLE
 from twochi_domain.ids import MemoryId
+from twochi_domain.persona import neutralize
 
 # One sentence of what a person told, and the summary of the episode (two to four).
 MEMORY_MAX_LENGTH = 500
@@ -26,6 +27,16 @@ IMPORTANCE_RANGE = (1, 10)
 # delivers up to three times within a minute or two, count as one.
 MAX_EXTRACTION_FAILURES = 3
 FAILURE_WINDOW = timedelta(minutes=10)
+# What of a conversation the extraction prompt may carry, in characters of its lines.
+# The extractor answers inside 8000 tokens, thinking included, and the model writes a
+# memory of about 110 tokens for every 300 characters or so of what a person told: 20000
+# characters (about 7000 tokens in) leave the answer well inside, and are some 130
+# messages, far more than a chat of twenty minutes. Estimated, not measured: the figures
+# the extraction logs tell if it must change.
+EXTRACTION_TRANSCRIPT_LIMIT = 20_000
+# What a line of the prompt adds to its text: `[id] date (weekday) hour Persona: `, the
+# longest of them, and the line break.
+EXTRACTION_LINE_OVERHEAD = 56
 
 
 class MemoryKind(StrEnum):
@@ -94,6 +105,24 @@ def conversation_closed(last_message_at: datetime, now: datetime) -> bool:
     """Whether a conversation has been left alone longer than the chat keeps it open:
     from then on it takes no more messages and its memories can be extracted."""
     return last_message_at < now - CONVERSATION_IDLE
+
+
+def first_message_within(
+    texts: Sequence[str], limit: int = EXTRACTION_TRANSCRIPT_LIMIT
+) -> int:
+    """Where the transcript the extraction reads starts: the index of the oldest message
+    of the longest end of `texts` (oldest first) whose lines weigh `limit` characters at
+    most, as the prompt writes them. The oldest messages go whole, never shortened; if
+    not even the newest fits, the index is past the end and nothing is read.
+    """
+    total = 0
+    start = len(texts)
+    while start > 0:
+        total += len(neutralize(texts[start - 1])) + EXTRACTION_LINE_OVERHEAD
+        if total > limit:
+            break
+        start -= 1
+    return start
 
 
 def _normalized(content: str) -> str:
