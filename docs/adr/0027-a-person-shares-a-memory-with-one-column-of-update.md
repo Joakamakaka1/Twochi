@@ -18,7 +18,7 @@ La API actúa con el token de la persona (ADR 0009), así que quien comparte es 
 - Compartir lo que ya está compartido (o dejar de compartir lo privado) no cambia nada y no falla.
 - La API responde 404 `not_found` a quien no puede cambiarla, sea porque no existe, está retirada, la contó su pareja o es de otra pareja: no distingue unos casos de otros. Una memoria `couple` de la pareja se ve, pero tampoco es de quien la lee para cambiarla.
 - El caso de uso aplica la misma regla en el dominio (`may_change_visibility`) antes de escribir, y la consulta repite la condición. La política es la red; el código dice lo mismo para dar su 404.
-- «Olvida esto» (`deleted_at`) y la purga a los 30 días son de TWO-124 ([ADR 0029](0029-forgetting-a-memory-its-messages-the-summary-and-the-purge-at-30-days.md)): añade su columna a este permiso con su propia política, `speaker_forget`.
+- «Olvida esto» (`deleted_at`) y la purga a los 30 días son de TWO-124 ([ADR 0030](0030-forgetting-a-memory-its-messages-the-summary-and-the-purge-at-30-days.md)): añade su columna a este permiso con su propia política, `speaker_forget`.
 
 ## Alternativas descartadas
 
@@ -30,5 +30,5 @@ La API actúa con el token de la persona (ADR 0009), así que quien comparte es 
 
 - Es un cambio de permisos de `authenticated` sobre contenido privado, zona delicada. Lo cubren los tests de `packages/data/tests/test_rls.py`: dos personas de la misma pareja, dos parejas, una memoria retirada o sustituida, cada columna por separado con su «permission denied», un valor de visibilidad fuera de `speaker` y `couple`, y un token sin segundo factor.
 - Cuando otra persona lee una memoria compartida, la lee como lo que su pareja comparte con su mascota, en solo lectura. Dejar de compartir hace que desaparezca de su lista en la siguiente lectura; lo que ya entró en un prompt o en un resumen no se recupera.
-- El worker no retira una memoria compartida: `worker_retire` sigue pidiendo `visibility = 'speaker'` (ADR 0026), y compartir es lo primero que la deja fuera. Si la persona corrige después algo que ya compartió, la extracción añade la memoria nueva, privada, y la compartida sigue activa y visible para su pareja hasta que la persona deje de compartirla o la olvide. No se filtra nada, pero tampoco se actualiza solo. Ampliar `worker_retire` a las memorias propias compartidas sería ampliar los permisos del worker: tampoco lo hizo TWO-124 (ADR 0029), que lo deja a mano de quien lo compartió.
+- El worker no retira una memoria compartida: `worker_retire` sigue pidiendo `visibility = 'speaker'` (ADR 0026), y compartir es lo primero que la deja fuera. Si la persona corrige después algo que ya compartió, la extracción añade la memoria nueva, privada, y la compartida sigue activa y visible para su pareja hasta que la persona deje de compartirla o la olvide. No se filtra nada, pero tampoco se actualiza solo. Ampliar `worker_retire` a las memorias propias compartidas sería ampliar los permisos del worker: tampoco lo hizo TWO-124 (ADR 0030), que lo deja a mano de quien lo compartió.
 - Si `app` se expone algún día en la Data API, esta decisión se revisa con la de 0009.

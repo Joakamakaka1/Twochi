@@ -1,4 +1,4 @@
-# 0029. Olvidar un recuerdo: la memoria, sus mensajes, el resumen y la purga a los 30 días
+# 0030. Olvidar un recuerdo: la memoria, sus mensajes, el resumen y la purga a los 30 días
 
 - Estado: aceptada
 - Fecha: 2026-12-02

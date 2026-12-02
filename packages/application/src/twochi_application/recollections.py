@@ -3,7 +3,7 @@ keeps of what they told it, what their partner shared with the pet that represen
 them, and sharing a memory or taking it back.
 
 Only the person who told a memory decides who reads it and whether it is forgotten.
-Forgetting one retires it with what it came from and what cites it (ADR 0029); the
+Forgetting one retires it with what it came from and what cites it (ADR 0030); the
 worker deletes it for good thirty days later (`twochi_application.memories.sweep`).
 """
 

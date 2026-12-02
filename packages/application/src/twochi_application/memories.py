@@ -76,7 +76,7 @@ async def sweep(
     starves the newer.
 
     The same sweep deletes for good the memories a person forgot more than thirty days
-    ago (ADR 0029), after it has enqueued: a purge that fails does not hold the
+    ago (ADR 0030), after it has enqueued: a purge that fails does not hold the
     extractions back.
     """
     now = clock.now()

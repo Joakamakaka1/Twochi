@@ -1,4 +1,4 @@
--- Forgetting a memory (spec TWO-60, ticket TWO-124; ADR 0029). The person who told a
+-- Forgetting a memory (spec TWO-60, ticket TWO-124; ADR 0030). The person who told a
 -- memory asks the pet to forget it: the memory is retired (`deleted_at`) and, with it, the
 -- messages it came from (`forgotten_at`), so that nothing reads them again; the worker
 -- deletes the memory for good thirty days later. The messages are never deleted: they
