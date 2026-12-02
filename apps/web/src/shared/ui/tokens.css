@@ -122,15 +122,24 @@
   --care-text: var(--text-md);
   --room-icon: var(--text-xl);
   --stack-gap: var(--space-3);
+  --name-size: var(--text-lg);
+  /* The name of what the tray offers: «Hamburguesa» has to fit its column on the narrowest phone. */
+  --item-text: var(--text-sm);
   /* How wide the words beside an icon may be: not at all keeps only the icon on screen, and
      the words stay for a screen reader. */
-  --chip-words: none;
   --talk-words: none;
   --talk-gap: var(--space-2);
   --talk-pad: var(--space-4);
   /* The chat button: under the pet, or small in the stage's corner where there is no room. */
   --talk-align: center;
   --talk-reserve: 1;
+  /* What the bubble takes over the stage, for three lines of its text: its offset from the top,
+     the lines, its padding and its tail. The pet stands below that line, or as high as the stage
+     allows when it is already there: its head is `--pet-head` of the stage's height from the top
+     (the scene's camera, scene/PetScene.tsx). A percentage, so it is read against the stage's
+     height wherever it is used as an offset from the top. */
+  --bubble-room: calc(var(--space-2) + 3 * var(--bubble-text) * var(--leading-tight) + var(--space-4));
+  --pet-head: 29%;
 }
 
 @media (max-height: 47.5rem) {
@@ -148,10 +157,22 @@
   }
 }
 
+/* A short phone, 320x568 and the like: everything gives a little, and the name, the pet's
+   stage and the room bar still fit between the two pinned bars. */
+@media (max-height: 36rem) {
+  :root {
+    --name-size: var(--text-md);
+    --ring-size: 2.25rem;
+    --bubble-text: var(--text-xs);
+    --room-icon: var(--text-md);
+    --stack-gap: var(--space-1);
+  }
+}
+
 @media (max-width: 24.5rem) {
   :root {
     --care-text: var(--text-sm);
-    --chip-words: 0;
+    --item-text: 0.8125rem;
   }
 }
 

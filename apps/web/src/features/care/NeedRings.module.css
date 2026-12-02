@@ -75,7 +75,7 @@
   white-space: nowrap;
 }
 
-/* «la pide»: the ring turns to the alert colour and says so. */
+/* «pide»: the ring turns to the alert colour and says so. */
 .need[data-asks] .ring {
   background: var(--color-alert-soft);
 }

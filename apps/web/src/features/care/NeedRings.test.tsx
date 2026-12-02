@@ -42,7 +42,16 @@ describe("NeedRings", () => {
     expect(html).not.toContain(texts.care.asksForMost);
   });
 
-  it("still marks «la pide» on every ring under 30", () => {
+  // TWO-131: the value is interpolated every second, and a screen reader reads what the meter holds.
+  it("gives each meter a whole number, not the interpolated fraction", () => {
+    const html = renderToStaticMarkup(<NeedRings bars={bars({ hunger: 79.74567851500001, fun: 12.2 })} hinted={null} />);
+
+    expect(html).toContain('value="80"');
+    expect(html).toContain('value="12"');
+    expect(html).not.toContain("79.7");
+  });
+
+  it("still marks «pide» on every ring under 30", () => {
     const html = renderToStaticMarkup(<NeedRings bars={asking} hinted="fun" />);
 
     expect(html.split(`>${texts.care.asksFor}<`)).toHaveLength(4);

@@ -80,7 +80,7 @@ export function PetHome({
   const [cared, setCared] = useState<CareFeedback | null>(null);
   const now = useNow(TICK_MS);
   const { attach, react, tickle, perform } = usePetStage(pet);
-  const { last, luck, round, firstVisit, saying, hear, hearTickle } = usePetBubble(pet, streak);
+  const { last, luck, round, firstVisit, saying, hear, hearTickle } = usePetBubble(pet, streak, now.getTime());
   // Each outcome the engine gives plays its reaction and takes the bubble for a while,
   // unless it adds nothing to a giggle in course.
   const onOutcome = useCallback(
@@ -124,8 +124,7 @@ export function PetHome({
             chip.kind === "asleep" ? (
               <span key="asleep" className={styles.chip} data-asleep>
                 <span aria-hidden="true">{ASLEEP_ICON}</span>
-                {/* On a narrow phone the icon says it, and the words stay for a screen reader. */}
-                <span className={styles.chipWords}>{texts.care.asleep}</span>
+                {texts.care.asleep}
               </span>
             ) : (
               <span key="mood" className={styles.chip} data-mood={chip.mood}>

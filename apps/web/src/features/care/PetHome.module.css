@@ -15,7 +15,7 @@
 }
 
 .name {
-  font-size: var(--text-lg);
+  font-size: var(--name-size);
   overflow-wrap: anywhere;
 }
 
@@ -35,11 +35,6 @@
   font-weight: var(--weight-strong);
   line-height: var(--leading-tight);
   white-space: nowrap;
-}
-
-.chipWords {
-  max-width: var(--chip-words);
-  overflow: hidden;
 }
 
 .chip[data-mood="happy"] {
@@ -70,10 +65,13 @@
 .stage {
   /* The pet stands above the way into the chat, not behind it. */
   --dock-space: 0;
+  /* How far the pet is let down so its head is clear of the bubble: nothing when the stage is tall
+     enough for it to stand where it does, the rest of the bubble's room when it is not. */
+  --pet-drop: max(0%, calc(var(--bubble-room) - var(--pet-head)));
   position: relative;
   flex: 1;
   /* Whatever is left, and no less than this: the stage is the one part that gives. */
-  min-height: 24dvh;
+  min-height: 20dvh;
   overflow: hidden;
   border-radius: var(--radius-lg);
   background: var(--color-surface);
@@ -95,33 +93,46 @@
   animation: fade-in calc(var(--motion-quick) * 3) ease-out;
 }
 
+/* The pet's place, let down by `--pet-drop`: the floor under it may go past the stage's edge. */
 .scene {
   position: absolute;
-  inset: 0 0 var(--dock-space);
+  inset: var(--pet-drop) 0 calc(var(--dock-space) - var(--pet-drop));
 }
 
-/* The 3D chunk still on its way: the pet's shape, in the scene's place. */
+/* The 3D chunk still on its way: a soft shape where the pet will stand, the size it will have,
+   with «Cargando…» over it, so it reads as waiting and not as a ghost of the pet. */
 .loading {
   position: absolute;
   inset: 0;
+  /* Three rows, in proportions of the scene's height, as its camera frames the pet: the label, the
+     pet's body (44%) and the floor under its feet (25%). */
   display: grid;
-  place-items: end center;
-  padding-bottom: 12%;
+  grid-template-rows: minmax(0, 1fr) 44% 25%;
+  justify-items: center;
 }
 
 .loadingLabel {
-  position: absolute;
-  opacity: 0;
-  pointer-events: none;
+  align-self: end;
+  margin-bottom: var(--space-1);
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-pill);
+  background: var(--color-surface);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-strong);
+  line-height: 1;
 }
 
 .loadingPet {
-  width: 34%;
-  max-width: 100%;
-  aspect-ratio: 3 / 4;
+  height: 100%;
+  aspect-ratio: 1;
   border-radius: var(--radius-blob);
-  background: var(--color-line);
+  background: var(--color-primary);
   animation: breathe calc(var(--motion-quick) * 12) ease-in-out infinite alternate;
+}
+
+/* The figure comes in softly when the scene is ready, instead of appearing from nothing. */
+.scene > [role="img"] {
+  animation: fade-in calc(var(--motion-quick) * 3) ease-out;
 }
 
 @keyframes breathe {
@@ -156,7 +167,7 @@
 /* The sick pet's icon, beside its head. Still: the figure already shivers. */
 .sickIcon {
   position: absolute;
-  top: 38%;
+  top: calc(38% + var(--pet-drop));
   right: 22%;
   font-size: var(--text-2xl);
   pointer-events: none;

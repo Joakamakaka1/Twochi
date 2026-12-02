@@ -29,8 +29,9 @@ describe("StreakBadge", () => {
     expect(badge({ current: 4, best: 9 })).toContain("récord 9");
   });
 
-  it("shows the best streak when the current one is the best", () => {
-    expect(badge({ current: 4, best: 4 })).toContain("récord 4");
+  it("shows no record while the current streak is the best one: the days already say it", () => {
+    expect(badge({ current: 1, best: 1 })).not.toContain("récord");
+    expect(badge({ current: 4, best: 4 })).not.toContain("récord");
   });
 
   it("keeps the best streak when the current one is over", () => {
@@ -90,6 +91,6 @@ describe("StreakBadge", () => {
   });
 
   it("tells the person that both still have to care today", () => {
-    expect(badge({ current: 3, best: 3, today: "both_missing" })).toContain("Os falta cuidar hoy a los dos");
+    expect(badge({ current: 3, best: 3, today: "both_missing" })).toContain("Hoy os falta cuidar");
   });
 });
