@@ -168,6 +168,17 @@ export const texts = {
       server:
         "El servidor no responde y puede que tu mensaje no haya llegado. Mira la charla y, si no está, envíalo otra vez.",
     },
+    // The pet's reaction to what was said, in the sheet when the sheet covers the pet: an icon
+    // for the eye and the emotion in words for a screen reader.
+    reaction: (petName: string, emotion: string) => `Reacción de ${petName}: ${emotion}`,
+    reactions: {
+      happy: { icon: "😊", words: "alegría" },
+      sad: { icon: "😢", words: "tristeza" },
+      angry: { icon: "😠", words: "enfado" },
+      surprised: { icon: "😮", words: "sorpresa" },
+      calm: { icon: "😌", words: "calma" },
+      sleepy: { icon: "😴", words: "sueño" },
+    },
     // Earlier messages of the history, read a page at a time.
     older: "Ver mensajes anteriores",
     olderLoading: "Cargando mensajes anteriores…",

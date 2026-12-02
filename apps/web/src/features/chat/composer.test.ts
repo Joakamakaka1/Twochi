@@ -22,11 +22,10 @@ describe("what the message box holds", () => {
   });
 
   it("follows the whole of a sending that fails: typing meanwhile is never lost", () => {
-    let box = "Hola, Bru";
-    box = boxAfter(box, { kind: "sent" });
-    box = "otra cosa";
-    box = boxAfter(box, { kind: "failed", sent: "Hola, Bru" });
+    const sent = "Hola, Bru";
+    const emptied = boxAfter(sent, { kind: "sent" });
+    const written = `${emptied}otra cosa`;
 
-    expect(box).toBe("Hola, Bru\notra cosa");
+    expect(boxAfter(written, { kind: "failed", sent })).toBe("Hola, Bru\notra cosa");
   });
 });

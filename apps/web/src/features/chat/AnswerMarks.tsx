@@ -16,6 +16,8 @@ export interface AnswerMarksProps {
   onMark: (mark: Mark) => Promise<unknown>;
   /** Tells the sheet a note is being written (true) or is done with (false), so it can make room. */
   onWriting: (writing: boolean) => void;
+  /** Tells the sheet the note is done with, saved or not, so it keeps these marks in sight as it shrinks. */
+  onSaved: (marks: HTMLElement | null) => void;
 }
 
 const VERDICTS = ["not_me", "love_it"] as const;
@@ -25,21 +27,41 @@ const VERDICTS = ["not_me", "love_it"] as const;
  * mark given. Tapping one opens the note, optional, and saving sends the mark, which
  * replaces the earlier one.
  */
-export function AnswerMarks({ petName, messageId, feedback, noteMaxLength, onMark, onWriting }: AnswerMarksProps) {
+export function AnswerMarks({
+  petName,
+  messageId,
+  feedback,
+  noteMaxLength,
+  onMark,
+  onWriting,
+  onSaved,
+}: AnswerMarksProps) {
   const [verdict, setVerdict] = useState<Verdict | null>(null);
   const [note, setNote] = useState("");
   // Why the last mark did not save, in words: nothing after an auth failure, as the gate takes over.
   const [failure, setFailure] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const field = useRef<HTMLTextAreaElement>(null);
+  const marks = useRef<HTMLDivElement>(null);
+  const buttons = useRef<Partial<Record<Verdict, HTMLButtonElement | null>>>({});
+  // The mark whose note was just closed: the focus goes back to its button, as the note it was in is gone.
+  const closed = useRef<Verdict | null>(null);
   const noteId = useId();
   const countId = useId();
   const draft = noteDraft(note, noteMaxLength);
 
   // The note opens ready to write, and in sight even when the answer is at the list's end.
   useEffect(() => {
-    if (verdict !== null) field.current?.focus();
-  }, [verdict]);
+    if (verdict !== null) {
+      field.current?.focus();
+      return;
+    }
+    // The note was saved or cancelled with the focus inside it: it would fall to the page's body.
+    if (closed.current === null) return;
+    buttons.current[closed.current]?.focus({ preventScroll: true });
+    closed.current = null;
+    onSaved(marks.current);
+  }, [verdict, onSaved]);
 
   // The sheet grows while the note is open, and goes back when it closes or the line goes.
   const writing = verdict !== null;
@@ -64,6 +86,7 @@ export function AnswerMarks({ petName, messageId, feedback, noteMaxLength, onMar
     setFailure(null);
     onMark({ messageId, body: feedbackBody(verdict, note) })
       .then(() => {
+        closed.current = verdict;
         setVerdict(null);
       })
       .catch((error: unknown) => {
@@ -75,11 +98,14 @@ export function AnswerMarks({ petName, messageId, feedback, noteMaxLength, onMar
   };
 
   return (
-    <div className={styles.marks}>
+    <div ref={marks} className={styles.marks}>
       <div role="group" aria-label={texts.chat.marks.group(petName)} className={styles.verdicts}>
         {VERDICTS.map((candidate) => (
           <button
             key={candidate}
+            ref={(button) => {
+              buttons.current[candidate] = button;
+            }}
             type="button"
             className={styles.verdict}
             aria-pressed={feedback?.verdict === candidate}
@@ -117,6 +143,7 @@ export function AnswerMarks({ petName, messageId, feedback, noteMaxLength, onMar
               type="button"
               className={styles.cancel}
               onClick={() => {
+                closed.current = verdict;
                 setVerdict(null);
               }}
             >

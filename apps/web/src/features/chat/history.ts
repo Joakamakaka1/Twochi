@@ -28,16 +28,25 @@ export interface LastLine {
 }
 
 /**
+ * Whether the list has a height to measure. The sheet is a dialog: until it is open its list
+ * has none, and anything measured then says nothing about the lines.
+ */
+export function isLaidOut(list: { clientHeight: number }): boolean {
+  return list.clientHeight > 0;
+}
+
+/**
  * Where the list scrolls once its lines changed, or null to leave it where it is: to the
  * newest line when it is first filled or a line arrives, and by what the older lines
  * added when they come above, so the line being read stays in sight. A newest line taller
  * than the list (a pet's answer with its marks, in a small sheet) is read from its start:
- * what is at its end is a pair of buttons, not the text.
+ * what is at its end is a pair of buttons, not the text. A list not laid out is left alone.
  */
 export function scrollTopAfter(
   before: Viewport,
   after: Pick<Viewport, "firstKey" | "lastKey" | "scrollHeight"> & { clientHeight?: number; last?: LastLine },
 ): number | null {
+  if (after.clientHeight === 0) return null;
   if (before.firstKey === null || after.lastKey !== before.lastKey) {
     const tall = after.clientHeight !== undefined && after.last !== undefined && after.last.height > after.clientHeight;
     return tall ? (after.last?.top ?? after.scrollHeight) : after.scrollHeight;

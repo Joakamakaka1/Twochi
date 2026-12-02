@@ -2,11 +2,12 @@ import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from
 import type { KeyboardEvent } from "react";
 
 import { texts } from "../../shared";
-import type { CareAction, CareActionResult, Turn } from "../../shared";
+import type { CareAction, CareActionResult, Emotion, Turn } from "../../shared";
 import { AnswerMarks } from "./AnswerMarks";
 import { draftOf } from "./chat";
+import { boxAfter } from "./composer";
 import styles from "./ChatSheet.module.css";
-import { scrollTopAfter } from "./history";
+import { isLaidOut, scrollTopAfter } from "./history";
 import type { Viewport } from "./history";
 import { ProposalButtons } from "./ProposalButtons";
 import type { SendCare } from "./proposals";
@@ -45,6 +46,7 @@ export function ChatSheet({ petId, petName, opener, onTurn, care, onCare, onClos
   const older = useRef<HTMLLIElement>(null);
   const seen = useRef<Pick<Viewport, "firstKey" | "lastKey" | "scrollHeight"> | null>(null);
   const heading = useRef<HTMLHeadingElement>(null);
+  const content = useRef<HTMLDivElement>(null);
   const titleId = useId();
   const fieldId = useId();
   const countId = useId();
@@ -57,14 +59,30 @@ export function ChatSheet({ petId, petName, opener, onTurn, care, onCare, onClos
   // Enlarged by the person with the handle, or by a note being written.
   const [tall, setTall] = useState(false);
   const enlarged = tall || openNotes > 0;
-  const box = useSheetBox(enlarged);
-  const chat = useChat(petId, onTurn);
+  const box = useSheetBox(enlarged, content, log);
+  // How the pet reacted to the last message, for a sheet that covers the pet to show it.
+  const [reaction, setReaction] = useState<Emotion | null>(null);
+  const heard = useCallback(
+    (turn: Turn) => {
+      setReaction(turn.emotion);
+      onTurn(turn);
+    },
+    [onTurn],
+  );
+  const chat = useChat(petId, heard);
+  // What a saved note asks to keep in sight, once the sheet has shrunk back to its size.
+  const reveal = useRef<HTMLElement | null>(null);
+  const onSaved = useCallback((marks: HTMLElement | null) => {
+    reveal.current = marks;
+  }, []);
   const readFailure = useHistoryFailure(petId);
   const max = chat.maxLength;
   const draft = max === null ? null : draftOf(text, max);
   const canSend = draft?.canSend === true && !chat.isPending;
 
-  useEffect(() => {
+  // A layout effect, ahead of the one that scrolls the list: that one measures the list, which
+  // has no height until the dialog is open (a chat opened again has its lines already).
+  useLayoutEffect(() => {
     // StrictMode runs this twice: the second time the sheet is already open.
     const sheet = dialog.current;
     if (sheet !== null && !sheet.open) {
@@ -88,7 +106,7 @@ export function ChatSheet({ petId, petName, opener, onTurn, care, onCare, onClos
   const lastKey = chat.lines.at(-1)?.key ?? null;
   useLayoutEffect(() => {
     const list = log.current;
-    if (list === null) return;
+    if (list === null || !isLaidOut(list)) return;
     const lastLine = list.lastElementChild;
     const last =
       lastLine instanceof HTMLElement
@@ -103,6 +121,13 @@ export function ChatSheet({ petId, petName, opener, onTurn, care, onCare, onClos
     if (firstKey === null) return;
     const top = scrollTopAfter(before ?? { firstKey: null, lastKey: null, scrollTop: 0, scrollHeight: 0 }, after);
     if (top !== null) list.scrollTop = top;
+    // A note just saved or cancelled stays in sight: the sheet shrinks back as it closes, and
+    // its answer would fall out of the list. Once the note is gone and the sheet is its size.
+    const marks = reveal.current;
+    if (marks !== null) {
+      marks.scrollIntoView({ block: "nearest" });
+      if (openNotes === 0) reveal.current = null;
+    }
   });
 
   // Scrolling back to the top reads the page before: the button at the top comes into view.
@@ -130,10 +155,15 @@ export function ChatSheet({ petId, petName, opener, onTurn, care, onCare, onClos
     if (result.applied) reread();
   };
 
+  // The box is emptied as the message goes, and what is written while the pet answers is the next
+  // message: only a failure touches it again, giving the message back (composer.ts).
   const send = () => {
     if (!canSend) return;
-    chat.send(text, () => {
-      setText("");
+    const sent = text;
+    setText((current) => boxAfter(current, { kind: "sent" }));
+    setReaction(null);
+    chat.send(sent, () => {
+      setText((current) => boxAfter(current, { kind: "failed", sent }));
     });
   };
 
@@ -154,7 +184,7 @@ export function ChatSheet({ petId, petName, opener, onTurn, care, onCare, onClos
       style={{ height: box.height, bottom: box.bottom }}
       onClose={onClose}
     >
-      <div className={styles.content}>
+      <div ref={content} className={styles.content}>
         <button
           type="button"
           className={styles.grabber}
@@ -170,6 +200,16 @@ export function ChatSheet({ petId, petName, opener, onTurn, care, onCare, onClos
           <h2 id={titleId} ref={heading} tabIndex={-1} className={styles.title}>
             {texts.chat.title(petName)}
           </h2>
+          {/* A sheet that hides the pet says how it reacted: its emotion, as Casa's scene plays it. */}
+          {box.coversPet && reaction !== null && (
+            <span
+              className={styles.reaction}
+              role="img"
+              aria-label={texts.chat.reaction(petName, texts.chat.reactions[reaction].words)}
+            >
+              {texts.chat.reactions[reaction].icon}
+            </span>
+          )}
           <button type="button" className={styles.close} onClick={close}>
             {texts.chat.close}
           </button>
@@ -199,6 +239,7 @@ export function ChatSheet({ petId, petName, opener, onTurn, care, onCare, onClos
                   noteMaxLength={chat.noteMaxLength}
                   onMark={chat.mark}
                   onWriting={onWriting}
+                  onSaved={onSaved}
                 />
               )}
             </li>
