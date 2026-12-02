@@ -194,6 +194,12 @@ export const texts = {
     streakStart: "Empezad vuestra racha",
     // After a streak that ended, with a record to beat.
     streakRestart: "A por otra racha",
+    // The day after one broke: how long it was.
+    streakEnded: (days: number) => `Se acabó la racha de ${days === 1 ? "1 día" : `${String(days)} días`} · ¡a por otra!`,
+    // Told to a screen reader once, when today has just counted or the record was beaten,
+    // with the streak's days.
+    streakCountedNow: (streak: string) => `¡Hoy ya cuenta para la racha! ${streak}`,
+    streakRecordNow: (streak: string) => `¡Récord de racha batido! ${streak}`,
     // The best the couple ever had, after the current one.
     streakBest: (days: number) => `· récord ${String(days)}`,
     // Today, from the side of the person looking.
