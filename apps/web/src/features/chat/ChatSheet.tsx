@@ -1,17 +1,17 @@
-import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { KeyboardEvent } from "react";
 
-import { failureText, texts } from "../../shared";
+import { texts } from "../../shared";
 import type { CareAction, CareActionResult, Turn } from "../../shared";
 import { AnswerMarks } from "./AnswerMarks";
-import { draftOf, messagesKey } from "./chat";
+import { draftOf } from "./chat";
 import styles from "./ChatSheet.module.css";
 import { scrollTopAfter } from "./history";
 import type { Viewport } from "./history";
 import { ProposalButtons } from "./ProposalButtons";
 import type { SendCare } from "./proposals";
 import { useChat } from "./useChat";
+import { useHistoryFailure } from "./useHistoryFailure";
 import { useSheetBox } from "./useSheetBox";
 
 export interface ChatSheetProps {
@@ -59,9 +59,7 @@ export function ChatSheet({ petId, petName, opener, onTurn, care, onCare, onClos
   const enlarged = tall || openNotes > 0;
   const box = useSheetBox(enlarged);
   const chat = useChat(petId, onTurn);
-  // Why the history could not be read, in words. useChat says only that it could not; the
-  // error is in the query, and this renders again whenever that changes.
-  const readFailure = failureText(useQueryClient().getQueryState(messagesKey(petId))?.error) ?? texts.failure;
+  const readFailure = useHistoryFailure(petId);
   const max = chat.maxLength;
   const draft = max === null ? null : draftOf(text, max);
   const canSend = draft?.canSend === true && !chat.isPending;
