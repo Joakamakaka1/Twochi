@@ -1,16 +1,10 @@
 import { useId } from "react";
 
 import { texts } from "../../shared";
-import type { Memories, MemoryVisibility } from "../../shared";
+import type { MemoryVisibility } from "../../shared";
 import styles from "./MemoriesView.module.css";
 import { rowsOfMine, rowsSharedWithMyPet } from "./memories";
-import type { MemoryRow, SharedRow } from "./memories";
-
-/** What the screen has to show: the memories, or why it has none yet. */
-export type MemoriesState =
-  | { kind: "loading" }
-  | { kind: "failed"; message: string; retrying: boolean }
-  | { kind: "ready"; memories: Memories };
+import type { MemoriesState, MemoryRow, SharedRow } from "./memories";
 
 interface MemoriesViewProps {
   state: MemoriesState;

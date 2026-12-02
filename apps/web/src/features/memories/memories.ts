@@ -78,6 +78,12 @@ export function visibilityMutation(api: ApiClient, queryClient: QueryClient) {
   });
 }
 
+/** What the screen has to show: the memories, or why it has none yet. */
+export type MemoriesState =
+  | { kind: "loading" }
+  | { kind: "failed"; message: string; retrying: boolean }
+  | { kind: "ready"; memories: Memories };
+
 /** One of the person's own memories: what it says, who reads it and what its button does. */
 export interface MemoryRow {
   id: string;

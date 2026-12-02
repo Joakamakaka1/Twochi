@@ -30,7 +30,6 @@ select {_COLUMNS}
 from app.memories
 where pet_id = any($1::uuid[])
   and superseded_by is null and deleted_at is null
-order by created_at desc, id desc
 """  # noqa: S608 - fixed column list
 
 _GET = f"""

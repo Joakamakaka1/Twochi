@@ -96,8 +96,13 @@
 }
 
 .toggle[aria-disabled="true"] {
-  opacity: 0.6;
+  opacity: var(--disabled-opacity);
   cursor: progress;
+}
+
+.toggle[aria-disabled="true"]:active {
+  transform: none;
+  box-shadow: 0 var(--press-depth) 0 var(--button-edge);
 }
 
 .retry {
@@ -105,5 +110,10 @@
 }
 
 .retry[aria-disabled="true"] {
-  opacity: 0.6;
+  opacity: var(--disabled-opacity);
+}
+
+.retry[aria-disabled="true"]:active {
+  transform: none;
+  box-shadow: 0 var(--press-depth) 0 var(--button-edge);
 }

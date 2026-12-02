@@ -34,10 +34,10 @@ export const texts = {
   // and what the partner shared with their own pet.
   memories: {
     title: "Recuerdos",
-    intro: "Lo que tu mascota guarda de lo que le has contado. Es privado: solo lo ves tú hasta que decidas compartirlo.",
+    intro: "Lo que la mascota que cuidas guarda de lo que le has contado. Es privado: solo lo ves tú hasta que decidas compartirlo.",
     mine: {
       title: "Lo que recuerda de ti",
-      empty: "Todavía no recuerda nada de lo que le has contado. Cuando charles con tu mascota, lo importante irá apareciendo aquí.",
+      empty: "Todavía no recuerda nada de lo que le has contado. Cuando charles con la mascota que cuidas, lo importante irá apareciendo aquí.",
     },
     shared: {
       title: "Lo que tu pareja comparte con tu mascota",

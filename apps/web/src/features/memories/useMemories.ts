@@ -1,10 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import type { RefObject } from "react";
 
-import { errorKind, texts, useApi } from "../../shared";
+import { errorKind, focusHeading, texts, useApi } from "../../shared";
 import type { MemoryVisibility } from "../../shared";
 import { memoriesQuery, visibilityMutation, visibilityNotice, writeFailure } from "./memories";
-import type { MemoriesState } from "./MemoriesView";
+import type { MemoriesState } from "./memories";
 
 /** The screen's reading: the memories, or why there are none yet. */
 export function useMemoriesState(): { state: MemoriesState; retry: () => void } {
@@ -52,4 +53,34 @@ export function useShareMemory() {
     notice,
     failure: writeFailure(mutation.error),
   };
+}
+
+// Whether focus fell to the page, as when the button that had it is gone: only then does it
+// move; a person who has gone on elsewhere keeps where they are.
+function focusFell(): boolean {
+  return document.activeElement === null || document.activeElement === document.body;
+}
+
+/**
+ * Where focus goes when the content changes under the person, to the screen's heading inside
+ * `main`: when the list comes after a failure (the button that asked to try again is gone with
+ * its card), and when a change was refused because the memory is no longer there (the list is
+ * read again and its card goes, with the button that had focus).
+ */
+export function useFocusOnChanges(screen: RefObject<HTMLElement | null>, state: MemoriesState, failure: string | null) {
+  const failed = useRef(false);
+  useEffect(() => {
+    if (state.kind === "failed") failed.current = true;
+    if (state.kind !== "ready" || !failed.current) return;
+    failed.current = false;
+    const main = screen.current?.closest("main");
+    if (main && focusFell()) return focusHeading(main);
+  }, [state.kind, screen]);
+
+  const memories = state.kind === "ready" ? state.memories : null;
+  useEffect(() => {
+    if (failure === null) return;
+    const main = screen.current?.closest("main");
+    if (main && focusFell()) return focusHeading(main);
+  }, [failure, memories, screen]);
 }

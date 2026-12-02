@@ -2,8 +2,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
 import type { Memories, Memory } from "../../shared";
+import type { MemoriesState } from "./memories";
 import { MemoriesView } from "./MemoriesView";
-import type { MemoriesState } from "./MemoriesView";
 
 const FIRST = "00000000-0000-4000-8000-000000000a01";
 const SECOND = "00000000-0000-4000-8000-000000000a02";
@@ -104,7 +104,7 @@ describe("the Recuerdos screen", () => {
   it("explains an empty list instead of leaving a blank", () => {
     const html = markup({ kind: "ready", memories: { mine: [], shared_with_my_pet: [] } });
 
-    expect(html).toContain("Todavía no recuerda nada de lo que le has contado");
+    expect(html).toContain("Todavía no recuerda nada de lo que le has contado. Cuando charles con la mascota que cuidas");
     expect(html).toContain("Tu pareja aún no ha compartido nada con tu mascota.");
     expect(html.match(/<h2/g)).toHaveLength(2);
   });

@@ -695,7 +695,8 @@ class RecollectionRepository(Protocol):
     partner kept private. The vector and the sources stay out."""
 
     async def active_on(self, pet_ids: Sequence[PetId]) -> Sequence[KeptMemory]:
-        """The active memories of these pets that the person may read, in no order."""
+        """The active memories of these pets that the person may read, in no order: the
+        domain sorts them."""
         ...
 
     async def get(self, memory_id: MemoryId) -> KeptMemory | None:
