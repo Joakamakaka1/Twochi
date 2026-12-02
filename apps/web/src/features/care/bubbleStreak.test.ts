@@ -2,13 +2,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ACTIVITIES, FOODS, phrases, texts } from "../../shared";
 import type { CareAction, CareActionResult, Home, Mood, Need, Pet } from "../../shared";
-import { BUBBLE_MS, bubbleId, bubbleSituation, chooseBubble, seeingStreak, sayingDue, spoken } from "./bubble";
+import { BUBBLE_MS, bubbleId, bubbleSituation, chooseBubble, seeingStreak, sayingDue, spoken, streakShown } from "./bubble";
 import type { BubbleState, LastOutcome, StreakSaying, StreakTold } from "./bubble";
 import { NEEDS, needBars } from "./needBars";
 import { streakMemory } from "./streakMemory";
 import { seeStreak } from "./streakMoment";
 import type { Discovered } from "./tray";
-import { hearing, newSaid, shownSaying, streakRead } from "./usePetBubble";
+import { hearing, newSaid, streakRead } from "./usePetBubble";
 import type { Said } from "./usePetBubble";
 
 // TWO-122 (second half): the pet says the streak's moments. The device's local time, as the
@@ -445,10 +445,12 @@ describe("a session of Casa: the streak is said after the last care, and once it
     let clock = opened;
     let nextTick = opened + 1000;
     let said: Said = newSaid();
-    // After each render the hook remembers what the bubble shows of the streak.
+    let careFailed = false;
+    const stateNow = () => stateOf({ saying: said.told.saying ?? undefined, now: clock, careFailed });
+    // After each render the hook remembers what the bubble shows of the streak (useStreakSaid).
     const render = () => {
-      const shown = shownSaying(said, clock, false);
-      if (shown !== null) memory.add(shown.kind, shown.readAt);
+      const shown = streakShown(stateNow(), said.last);
+      if (shown !== null) memory.add(shown.kind, Date.now());
     };
     const read = (streak: Partial<Streak>) => {
       said = streakRead(said, streakOf(streak), Date.now(), memory, clock);
@@ -473,7 +475,12 @@ describe("a session of Casa: the streak is said after the last care, and once it
         }
         vi.setSystemTime(opened + ms);
       },
-      says: () => chooseBubble(stateOf({ saying: said.told.saying ?? undefined, now: clock }), said.last, FIRST),
+      // A care that fails shows its error until it is tried again.
+      failing: (failed: boolean) => {
+        careFailed = failed;
+        render();
+      },
+      says: () => chooseBubble(stateNow(), said.last, FIRST),
       saidOf: (kind: StreakSaying["kind"]) => memory.has(kind, Date.now()),
     };
   }
@@ -561,6 +568,41 @@ describe("a session of Casa: the streak is said after the last care, and once it
     }
     casa.goTo(4000);
     expect(phrases.moods.normal).toContain(casa.says());
+  });
+
+  it("is not remembered while the bubble shows a failed care's error, but when it is shown after it", () => {
+    const casa = openCasa(waiting);
+    casa.goTo(500);
+    casa.care("pet");
+    casa.goTo(600);
+    casa.read(counted);
+    // The streak is due from 4.5 s to 8.5 s; a failure holds the bubble from 4.6 s to 7 s.
+    casa.goTo(4600);
+    casa.failing(true);
+    casa.goTo(6000);
+    expect(phrases.careTrouble).toContain(casa.says());
+    expect(casa.saidOf("counted")).toBe(false);
+
+    casa.goTo(7000);
+    casa.failing(false);
+    expect(casa.says()).toContain("contamos");
+    expect(casa.saidOf("counted")).toBe(true);
+  });
+
+  it("does not take the bubble from a care whose words are still on the clock Casa shows", () => {
+    const care = outcome("pet", NOON);
+    const told = reading({ ...waiting });
+    const read = streakRead(
+      { ...newSaid(), last: care, told },
+      streakOf(counted),
+      NOON + BUBBLE_MS + 300,
+      streakMemory("pet-1", null),
+      NOON + BUBBLE_MS - 300,
+    );
+
+    // The care ended 300 ms ago by the read's time, but Casa still shows it: the streak
+    // begins with the read, after the care's words, not on top of them.
+    expect(read.told.saying?.at).toBe(NOON + BUBBLE_MS + 300);
   });
 
   it("begins at the clock Casa shows when it is a moment behind the read, not when it is a page that was not ticking", () => {
