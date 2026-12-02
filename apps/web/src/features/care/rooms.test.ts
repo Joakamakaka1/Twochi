@@ -60,6 +60,12 @@ describe("openingRoom", () => {
   it("is the bedroom for a pet that sleeps: the first thing is to wake it", () => {
     expect(openingRoom(true)).toBe("bedroom");
   });
+
+  it("is the room Casa was left in, whether the pet sleeps or not: the bedroom rule is for a first visit", () => {
+    expect(openingRoom(false, "living_room")).toBe("living_room");
+    expect(openingRoom(true, "living_room")).toBe("living_room");
+    expect(openingRoom(true, null)).toBe("bedroom");
+  });
 });
 
 describe("asRoom", () => {

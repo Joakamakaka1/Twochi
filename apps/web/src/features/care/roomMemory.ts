@@ -39,7 +39,7 @@ function keptRoom(storage: RoomStorage | null, petId: Pet["id"]): Room | null {
  * the first render.
  */
 export function roomQuery(petId: Pet["id"], asleep: boolean, storage: RoomStorage | null = visitStorage()) {
-  const opening = (): Room => keptRoom(storage, petId) ?? openingRoom(asleep);
+  const opening = (): Room => openingRoom(asleep, keptRoom(storage, petId));
   return queryOptions({
     queryKey: roomKey(petId),
     queryFn: opening,
