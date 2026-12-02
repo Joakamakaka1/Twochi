@@ -18,6 +18,7 @@ from twochi_agent.haiku_memory_extractor import (
     EXTRACTION_VERSION,
     MODEL,
     HaikuMemoryExtractor,
+    build_extraction_message,
 )
 from twochi_application.ports import (
     ExtractionMessage,
@@ -29,7 +30,13 @@ from twochi_application.ports import (
     ShownMemory,
 )
 from twochi_domain.ids import MemoryId
-from twochi_domain.memory import MemoryAction, MemoryChoice, MemoryKind, Subject
+from twochi_domain.memory import (
+    EXTRACTION_LINE_OVERHEAD,
+    MemoryAction,
+    MemoryChoice,
+    MemoryKind,
+    Subject,
+)
 
 pytestmark = pytest.mark.anyio
 
@@ -382,3 +389,20 @@ async def test_a_reconciliation_that_is_not_the_schema_is_a_failure() -> None:
 
     with pytest.raises(MemoryExtractorError):
         await api.extractor().reconcile(RECONCILE)
+
+
+def test_a_line_of_the_prompt_weighs_no_more_than_the_cap_counts() -> None:
+    # The domain's cap on the transcript assumes this much around each message's text,
+    # with the largest id there is, on every weekday and for both roles.
+    text = "x"
+    for day in range(7):
+        for role in MessageRole:
+            at = datetime(2026, 11, 30, 23, 59, tzinfo=UTC) + timedelta(days=day)
+            message = ExtractionMessage(2**63 - 1, role, text, at)
+            built = build_extraction_message(
+                ExtractionRequest("Bruno", "Alice", (message,))
+            )
+            opening, _, rest = built.partition("<mensajes>")
+            line = rest.removesuffix("</mensajes>").strip("\n")
+            assert opening
+            assert len(line) + 1 - len(text) <= EXTRACTION_LINE_OVERHEAD

@@ -140,16 +140,16 @@ async def _extract(
 ) -> bool:
     # Only the end of a conversation too long for the prompt is read: the oldest
     # messages go, whole, so that the answer fits the model's `max_tokens`.
-    first = first_message_within([m.text for m in talk.messages])
-    if first:
+    start = first_message_within([m.text for m in talk.messages])
+    if start:
         _log.info(
             "extraction transcript cut: dropped=%d read=%d",
-            first,
-            len(talk.messages) - first,
+            start,
+            len(talk.messages) - start,
         )
     messages = [
         ExtractionMessage(m.id, m.role, m.text, m.created_at.astimezone(_zone(talk)))
-        for m in talk.messages[first:]
+        for m in talk.messages[start:]
     ]
     person = {m.id for m in messages if m.role is MessageRole.USER}
     pet = {m.id for m in messages if m.role is MessageRole.PET}

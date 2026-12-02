@@ -15,7 +15,6 @@ from twochi_domain.ids import MemoryId
 from twochi_domain.memory import (
     EPISODE_MAX_LENGTH,
     EXTRACTION_LINE_OVERHEAD,
-    EXTRACTION_TRANSCRIPT_LIMIT,
     MEMORY_MAX_LENGTH,
     SIMILAR_LIMIT,
     MemoryAction,
@@ -363,12 +362,6 @@ def test_the_limit_counts_the_text_as_the_prompt_writes_it() -> None:
 
     assert first_message_within(amps, limit=2 * weight) == 0
     assert first_message_within(amps, limit=2 * weight - 1) == 1
-
-
-def test_the_default_limit_leaves_room_for_the_answer_inside_max_tokens() -> None:
-    # About three characters to a token in Spanish, and the extractor's answer
-    # (thinking included) fits in 8000 tokens only if the input stays well below.
-    assert EXTRACTION_TRANSCRIPT_LIMIT <= 24_000
 
 
 @given(

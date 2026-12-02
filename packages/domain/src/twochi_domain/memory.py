@@ -34,9 +34,10 @@ FAILURE_WINDOW = timedelta(minutes=10)
 # messages, far more than a chat of twenty minutes. Estimated, not measured: the figures
 # the extraction logs tell if it must change.
 EXTRACTION_TRANSCRIPT_LIMIT = 20_000
-# What a line of the prompt adds to its text: `[id] date (weekday) hour Persona: `, the
-# longest of them, and the line break.
-EXTRACTION_LINE_OVERHEAD = 56
+# What a line of the prompt adds to its text: `[id] date (weekday) hour Persona: ` with
+# an id of 19 digits, the largest there is, and the line break. A test in `twochi_agent`
+# renders the real line and keeps this from falling behind the prompt's format.
+EXTRACTION_LINE_OVERHEAD = 64
 
 
 class MemoryKind(StrEnum):
