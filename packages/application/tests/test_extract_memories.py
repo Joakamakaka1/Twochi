@@ -31,6 +31,8 @@ from twochi_data.database import PostgresDatabase
 from twochi_data.sql import Row, int_at, text_at, uuid_at
 from twochi_domain.ids import ConversationId, MemoryId
 from twochi_domain.memory import (
+    EXTRACTION_LINE_OVERHEAD,
+    EXTRACTION_TRANSCRIPT_LIMIT,
     MAX_EXTRACTION_FAILURES,
     MemoryAction,
     MemoryCandidate,
@@ -992,3 +994,98 @@ async def test_what_the_other_person_shared_is_context_and_is_never_retired(
     contents = {text_at(r, "content") for r in await kept(couples, chat.id)}
     assert update in contents
     assert delete not in contents
+
+
+# A conversation too long for the prompt.
+
+
+async def long_talk(
+    couples: Couples, couple: TestCouple, pairs: int, size: int = 900
+) -> Talk:
+    """`pairs` of a message of the person and the pet's answer, each of about `size`
+    characters, the first of them a memory worth keeping."""
+    lines = [f"{number:03d} " + "y" * size for number in range(pairs)]
+    lines[0] = "Mi perro se llama Rex " + "y" * size
+    return await talk(couples, couple, *lines)
+
+
+def line_weight(text: str) -> int:
+    return len(text) + EXTRACTION_LINE_OVERHEAD
+
+
+async def test_a_conversation_over_the_limit_reaches_the_extractor_without_its_oldest(
+    couples: Couples, worker: PostgresDatabase
+) -> None:
+    couple = await couples.create()
+    chat = await long_talk(couples, couple, pairs=30)
+    extractor = FakeMemoryExtractor()
+
+    assert await run(worker, chat.id, extractor)
+
+    (request,) = extractor.extract_requests
+    read = [m.id for m in request.messages]
+    everything = [
+        i for pair in zip(chat.said, chat.answered, strict=True) for i in pair
+    ]
+    assert 0 < len(read) < len(everything)
+    # What it reads is the end of the conversation, whole, in order, and it fits.
+    assert read == everything[-len(read) :]
+    assert sum(line_weight(m.text) for m in request.messages) <= (
+        EXTRACTION_TRANSCRIPT_LIMIT
+    )
+
+
+async def test_a_conversation_under_the_limit_reaches_the_extractor_whole(
+    couples: Couples, worker: PostgresDatabase
+) -> None:
+    couple = await couples.create()
+    chat = await long_talk(couples, couple, pairs=3)
+    extractor = FakeMemoryExtractor()
+
+    await run(worker, chat.id, extractor)
+
+    (request,) = extractor.extract_requests
+    assert len(request.messages) == 6
+
+
+async def test_a_long_conversation_is_extracted_and_marked_not_failed(
+    couples: Couples, worker: PostgresDatabase
+) -> None:
+    couple = await couples.create()
+    chat = await long_talk(couples, couple, pairs=30)
+    recent = chat.said[-1]
+    extractor = FakeMemoryExtractor(
+        candidates=[
+            memory_candidate("Bruno tiene un perro, Rex.", [chat.said[0]]),
+            memory_candidate("Bruno contó algo reciente.", [recent]),
+        ]
+    )
+
+    assert await run(worker, chat.id, extractor)
+
+    # The memory that came only from the cut part is not kept; the recent one is.
+    contents = [text_at(row, "content") for row in await kept(couples, chat.id)]
+    assert "Bruno contó algo reciente." in contents
+    assert "Bruno tiene un perro, Rex." not in contents
+    assert (await conversation_row(couples, chat.id))["memory_extracted_at"]
+    failures = await couples.admin.fetch(
+        "select extraction_failures from app.conversations where id = $1", chat.id
+    )
+    assert int_at(failures[0], "extraction_failures") == 0
+
+
+async def test_repeating_the_extraction_of_a_long_conversation_duplicates_nothing(
+    couples: Couples, worker: PostgresDatabase
+) -> None:
+    couple = await couples.create()
+    chat = await long_talk(couples, couple, pairs=30)
+    extractor = FakeMemoryExtractor(
+        candidates=[memory_candidate("Bruno contó algo reciente.", [chat.said[-1]])]
+    )
+    assert await run(worker, chat.id, extractor)
+    before = await kept(couples, chat.id)
+
+    assert not await run(worker, chat.id, extractor)
+
+    assert await kept(couples, chat.id) == before
+    assert len(before) == 2  # the memory and the episode
