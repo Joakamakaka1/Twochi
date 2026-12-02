@@ -1,4 +1,4 @@
-# 0027. El turno por eventos: la guarda antes de mostrar, un turno que sobrevive a quien lo lee y la espera del cliente
+# 0028. El turno por eventos: la guarda antes de mostrar, un turno que sobrevive a quien lo lee y la espera del cliente
 
 - Estado: aceptada
 - Fecha: 2026-12-02

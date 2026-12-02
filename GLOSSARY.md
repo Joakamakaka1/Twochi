@@ -134,7 +134,7 @@ Una sesión de chat de una persona con una mascota.
 _Evitar_: hilo, sesión
 
 **Turno** (`Turn`):
-Una respuesta de la mascota en el chat: emoción, animación, texto y acciones propuestas. Llega entero, en JSON, o por eventos (SSE): `estado` con la emoción y el clip, `texto` con lo escrito hasta ahora, y al final `fin` con el turno entero y sus botones, o `reemplazo` con la frase fija en lugar de lo mostrado, si el turno no salió o la guarda cortó lo que iba a decir. Nada es definitivo hasta `fin` ([ADR 0027](docs/adr/0027-the-turn-by-events-the-guard-before-showing-and-a-turn-that-outlives-its-reader.md)).
+Una respuesta de la mascota en el chat: emoción, animación, texto y acciones propuestas. Llega entero, en JSON, o por eventos (SSE): `estado` con la emoción y el clip, `texto` con lo escrito hasta ahora, y al final `fin` con el turno entero y sus botones, o `reemplazo` con la frase fija en lugar de lo mostrado, si el turno no salió o la guarda cortó lo que iba a decir. Nada es definitivo hasta `fin` ([ADR 0028](docs/adr/0028-the-turn-by-events-the-guard-before-showing-and-a-turn-that-outlives-its-reader.md)).
 _Evitar_: mensaje de la IA
 
 **Acción propuesta** (`proposed_actions`):
