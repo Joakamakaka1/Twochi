@@ -1,5 +1,5 @@
 import { texts } from "../../shared";
-import type { CareAction, CareActionResult, ChatMessage, ItemKey, Turn } from "../../shared";
+import type { CareAction, CareActionResult, ChatMessage, ItemKey, Need, Turn } from "../../shared";
 
 /** What the pet asks for in a turn: the care route's body, without the key of the tap. */
 export type Proposal = Turn["proposed_actions"][number];
@@ -98,4 +98,32 @@ export function proposalTaps(send: SendCare, newKey: () => string = () => crypto
       return run(proposal);
     },
   };
+}
+
+/** A need a button's care raised, with the whole number Casa shows after its «+». */
+export interface Raise {
+  need: Need;
+  amount: number;
+}
+
+// The needs in the order Casa draws them.
+const NEEDS: readonly Need[] = ["hunger", "energy", "hygiene", "fun", "affection"];
+
+/** The needs a care raised, from the deltas the engine answered with: what dropped or rounds to nothing is left out. */
+export function raisesOf(deltas: CareActionResult["deltas"]): Raise[] {
+  return NEEDS.flatMap((need) => {
+    const amount = Math.round(deltas[need] ?? 0);
+    return amount > 0 ? [{ need, amount }] : [];
+  });
+}
+
+/**
+ * What a tapped button says: it is done, and what it raised. Casa shows that over the pet as
+ * a «+N», but on a small phone the sheet covers the pet, so the button says it too.
+ */
+export function proposalDone(label: string, raises: readonly Raise[]): string {
+  const done = texts.chat.proposals.done(label);
+  if (raises.length === 0) return done;
+  const raised = raises.map(({ need, amount }) => texts.care.raisedNeed(texts.care.needs[need], amount));
+  return `${done} · ${texts.care.raisedNeeds(raised.join(", "))}`;
 }

@@ -37,8 +37,8 @@ export function useChat(petId: string, onTurn: (turn: Turn) => void) {
   const mark = useMutation(feedbackMutation(api, petId, queryClient));
   const { fetchNextPage } = messages;
   const send = useCallback(
-    (text: string, onSent: () => void) => {
-      mutate(turnRequest(text), { onSuccess: onSent });
+    (text: string, onFailed: () => void) => {
+      mutate(turnRequest(text), { onError: onFailed });
     },
     [mutate],
   );

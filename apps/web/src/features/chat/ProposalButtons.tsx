@@ -1,7 +1,7 @@
 import { texts } from "../../shared";
 import type { CareAction, CareActionResult } from "../../shared";
 import styles from "./ProposalButtons.module.css";
-import { proposalId, proposalLabel } from "./proposals";
+import { proposalDone, proposalId, proposalLabel } from "./proposals";
 import type { Offer, SendCare } from "./proposals";
 import { useProposalTaps } from "./useProposalTaps";
 
@@ -35,7 +35,7 @@ export function ProposalButtons({
             <li key={id} className={styles.said} role="status">
               {refused
                 ? texts.chat.proposals.refused(proposalLabel(proposal))
-                : texts.chat.proposals.done(proposalLabel(proposal))}
+                : proposalDone(proposalLabel(proposal), now?.state === "answered" ? now.raises : [])}
             </li>
           );
         }
@@ -53,7 +53,7 @@ export function ProposalButtons({
             </button>
             {now?.state === "failed" && (
               <span className={styles.failure} role="alert">
-                {texts.failure}
+                {now.text}
               </span>
             )}
           </li>
