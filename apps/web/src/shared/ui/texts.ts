@@ -208,7 +208,7 @@ export const texts = {
   care: {
     caringFor: (petName: string) => `Cuidas a ${petName}`,
     petArrivesWithPartner: "Tu mascota llegará cuando tu pareja se una.",
-    moods: { happy: "Feliz", normal: "Normal", sad: "Triste", sick: "Enferma" },
+    moods: { happy: "Feliz", normal: "Normal", sad: "Triste", sick: "Con malestar" },
     moodIs: (mood: string) => `Ánimo: ${mood}`,
     // The 3D figure, for screen readers; petting it has its own button.
     petFigure: (petName: string) => `${petName} en su casa`,
@@ -226,8 +226,8 @@ export const texts = {
       partner_missing: "A tu pareja le falta cuidar hoy",
       both_missing: "Os falta cuidar hoy a los dos",
     },
-    asleep: "Está dormida",
-    awake: "Está despierta",
+    asleep: "Durmiendo",
+    awake: "Con los ojos abiertos",
     needsTitle: "Necesidades",
     needs: { hunger: "Hambre", energy: "Energía", hygiene: "Higiene", fun: "Diversión", affection: "Cariño" },
     // After a care action: what it raised, read out once (the «+N» over the stage are drawing).
