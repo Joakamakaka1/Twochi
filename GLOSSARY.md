@@ -69,7 +69,7 @@ Una frase corta que dice la mascota en Casa sin pasar por el chat, según su án
 _Evitar_: mensaje, turno
 
 **Primera visita** (`firstVisit`):
-Mientras la pareja no ha hecho ningún cuidado: ningún gusto descubierto, ninguna racha (récord 0) y nadie ha cuidado hoy. El bocadillo se presenta en su voz y explica la casa, «sin probar» y la racha; deja de hacerlo en cuanto hay un cuidado, o antes si una necesidad pide.
+Mientras una persona no ha hecho ningún cuidado: ningún gusto descubierto, ninguna racha (récord 0) y ella no ha cuidado hoy, aunque su pareja sí (si la pareja solo acarició o bañó, que no deja gusto ni racha, también la ve). El bocadillo se presenta en su voz y explica la casa, «sin probar» y la racha, con sus frases en orden; deja de hacerlo en cuanto hay un cuidado suyo, o antes si una necesidad pide.
 
 **Cosquillas** (`tickle`):
 La reacción a muchos toques seguidos sobre la mascota. Solo se ve: no cambia ninguna necesidad.
@@ -113,10 +113,10 @@ Lo que hace la mascota con una comida o una actividad que odia (afinidad −2): 
 _Evitar_: rechazo cómico
 
 **Petición** (`asks`):
-Cuando una necesidad baja de 30, la mascota la pide en Casa. Ocurre dentro de la app; no es un aviso. Si pide varias, la **más urgente** (`mostUrgent`) es la más baja, y a igualdad la primera en el orden de las necesidades; Casa la destaca. Una necesidad que sube no pide, sea cual sea su valor: dormida, la energía sube y no pide.
+Cuando una necesidad baja de 30, la mascota la pide en Casa. Ocurre dentro de la app; no es un aviso. Si pide varias, el bocadillo pide primero comida, baño o cariño (la más baja de las tres, y a igualdad la primera en el orden de las necesidades), después jugar, si le queda energía para ello (15 o más), y la cama al final; Casa destaca el anillo de la necesidad que pide el bocadillo (`hintedNeed`), no el de la más baja. Una necesidad que sube no pide, sea cual sea su valor: dormida, la energía sube y no pide.
 
 **Petición suave** (`soft`):
-Lo que dice la mascota, a ratos, cuando no está feliz y ninguna necesidad pide: la más baja por debajo de 60. Solo la dice el bocadillo; no marca el anillo (la petición lo marca desde 30).
+Lo que dice la mascota cuando no está feliz y ninguna necesidad pide: la más baja por debajo de 70, la línea de feliz. Es la primera frase al abrir Casa y tras cada cuidado; después se reparte entre las demás frases que rotan. Solo la dice el bocadillo; no marca el anillo (la petición lo marca desde 30).
 
 **Algo que le encante** (`loved`):
 Lo que pide la mascota cuando solo le falta cariño y ya ha gastado las caricias de la hora: algo que le guste mucho, sin decir qué (el gusto se descubre cuidando, [ADR 0015](docs/adr/0015-tastes-hidden-by-the-api-not-by-rls.md)).

@@ -81,7 +81,7 @@ describe("the bubble at rest", () => {
   it("says something of its mood when nothing is urgent", () => {
     expect(chooseBubble(stateOf({ mood: "happy" }), null, FIRST)).toBe(phrases.moods.happy[0]);
     expect(chooseBubble(stateOf({ mood: "normal" }), null, FIRST)).toBe(phrases.moods.normal[0]);
-    expect(chooseBubble(stateOf({ mood: "sad", needs: { fun: 35 } }), null, FIRST)).toBe(phrases.moods.sad[0]);
+    expect(chooseBubble(stateOf({ mood: "sad" }), null, FIRST)).toBe(phrases.moods.sad[0]);
   });
 
   it("asks for the most urgent need under 30, before its mood", () => {
@@ -90,8 +90,9 @@ describe("the bubble at rest", () => {
     expect(chooseBubble(state, null, FIRST)).toBe(phrases.asks.hygiene[0]);
   });
 
-  it("asks for nothing at 30 or more", () => {
-    expect(chooseBubble(stateOf({ needs: { hunger: 30 } }), null, FIRST)).toBe(phrases.moods.normal[0]);
+  it("asks for nothing at 30 or more, only softly under 70", () => {
+    expect(chooseBubble(stateOf({ needs: { hunger: 30 } }), null, FIRST)).toBe(phrases.soft.hunger[0]);
+    expect(chooseBubble(stateOf({ needs: { hunger: 70 } }), null, FIRST)).toBe(phrases.moods.normal[0]);
   });
 
   it("hints at what it lacks most when sick, even when nothing is under 30", () => {
@@ -108,7 +109,7 @@ describe("the bubble at rest", () => {
 
   it("hints at sleep, not play, when it is bored and its energy asks for rest too", () => {
     const sick = stateOf({ mood: "sick", needs: { fun: 0, energy: 2, hunger: 60, hygiene: 60, affection: 60 } });
-    const asking = stateOf({ mood: "sad", needs: { fun: 0, energy: 29, hunger: 60, hygiene: 60, affection: 60 } });
+    const asking = stateOf({ mood: "sad", needs: { fun: 0, energy: 14, hunger: 60, hygiene: 60, affection: 60 } });
 
     expect(chooseBubble(sick, null, FIRST)).toBe(phrases.sick.energy[0]);
     expect(chooseBubble(asking, null, FIRST)).toBe(phrases.asks.energy[0]);
@@ -124,9 +125,12 @@ describe("the bubble at rest", () => {
 
   it("only says sleepy things while asleep, sick or asking", () => {
     const state = stateOf({ mood: "sick", asleep: true, needs: { hunger: 5 } });
+    const healthy = stateOf({ asleep: true, needs: { hunger: 5 } });
 
-    expect(chooseBubble(state, null, FIRST)).toBe(phrases.asleep.afternoon[0]);
-    expect(chooseBubble(state, null, LAST)).toBe(phrases.asleep.afternoon.at(-1));
+    expect(chooseBubble(state, null, FIRST)).toBe(phrases.asleepSick.unwell[0]);
+    expect(chooseBubble(state, null, LAST)).toBe(phrases.asleepSick.unwell.at(-1));
+    expect(chooseBubble(healthy, null, FIRST)).toBe(phrases.asleep.afternoon[0]);
+    expect(chooseBubble(healthy, null, LAST)).toBe(phrases.asleep.afternoon.at(-1));
   });
 });
 
@@ -187,9 +191,9 @@ describe("the bubble after a care action", () => {
 
     expect(chooseBubble(stateOf({ needs: { affection: 20 } }), enough, FIRST)).toBe(phrases.petLater[0]);
     expect(chooseBubble(stateOf({ needs: { affection: 29 } }), enough, LAST)).toBe(phrases.petLater.at(-1));
-    // TWO-122: the same 60 as the hour's limit memory (SOFT_ASK_BELOW), not the 30 of the rings.
-    expect(chooseBubble(stateOf({ needs: { affection: 59 } }), enough, FIRST)).toBe(phrases.petLater[0]);
-    expect(chooseBubble(stateOf({ needs: { affection: 60 } }), enough, FIRST)).toBe(phrases.enough[0]);
+    // TWO-122, TWO-128: the same 70 as the hour's limit memory (SOFT_ASK_BELOW), not the 30 of the rings.
+    expect(chooseBubble(stateOf({ needs: { affection: 69 } }), enough, FIRST)).toBe(phrases.petLater[0]);
+    expect(chooseBubble(stateOf({ needs: { affection: 70 } }), enough, FIRST)).toBe(phrases.enough[0]);
   });
 
   it("says «luego más mimos» when sick and affection is what it lacks most, even from 30 up", () => {
@@ -197,7 +201,7 @@ describe("the bubble after a care action", () => {
     const sick = (needs: Partial<NeedValues>) => stateOf({ mood: "sick", needs });
 
     expect(chooseBubble(sick({ affection: 35, hunger: 60, energy: 60 }), enough, FIRST)).toBe(phrases.petLater[0]);
-    expect(chooseBubble(sick({ affection: 65, hunger: 20 }), enough, FIRST)).toBe(phrases.enough[0]);
+    expect(chooseBubble(sick({ affection: 75, hunger: 20 }), enough, FIRST)).toBe(phrases.enough[0]);
   });
 
   it("says «luego más mimos» when sick and affection is under 30, whatever else it lacks more", () => {
