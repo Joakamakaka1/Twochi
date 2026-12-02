@@ -260,6 +260,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/memories": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Memories */
+        get: operations["memories_api_memories_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/memories/{memory_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Share Memory */
+        patch: operations["share_memory_api_memories__memory_id__patch"];
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -429,6 +463,37 @@ export interface components {
                 drawing?: components["schemas"]["Affinity"];
                 puzzle?: components["schemas"]["Affinity"];
             };
+        };
+        /**
+         * MemoriesOut
+         * @description What the caller told the pet they care for (`mine`, shared or not) and, in read
+         *     only, what their partner shared with the pet that represents them. Both newest
+         *     first; the partner's private memories are in neither.
+         */
+        MemoriesOut: {
+            /** Mine */
+            mine: components["schemas"]["MemoryOut"][];
+            /** Shared With My Pet */
+            shared_with_my_pet: components["schemas"]["MemoryOut"][];
+        };
+        /**
+         * MemoryOut
+         * @description A memory as the caller reads it.
+         */
+        MemoryOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Content */
+            content: string;
+            visibility: components["schemas"]["Visibility"];
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
         };
         /**
          * MessageExchangeOut
@@ -835,6 +900,19 @@ export interface components {
             input?: unknown;
             /** Context */
             ctx?: Record<string, never>;
+        };
+        /**
+         * Visibility
+         * @description Who may read a memory: only who told it, or both people of the couple.
+         * @enum {string}
+         */
+        Visibility: "speaker" | "couple";
+        /**
+         * VisibilityIn
+         * @description Who reads the memory from now on: `couple` shares it, `speaker` takes it back.
+         */
+        VisibilityIn: {
+            visibility: components["schemas"]["Visibility"];
         };
     };
     responses: never;
@@ -1394,6 +1472,89 @@ export interface operations {
                 };
             };
             /** @description No such answer of the caller's: unknown, not a pet's or someone else's. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        type: string;
+                        title: string;
+                        status: number;
+                        /** @enum {string} */
+                        code: "not_found";
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    memories_api_memories_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Twochi-Auth"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoriesOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    share_memory_api_memories__memory_id__patch: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Twochi-Auth"?: string | null;
+            };
+            path: {
+                memory_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VisibilityIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryOut"];
+                };
+            };
+            /** @description No such memory of the caller's to change: unknown, retired, told by their partner or of another couple. */
             404: {
                 headers: {
                     [name: string]: unknown;

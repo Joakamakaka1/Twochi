@@ -23,6 +23,7 @@ from twochi_application.persona import (
     TraitsFullError,
 )
 from twochi_application.ports import DatabaseUnavailableError
+from twochi_application.recollections import MemoryNotFoundError
 from twochi_application.tastes import NoPetYetError
 from twochi_domain.catalog import InvalidItemError
 
@@ -101,6 +102,11 @@ async def _traits_full(_request: Request, _error: Exception) -> JSONResponse:
 
 async def _message_not_found(_request: Request, _error: Exception) -> JSONResponse:
     # Unknown, not an answer, or anyone else's: only who talked ever sees a message.
+    return problem(404, "not_found", "Request failed")
+
+
+async def _memory_not_found(_request: Request, _error: Exception) -> JSONResponse:
+    # Unknown, retired, told by the partner or another couple's: one answer.
     return problem(404, "not_found", "Request failed")
 
 
@@ -189,6 +195,7 @@ def install(app: FastAPI) -> None:
     app.add_exception_handler(CategoryNotAllowedError, _category_not_allowed)
     app.add_exception_handler(TraitsFullError, _traits_full)
     app.add_exception_handler(MessageNotFoundError, _message_not_found)
+    app.add_exception_handler(MemoryNotFoundError, _memory_not_found)
     app.add_exception_handler(StyleSampleNotFoundError, _style_sample_not_found)
     app.add_exception_handler(StyleSamplesFullError, _style_samples_full)
     app.add_exception_handler(InvalidItemError, _invalid_item)

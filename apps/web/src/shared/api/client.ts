@@ -43,6 +43,11 @@ export type Turn = Schemas["TurnOut"];
 export type TurnBody = Schemas["TurnIn"];
 export type ChatMessage = Schemas["MessageOut"];
 export type ChatMessages = Schemas["MessagesOut"];
+// Recuerdos: the caller's memories and what their partner shared with their pet, a memory
+// and who may read it.
+export type Memories = Schemas["MemoriesOut"];
+export type Memory = Schemas["MemoryOut"];
+export type MemoryVisibility = Schemas["Visibility"];
 
 export interface ApiOptions {
   // Origin that serves /api: the page's own, in production and behind Vite's proxy.

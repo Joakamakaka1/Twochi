@@ -169,11 +169,11 @@ El trabajo del worker que, cada 15 minutos, encuentra las conversaciones normale
 **Episodio** (`episode`):
 La memoria que resume en dos a cuatro frases de qué se habló en una conversación, escrita al extraer las demás.
 
-**Recuerdos** (la pantalla):
+**Recuerdos** (la pantalla, `Recollections`):
 La pantalla donde cada persona ve las memorias que la mascota que cuida guarda de lo que le contó, para compartirlas u olvidarlas, y en solo lectura lo que su pareja compartió con su propia mascota.
 
 **Visibilidad** (`visibility`):
-Quién puede ver una memoria: solo quien la contó (`speaker`) o los dos (`couple`).
+Quién puede ver una memoria: solo quien la contó (`speaker`) o los dos (`couple`). Pasar una memoria de `speaker` a `couple` es **compartirla**, y volver, **dejar de compartirla**: solo lo decide quien la contó.
 
 **Modo espejo** (`mirror`):
 Chatear con tu propia mascota para comprobar que suena a ti. No escribe memorias ni cambia el juego.
