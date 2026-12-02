@@ -255,8 +255,8 @@ export const texts = {
     // After a care action: what it raised, read out once (the «+N» over the stage are drawing).
     raisedNeed: (need: string, amount: number) => `${need} +${String(amount)}`,
     raisedNeeds: (list: string) => `Sube: ${list}`,
-    // Next to a need under 30: the pet asks for it.
-    asksFor: "la pide",
+    // Over a need under 30: the pet asks for it. No article, so it reads the same for «Hambre» and «Cariño».
+    asksFor: "pide",
     // Read out with the need the pet asks for most, the one Casa highlights.
     asksForMost: "la que más pide",
     roomsTitle: "Habitaciones",

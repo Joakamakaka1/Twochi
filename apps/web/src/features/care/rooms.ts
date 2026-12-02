@@ -30,7 +30,15 @@ export function roomActions(room: Room, asleep: boolean): readonly CareAction[] 
   return [...new Set(shown)];
 }
 
-/** The room Casa opens in when nobody has been there yet: where the sleeper is, else the kitchen. */
-export function openingRoom(asleep: boolean): Room {
-  return asleep ? "bedroom" : "kitchen";
+/**
+ * The room Casa opens in: the one it was `kept` in, else (nobody has been there yet) where the
+ * sleeper is, or the kitchen. A pet asleep can be woken from any room, so it does not move Casa.
+ */
+export function openingRoom(asleep: boolean, kept: Room | null = null): Room {
+  return kept ?? (asleep ? "bedroom" : "kitchen");
+}
+
+/** The room a stored or typed-in value names, or none: a value that comes from outside is checked. */
+export function asRoom(value: unknown): Room | null {
+  return ROOMS.find((each) => each.room === value)?.room ?? null;
 }

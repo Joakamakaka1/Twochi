@@ -12,7 +12,7 @@ const CENTER = RING.size / 2;
 
 /**
  * The five needs as rings that empty as the need goes down. Each one keeps a real
- * `meter` over its ring for screen readers; the needs under 30 say «la pide», and the
+ * `meter` over its ring for screen readers; the needs under 30 say «pide», and the
  * one the pet's bubble hints at (`hinted`, bubble.ts) is highlighted and read out as the
  * one it asks for most.
  */
@@ -33,6 +33,12 @@ function NeedRing({ bar, urgent }: { bar: NeedBar; urgent: boolean }) {
   const meterId = `${id}-meter`;
   const nameId = `${id}-name`;
   const urgentId = `${id}-urgent`;
+  const asksId = `${id}-asks`;
+  // The meter holds a whole number: the value is interpolated every second, and a screen reader
+  // would read the fraction. The ring itself still moves smoothly.
+  const reading = Math.round(bar.value);
+  // «Hambre pide», or «Hambre la que más pide» for the highlighted one: never both.
+  const labelledBy = urgent ? `${nameId} ${urgentId}` : bar.asks ? `${nameId} ${asksId}` : nameId;
   return (
     <li className={styles.need} data-asks={bar.asks || undefined} data-urgent={urgent || undefined}>
       <span className={styles.ring}>
@@ -53,21 +59,25 @@ function NeedRing({ bar, urgent }: { bar: NeedBar; urgent: boolean }) {
         <span className={styles.icon} aria-hidden="true">
           {NEED_ICONS[bar.need]}
         </span>
-        {/* Named by its label and, for the one it asks for most, by a hidden «la que más pide». */}
+        {/* Named by its label and what the pet asks: «pide», or the hidden «la que más pide» for the highlighted one. */}
         <meter
           id={meterId}
           className={styles.meter}
           min={0}
           max={100}
-          value={bar.value}
-          aria-labelledby={urgent ? `${nameId} ${urgentId}` : nameId}
+          value={reading}
+          aria-labelledby={labelledBy}
         />
         {urgent && (
           <span id={urgentId} hidden>
             {texts.care.asksForMost}
           </span>
         )}
-        {bar.asks && <strong className={styles.asks}>{texts.care.asksFor}</strong>}
+        {bar.asks && (
+          <strong id={asksId} className={styles.asks} aria-hidden="true">
+            {texts.care.asksFor}
+          </strong>
+        )}
       </span>
       <label id={nameId} htmlFor={meterId} className={styles.name}>
         {texts.care.needs[bar.need]}
