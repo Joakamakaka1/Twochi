@@ -128,3 +128,8 @@ export const FACES: readonly Face[] = AFFINITIES.map((affinity) => ({
 export function tastesNotice(tastes: Tastes): string | null {
   return tastes.pet_id === null ? texts.care.petArrivesWithPartner : null;
 }
+
+/** What the Ficha announces once a rating is saved: the item and the face given to it. */
+export function tasteSaved(rating: TasteRating): string {
+  return texts.tastes.saved(texts.care.items[rating.item_key], texts.tastes.faces[rating.affinity]);
+}
