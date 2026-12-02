@@ -219,7 +219,7 @@ describe("what the bubble is keyed and announced by", () => {
   it("leaves the announcement of today counting and of the record to the badge, which has its own", () => {
     const before = { situation: "outcome:1", text: "¡Me encantan las caricias!" };
 
-    expect(spoken(before, `streak:counted:${String(NOON)}`, "¡Hoy contamos los dos! 8 días seguidos")).toBe(before);
+    expect(spoken(before, `streak:counted:${String(NOON)}`, "¡Hoy contamos! Ya llevamos 8 días seguidos.")).toBe(before);
     expect(spoken(before, `streak:record:${String(NOON)}`, "¡Récord! 9 días seguidos")).toBe(before);
   });
 
