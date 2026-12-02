@@ -204,6 +204,90 @@ def test_the_ended_streak_is_the_run_that_ended_not_the_best_one() -> None:
     assert best(both, both) == 4
 
 
+# The record to beat: the longest streak among those that ended before the current one.
+
+
+def to_beat(person: frozenset[date], partner: frozenset[date]) -> int:
+    return couple_streak(person, partner, today=TODAY).to_beat
+
+
+def test_a_couple_that_never_cared_has_no_record_to_beat() -> None:
+    assert to_beat(frozenset(), frozenset()) == 0
+
+
+def test_the_first_streak_has_no_record_to_beat() -> None:
+    both = days_back(1, 2, 3, 4)
+
+    assert streak(both, both) == 4
+    assert to_beat(both, both) == 0
+
+
+def test_a_streak_that_has_only_just_begun_has_no_record_to_beat() -> None:
+    both = days_back(0)
+
+    assert to_beat(both, both) == 0
+
+
+def test_the_record_to_beat_is_the_streak_that_came_before_the_current_one() -> None:
+    # A run of five days, a gap, then the current run of two.
+    both = days_back(0, 1, 3, 4, 5, 6, 7)
+
+    assert streak(both, both) == 2
+    assert to_beat(both, both) == 5
+
+
+def test_the_record_to_beat_is_the_longest_of_the_earlier_streaks() -> None:
+    # Runs of two, four and three days, oldest first, and the current run of one.
+    both = days_back(1, 3, 4, 5, 6, 8, 9, 10, 12, 13)
+
+    assert streak(both, both) == 1
+    assert to_beat(both, both) == 4
+
+
+def test_the_record_to_beat_stays_the_earlier_streak_once_the_current_one_passes_it() -> (
+    None
+):
+    # The earlier run of three, and a current one of five that is already the best.
+    both = days_back(0, 1, 2, 3, 4, 6, 7, 8)
+
+    assert streak(both, both) == 5
+    assert best(both, both) == 5
+    assert to_beat(both, both) == 3
+
+
+def test_the_record_to_beat_is_the_best_when_the_current_streak_is_broken() -> None:
+    both = days_back(4, 5, 6, 7)
+
+    assert streak(both, both) == 0
+    assert to_beat(both, both) == 4
+
+
+def test_the_record_to_beat_is_the_same_whether_or_not_today_counts_yet() -> None:
+    both = days_back(1, 2, 4, 5, 6)
+
+    assert to_beat(both, both) == 3
+    assert to_beat(both | days_back(0), both) == 3
+    assert to_beat(both | days_back(0), both | days_back(0)) == 3
+
+
+def test_the_record_to_beat_is_the_same_when_today_starts_a_new_streak() -> None:
+    both = days_back(3, 4, 5, 6)
+
+    assert to_beat(both, both) == 4
+    assert to_beat(both | days_back(0), both | days_back(0)) == 4
+
+
+def test_the_record_to_beat_counts_only_the_days_both_cared_on() -> None:
+    assert to_beat(days_back(1, 4, 5, 6), days_back(1, 4, 5)) == 2
+
+
+def test_the_record_to_beat_ignores_days_after_today() -> None:
+    tomorrow = frozenset({TODAY + timedelta(days=1), TODAY + timedelta(days=2)})
+    both = days_back(1, 2, 4, 5, 6)
+
+    assert to_beat(both | tomorrow, both | tomorrow) == 3
+
+
 # Today, said from the side of whoever looks: it counts, they miss it, their partner
 # misses it or both do.
 

@@ -10,6 +10,7 @@ const streak = (parts: Partial<Streak> = {}): Streak => ({
   best: 0,
   today: "both_missing",
   ended: 0,
+  to_beat: 0,
   ...parts,
 });
 
@@ -35,16 +36,58 @@ describe("streakMoment", () => {
     expect(streakMoment(before, after)).toBe("counted");
   });
 
-  it("says that the record has just been beaten when today counts and the best grows", () => {
-    const before = streak({ current: 5, best: 5, today: "you_missing" });
-    const after = streak({ current: 6, best: 6, today: "counted" });
+  it("says that the record has just been beaten the day the current streak passes the earlier one", () => {
+    const before = streak({ current: 5, best: 5, to_beat: 5, today: "you_missing" });
+    const after = streak({ current: 6, best: 6, to_beat: 5, today: "counted" });
 
     expect(streakMoment(before, after)).toBe("record");
   });
 
-  it("does not call the first streak a record: there was none to beat", () => {
-    const before = streak({ today: "you_missing" });
-    const after = streak({ current: 1, best: 1, today: "counted" });
+  it("does not call the first streak a record, however long it grows: there was none to beat", () => {
+    const first = streak({ today: "you_missing" });
+    const second = streak({ current: 1, best: 1, today: "counted" });
+    const third = streak({ current: 1, best: 1, today: "you_missing" });
+    const fourth = streak({ current: 2, best: 2, today: "counted" });
+    const fifth = streak({ current: 5, best: 5, today: "you_missing" });
+    const sixth = streak({ current: 6, best: 6, today: "counted" });
+
+    expect(streakMoment(first, second)).toBe("counted");
+    expect(streakMoment(third, fourth)).toBe("counted");
+    expect(streakMoment(fifth, sixth)).toBe("counted");
+  });
+
+  it("calls the record beaten once, and the days after it only count", () => {
+    const monday = streak({ current: 3, best: 4, to_beat: 4, today: "you_missing" });
+    const tuesday = streak({ current: 4, best: 4, to_beat: 4, today: "counted" });
+    const nextMorning = streak({ current: 4, best: 4, to_beat: 4, today: "you_missing" });
+    const wednesday = streak({ current: 5, best: 5, to_beat: 4, today: "counted" });
+    const thursdayMorning = streak({ current: 5, best: 5, to_beat: 4, today: "you_missing" });
+    const thursday = streak({ current: 6, best: 6, to_beat: 4, today: "counted" });
+
+    expect(streakMoment(monday, tuesday)).toBe("counted");
+    expect(streakMoment(nextMorning, wednesday)).toBe("record");
+    expect(streakMoment(thursdayMorning, thursday)).toBe("counted");
+  });
+
+  it("calls the record beaten when the streak that ties the earlier one is passed the next day", () => {
+    const tie = streak({ current: 4, best: 4, to_beat: 4, today: "counted" });
+    const nextMorning = streak({ current: 4, best: 4, to_beat: 4, today: "you_missing" });
+    const passed = streak({ current: 5, best: 5, to_beat: 4, today: "counted" });
+
+    expect(streakMoment(tie, nextMorning)).toBeNull();
+    expect(streakMoment(nextMorning, passed)).toBe("record");
+  });
+
+  it("does not call a record a streak that grows while still short of the earlier one", () => {
+    const before = streak({ current: 2, best: 6, to_beat: 6, today: "you_missing" });
+    const after = streak({ current: 3, best: 6, to_beat: 6, today: "counted" });
+
+    expect(streakMoment(before, after)).toBe("counted");
+  });
+
+  it("does not call a record a streak that starts again after a broken one", () => {
+    const before = streak({ best: 5, to_beat: 5, ended: 5, today: "you_missing" });
+    const after = streak({ current: 1, best: 5, to_beat: 5, today: "counted" });
 
     expect(streakMoment(before, after)).toBe("counted");
   });
@@ -113,11 +156,11 @@ describe("seeStreak", () => {
   });
 
   it("counts each moment, so each one has its own pulse", () => {
-    const first = seeStreak(null, streak({ current: 5, best: 5, today: "you_missing" }));
-    const second = seeStreak(first, streak({ current: 6, best: 6, today: "counted" }));
-    const third = seeStreak(second, streak({ current: 6, best: 6, today: "both_missing" }));
-    const fourth = seeStreak(third, streak({ current: 7, best: 7, today: "counted" }));
+    const first = seeStreak(null, streak({ current: 5, best: 5, to_beat: 5, today: "you_missing" }));
+    const second = seeStreak(first, streak({ current: 6, best: 6, to_beat: 5, today: "counted" }));
+    const third = seeStreak(second, streak({ current: 6, best: 6, to_beat: 5, today: "you_missing" }));
+    const fourth = seeStreak(third, streak({ current: 7, best: 7, to_beat: 5, today: "counted" }));
 
-    expect([second.moment, fourth.moment, fourth.count]).toEqual(["record", "record", 2]);
+    expect([second.moment, fourth.moment, fourth.count]).toEqual(["record", "counted", 2]);
   });
 });
