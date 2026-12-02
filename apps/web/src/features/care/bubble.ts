@@ -37,15 +37,16 @@ export interface BubbleState {
 }
 
 /**
- * Whether this is the couple's first visit: no taste discovered and never a streak (best
- * 0), which is all `GET /home` says of it. A care that only pets or bathes leaves both as
- * they were, so Casa also stops introducing once one is given (`givenCare`).
+ * Whether this is the couple's first visit (GLOSSARY.md, «Primera visita»): no taste
+ * discovered, never a streak (best 0) and nobody has cared today, which is all `GET /home`
+ * says of it: a petting or a bath leaves no taste and no streak, but it moves `today`.
+ * Right after a care Casa also stops introducing without waiting for that read (`givenCare`).
  */
 export function isFirstVisit(
   pet: Pick<NonNullable<Home["pet"]>, "discovered">,
-  streak: Pick<Home["streak"], "best">,
+  streak: Pick<Home["streak"], "best" | "today">,
 ): boolean {
-  return Object.keys(pet.discovered).length === 0 && streak.best === 0;
+  return Object.keys(pet.discovered).length === 0 && streak.best === 0 && streak.today === "both_missing";
 }
 
 /** Whether a care has been given by now: the engine applied this one, or one was before. */
@@ -253,6 +254,11 @@ function lacksAffection({ bars }: BubbleState): boolean {
   return bars.some((bar) => bar.need === "affection" && bar.value < SOFT_ASK_BELOW);
 }
 
+// The kind of item a care action gives: activities when playing, foods otherwise.
+function itemKind(action: CareAction): "activity" | "food" {
+  return action === "play" ? "activity" : "food";
+}
+
 function outcomePhrase(outcome: LastOutcome, state: BubbleState, random: () => number): string {
   if (outcome.action === "tickle") return pick(phrases.tickles, random);
   const { action, result } = outcome;
@@ -266,14 +272,12 @@ function outcomePhrase(outcome: LastOutcome, state: BubbleState, random: () => n
   if (raisesANeed(action) && !rose(result, RAISES[action])) {
     const { reaction } = result;
     if (reaction === null || reaction.affinity === 0) return pick(phrases.full[action], random);
-    const kind = action === "play" ? "activity" : "food";
-    return pick(phrases.fullTaste[kind][reaction.affinity], random)(texts.care.items[reaction.item_key]);
+    return pick(phrases.fullTaste[itemKind(action)][reaction.affinity], random)(texts.care.items[reaction.item_key]);
   }
   // What it was given goes before falling sick: the sick look already shows, and the
   // sick bubble comes once this one is over.
   if (result.reaction !== null) {
-    const kind = action === "play" ? "activity" : "food";
-    const phrase = pick(phrases.reactions[kind][result.reaction.affinity], random);
+    const phrase = pick(phrases.reactions[itemKind(action)][result.reaction.affinity], random);
     return phrase(texts.care.items[result.reaction.item_key]);
   }
   if (result.sickness === "fell_sick") return pick(phrases.fellSick, random);
@@ -305,19 +309,18 @@ function statePhrase(state: BubbleState, spent: boolean, luck: number): string {
   const { pet, bars } = state;
   if (pet.asleep) return rotated(phrases.asleep[dayPart(state.now)], state.round, luck);
   if (pet.mood === "sick") return rotated(phrases.sick[sickHint(bars, spent)], state.round, luck);
-  if (state.firstVisit === true) return rotated(phrases.intro, state.round, luck);
   const asked = askedHint(bars, spent);
   if (asked !== null) return rotated(phrases.asks[asked], state.round, luck);
+  if (state.firstVisit === true) return rotated(phrases.intro, state.round, luck);
   return moodPhrase(pet.mood, state, spent, luck);
 }
 
 /**
  * What the pet says (GLOSSARY.md, «Bocadillo»), in order: something neutral while a care
  * action has failed (unless it sleeps), the last outcome (tickles included) for a few
- * seconds, asleep, sick with a hint of what it lacks most, on the first visit an
- * introduction of the house (nothing is asked yet), the most urgent request under
- * 30 (the bed last, and no mimos once the hour's pettings are spent), and its mood, with
- * a soft request among its phrases. `random` picks among the phrases of that situation;
+ * seconds, asleep, sick with a hint of what it lacks most, the most urgent request under
+ * 30 (the bed last, and no mimos once the hour's pettings are spent), on the first visit
+ * an introduction of the house, and its mood, with a soft request among its phrases. `random` picks among the phrases of that situation;
  * at rest, the state's `round` moves it on to another one.
  */
 export function chooseBubble(state: BubbleState, last: LastOutcome | null, random: () => number): string {
@@ -341,9 +344,10 @@ export function bubbleSituation(state: BubbleState, last: LastOutcome | null): s
   if (pet.asleep) return "asleep";
   const spent = pettingsSpent(last, state.now);
   if (pet.mood === "sick") return `sick:${sickHint(bars, spent)}`;
-  if (state.firstVisit === true) return "intro";
   const asked = askedHint(bars, spent);
-  return asked !== null ? `asks:${asked}` : `mood:${pet.mood}`;
+  if (asked !== null) return `asks:${asked}`;
+  // Each phrase of the introduction says something new, so a screen reader hears each one.
+  return state.firstVisit === true ? `intro:${String(state.round)}` : `mood:${pet.mood}`;
 }
 
 /** What a screen reader was last told about the bubble, and what it was about. */

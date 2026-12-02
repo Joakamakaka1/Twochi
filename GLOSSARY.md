@@ -68,6 +68,9 @@ El ánimo más bajo. Empieza cuando la media de las necesidades cae por debajo d
 Una frase corta que dice la mascota en Casa sin pasar por el chat, según su ánimo, lo que pide y lo que acaba de pasar. Es genérica: la voz de su persona la pone el chat.
 _Evitar_: mensaje, turno
 
+**Primera visita** (`firstVisit`):
+Mientras la pareja no ha hecho ningún cuidado: ningún gusto descubierto, ninguna racha (récord 0) y nadie ha cuidado hoy. El bocadillo se presenta en su voz y explica la casa, «sin probar» y la racha; deja de hacerlo en cuanto hay un cuidado, o antes si una necesidad pide.
+
 **Cosquillas** (`tickle`):
 La reacción a muchos toques seguidos sobre la mascota. Solo se ve: no cambia ninguna necesidad.
 
@@ -110,7 +113,7 @@ Lo que hace la mascota con una comida o una actividad que odia (afinidad −2): 
 _Evitar_: rechazo cómico
 
 **Petición** (`asks`):
-Cuando una necesidad baja de 30, la mascota la pide en Casa. Ocurre dentro de la app; no es un aviso. Si pide varias, la **más urgente** (`mostUrgent`) es la más baja, y a igualdad la primera en el orden de las necesidades; Casa la destaca. Una necesidad que sube no pide, sea cual sea su valor: dormida, la energía sube y no pide. Antes que la cama (la energía) piden la comida, el baño y los mimos, el que más falte primero.
+Cuando una necesidad baja de 30, la mascota la pide en Casa. Ocurre dentro de la app; no es un aviso. Si pide varias, la **más urgente** (`mostUrgent`) es la más baja, y a igualdad la primera en el orden de las necesidades; Casa la destaca. Una necesidad que sube no pide, sea cual sea su valor: dormida, la energía sube y no pide.
 
 **Petición suave** (`soft`):
 Lo que dice la mascota, a ratos, cuando no está feliz y ninguna necesidad pide: la más baja por debajo de 60. Solo la dice el bocadillo; no marca el anillo (la petición lo marca desde 30).

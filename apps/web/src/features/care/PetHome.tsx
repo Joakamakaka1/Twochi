@@ -4,7 +4,7 @@ import type { MouseEvent, ReactNode } from "react";
 
 import { texts } from "../../shared";
 import type { CareAction, CareActionResult, Home, Turn } from "../../shared";
-import { bubbleKey, bubbleSituation, celebrating, chooseBubble, isFirstVisit } from "./bubble";
+import { bubbleKey, bubbleSituation, celebrating, chooseBubble } from "./bubble";
 import { CareDeltas } from "./CareDeltas";
 import type { CareFeedback } from "./CareDeltas";
 import { Celebration } from "./Celebration";
@@ -79,7 +79,7 @@ export function PetHome({
   const [cared, setCared] = useState<CareFeedback | null>(null);
   const now = useNow(TICK_MS);
   const { attach, react, tickle, perform } = usePetStage(pet);
-  const { last, luck, round, cared: caredSince, hear, hearTickle } = usePetBubble();
+  const { last, luck, round, firstVisit, hear, hearTickle } = usePetBubble(pet, streak);
   // Each outcome the engine gives plays its reaction and takes the bubble for a while,
   // unless it adds nothing to a giggle in course.
   const onOutcome = useCallback(
@@ -101,7 +101,6 @@ export function PetHome({
   const actions = roomActions(room, pet.asleep);
   const backdrop = roomBackdrop(room, pet);
   const bars = needBars(pet, now);
-  const firstVisit = !caredSince && isFirstVisit(pet, streak);
   const bubbleState = { pet, bars, now: now.getTime(), round, careFailed: care.failure !== null, firstVisit };
   const bubble = chooseBubble(bubbleState, last, () => luck);
   const healing = celebrating(last, now.getTime());

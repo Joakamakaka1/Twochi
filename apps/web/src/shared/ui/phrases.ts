@@ -101,15 +101,15 @@ export const phrases = {
       ],
       1: [
         (item) => `${item}, ¡qué rico! Pero ya he comido de sobra.`,
-        (item) => `¡Ñam, ${item}! Luego más, que ahora no me cabe.`,
+        (item) => `${item}… ¡ñam! Luego más, que ahora no me cabe.`,
       ],
       [-1]: [
         (item) => `${item}… no es lo mío. Y encima ya he comido de sobra.`,
-        (item) => `Mmm… ${item}. Ni con hambre, y encima no me cabe.`,
+        (item) => `${item}… mmm, ni con hambre, y encima no me cabe.`,
       ],
       [-2]: [
         (item) => `¿${item}? ¡Puaj! Y encima ya he comido de sobra.`,
-        (item) => `¡Agh, ${item}! ¡Qué asco, y encima no me cabe nada!`,
+        (item) => `¡${item}! ¡Agh, qué asco, y encima no me cabe nada!`,
       ],
     } satisfies Record<number, ItemPhrases>,
     activity: {
@@ -123,11 +123,11 @@ export const phrases = {
       ],
       [-1]: [
         (item) => `${item}… no es lo mío. Y encima ya he jugado de sobra.`,
-        (item) => `Mmm… ${item}. Mejor luego, que ya he jugado un montón.`,
+        (item) => `${item}… mejor luego, que ya he jugado un montón.`,
       ],
       [-2]: [
         (item) => `¿${item}? ¡Puaj! Y encima ya he jugado de sobra.`,
-        (item) => `¡Agh, ${item}! ¡Qué rollo, y encima ya me he divertido de sobra!`,
+        (item) => `¡${item}! ¡Agh, qué rollo, y encima ya me he divertido de sobra!`,
       ],
     } satisfies Record<number, ItemPhrases>,
   },
@@ -182,7 +182,7 @@ export const phrases = {
   // likes (ADR 0015).
   intro: [
     "¡Hola! Esta es mi casa. Fíjate en las habitaciones de abajo.",
-    "En la cocina me das de comer, y en el salón jugamos juntos.",
+    "En la cocina me das de comer, y en el salón, ¡a jugar!",
     "En el baño me das un baño, y en el dormitorio me acuestas cuando tengo sueño.",
     "Lo que pone «sin probar» aún no lo conozco: ¡dámelo y descubrimos qué tal me sienta!",
     "Cuando me falte algo, te lo pediré aquí y se marcará su anillo.",
@@ -201,7 +201,7 @@ export const phrases = {
     "¿Y si pruebo algo nuevo?",
     "Hay cosas que aún no he probado… ¿les damos una oportunidad?",
     "Me da curiosidad lo que todavía no conozco.",
-    "¿Y si descubrimos algo nuevo juntos?",
+    "¿Y si descubrimos algo nuevo? Me hace ilusión.",
   ],
   // While a care action has failed (the error is on screen): nothing cheerful.
   careTrouble: ["Mmm… no ha salido. ¿Lo probamos otra vez?", "Vaya… eso no ha funcionado.", "Algo no ha ido bien… ¿otra vez?"],
