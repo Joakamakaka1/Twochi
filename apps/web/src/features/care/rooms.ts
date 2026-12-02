@@ -34,3 +34,8 @@ export function roomActions(room: Room, asleep: boolean): readonly CareAction[] 
 export function openingRoom(asleep: boolean): Room {
   return asleep ? "bedroom" : "kitchen";
 }
+
+/** The room a stored or typed-in value names, or none: a value that comes from outside is checked. */
+export function asRoom(value: unknown): Room | null {
+  return ROOMS.find((each) => each.room === value)?.room ?? null;
+}

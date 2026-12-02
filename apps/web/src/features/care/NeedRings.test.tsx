@@ -51,7 +51,7 @@ describe("NeedRings", () => {
     expect(html).not.toContain("79.7");
   });
 
-  it("still marks «la pide» on every ring under 30", () => {
+  it("still marks «pide» on every ring under 30", () => {
     const html = renderToStaticMarkup(<NeedRings bars={asking} hinted="fun" />);
 
     expect(html.split(`>${texts.care.asksFor}<`)).toHaveLength(4);

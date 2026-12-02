@@ -44,7 +44,7 @@ La única cuenta con contraseña: entra con contraseña y TOTP para la prueba de
 ## Mascota y cuidado
 
 **Casa** (`Home`):
-La pantalla donde vive la mascota que cuidas, con cuatro habitaciones: cocina, baño, dormitorio y salón.
+La pantalla donde vive la mascota que cuidas, con cuatro habitaciones: cocina, baño, dormitorio y salón. Casa abre en la habitación donde la dejaste, también al recargar la página mientras dura la visita (la pestaña); si es la primera vez, en el dormitorio si la mascota duerme y en la cocina si no.
 
 **Mascota** (`Pet`):
 El avatar 3D de una persona de la pareja, con sus necesidades, su nivel y su voz.
