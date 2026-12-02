@@ -7,7 +7,15 @@ from datetime import datetime
 from typing import cast
 
 from twochi_application.ports import CareRecord, StoredCare
-from twochi_data.sql import Connection, Row, int_at, moment_at, text_at, uuid_at
+from twochi_data.sql import (
+    Connection,
+    Row,
+    int_at,
+    moment_at,
+    optional_text_at,
+    text_at,
+    uuid_at,
+)
 from twochi_domain.care import RULES_VERSION, CareAction, Reaction, SicknessChange
 from twochi_domain.catalog import Affinity, ItemKey, item_key
 from twochi_domain.errors import TwochiError
@@ -32,6 +40,16 @@ where pet_id = $1
   and action = 'pet'
   and created_at > $2
   and (payload ->> 'effective')::boolean
+"""
+
+# What a person did for the pet from the interface after a moment: action and item.
+_CARES_SINCE = """
+select distinct action, payload ->> 'item_key' as item_key
+from app.pet_events
+where pet_id = $1
+  and actor_user_id = $2
+  and source = 'ui'
+  and created_at > $3
 """
 
 # One pass over the pet's feedings and playings: the last one of each item. Only those
@@ -89,6 +107,19 @@ class PostgresPetEventRepository:
         """How many pettings with effect this pet got after `since`."""
         rows = await self._connection.fetch(_EFFECTIVE_PETS_SINCE, pet_id, since)
         return int_at(rows[0], "value")
+
+    async def cares_since(
+        self, pet_id: PetId, actor: UserId, since: datetime
+    ) -> frozenset[tuple[CareAction, ItemKey | None]]:
+        """The care this person gave the pet from the interface after `since`, each as
+        its action and its item (none for the actions that take none)."""
+        rows = await self._connection.fetch(_CARES_SINCE, pet_id, actor, since)
+        cares: set[tuple[CareAction, ItemKey | None]] = set()
+        for row in rows:
+            action = CareAction(text_at(row, "action"))
+            item = optional_text_at(row, "item_key")
+            cares.add((action, None if item is None else item_key(item)))
+        return frozenset(cares)
 
     async def record_care(
         self, care: CareRecord, *, at: datetime, idempotency_key: str

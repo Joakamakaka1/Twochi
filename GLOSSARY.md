@@ -138,7 +138,7 @@ Una respuesta de la mascota en el chat: emoción, animación, texto y acciones p
 _Evitar_: mensaje de la IA
 
 **Acción propuesta** (`proposed_actions`):
-Lo que la mascota pide en su turno («¿me haces tortilla?»), que llega como un botón («Darle tortilla») para el cuidador. Si lo toca, se aplica como cualquier acción de cuidado, con sus rechazos. El motor solo decide en seco qué botones se muestran: nunca aplica una propuesta en el turno ([ADR 0016](docs/adr/0016-proposed-actions-are-buttons-the-caretaker-taps.md)).
+Lo que la mascota pide en su turno («¿me haces tortilla?»), que llega como un botón («Darle tortilla») para el cuidador. Si lo toca, se aplica como cualquier acción de cuidado, con sus rechazos. El motor solo decide en seco qué botones se muestran: nunca aplica una propuesta en el turno ([ADR 0016](docs/adr/0016-proposed-actions-are-buttons-the-caretaker-taps.md)). Al volver a abrir el chat, la última respuesta conserva los suyos, los usados como «hecho» ([ADR 0029](docs/adr/0029-the-buttons-of-the-last-answer-live-in-the-history-judged-against-the-pet-now.md)).
 _Evitar_: acción automática
 
 **Propuesta descartada** (`dropped_actions`):

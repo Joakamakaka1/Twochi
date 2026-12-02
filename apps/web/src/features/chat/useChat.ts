@@ -3,9 +3,10 @@ import { useCallback, useMemo, useState } from "react";
 
 import { useApi } from "../../shared";
 import type { Turn } from "../../shared";
-import { chatFailureText, chatLines, messagesQuery, turnMutation, turnRequest } from "./chat";
+import { chatFailureText, chatLines, messagesKey, messagesQuery, turnMutation, turnRequest } from "./chat";
 import { feedbackMutation } from "./feedback";
 import { historyMessages } from "./history";
+import { askedAfterHistory } from "./proposals";
 import { reduceMessage, thinking } from "./turnStream";
 import type { TurnEvent } from "./turnStream";
 
@@ -41,9 +42,10 @@ export function useChat(petId: string, onTurn: (turn: Turn) => void) {
     },
     [mutate],
   );
+  const history = historyMessages(messages.data?.pages);
   return {
     lines: chatLines(
-      historyMessages(messages.data?.pages),
+      history,
       turn.isPending ? turn.variables : null,
       turn.isPending ? streaming.text : null,
     ),
@@ -64,11 +66,13 @@ export function useChat(petId: string, onTurn: (turn: Turn) => void) {
     // Waiting for the first words of the pet's answer: nothing of it is shown yet.
     thinking: turn.isPending && streaming.text === "",
     failure: chatFailureText(turn.error),
-    // The buttons of the last answer, under it, until the next message goes: `turnKey`
-    // names that turn, so a button tapped for one is never shown tapped for the next.
-    asked:
-      turn.isSuccess
-        ? { turnKey: turn.variables.client_message_id, proposals: turn.data.proposed_actions }
-        : null,
+    // The buttons of the last answer, under it, until the next message goes. They come with
+    // the history, which is read again after each turn (also one recovered by its key, which
+    // brings none of its own) and each time the sheet opens, and which keeps the used ones.
+    asked: turn.isPending ? null : askedAfterHistory(history),
+    // Reads the history again, for the buttons to follow what the care route just did.
+    reread: () => {
+      void queryClient.invalidateQueries({ queryKey: messagesKey(petId) });
+    },
   };
 }

@@ -25,7 +25,7 @@ from twochi_domain.chat import ChatMode
 from twochi_domain.errors import TwochiError
 from twochi_domain.feedback import FEEDBACK_NOTE_MAX_LENGTH, Feedback, FeedbackVerdict
 from twochi_domain.ids import PetId
-from twochi_domain.proposals import care_action_of
+from twochi_domain.proposals import OfferedAction, care_action_of
 from twochi_domain.turn import MESSAGE_MAX_LENGTH, Animation, Emotion, ProposedAction
 
 # Trimmed, up to the domain's length, under the one rule for written text (text.py):
@@ -67,6 +67,13 @@ class ProposedActionOut(BaseModel):
 
     action: CareAction
     item_key: FoodKey | ActivityKey | None
+
+
+class OfferedActionOut(ProposedActionOut):
+    """A button the chat shows when it is read again: `done` when the caretaker already
+    gave that care, so it reads «hecho» and is not offered again."""
+
+    done: bool
 
 
 class TurnOut(BaseModel):
@@ -123,7 +130,10 @@ class FeedbackIn(BaseModel):
 
 class MessageOut(BaseModel):
     """A message of the history. `status` comes on the caller's messages; `emotion`,
-    `animation` and `feedback` (their own mark) on the pet's answers."""
+    `animation` and `feedback` (their own mark) on the pet's answers. `proposed_actions`
+    are the buttons of the pet's last answer, only on the newest page and only when that
+    answer is the newest message: those the engine would still accept and those already
+    done. Every other message has none (TWO-125)."""
 
     id: int
     role: MessageRole
@@ -132,6 +142,7 @@ class MessageOut(BaseModel):
     emotion: Emotion | None
     animation: Animation | None
     feedback: MessageFeedbackOut | None
+    proposed_actions: list[OfferedActionOut]
     created_at: datetime
 
 
@@ -182,6 +193,13 @@ def _proposed_action_out(proposal: ProposedAction) -> ProposedActionOut:
     )
 
 
+def _offered_action_out(offered: OfferedAction) -> OfferedActionOut:
+    proposal = offered.proposal
+    return OfferedActionOut(
+        action=care_action_of(proposal.kind), item_key=proposal.item, done=offered.done
+    )
+
+
 def messages_out(page: MessagesPage) -> MessagesOut:
     """Map a page of the history to the response."""
     return MessagesOut(
@@ -210,6 +228,7 @@ def message_out(m: HistoryMessage) -> MessageOut:
         emotion=m.emotion,
         animation=m.animation,
         feedback=None if m.feedback is None else _mark_out(m.feedback),
+        proposed_actions=[_offered_action_out(o) for o in m.offered],
         created_at=m.created_at,
     )
 
