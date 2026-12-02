@@ -37,8 +37,16 @@ const TAB_IDS = TABS.map((each) => each.id);
 const traitFocusId = (id: string) => `trait-edit-${id}`;
 const sampleFocusId = (id: string) => `sample-delete-${id}`;
 
-function focusById(id: string) {
-  document.getElementById(id)?.focus();
+// Focuses the first of these that is in the page: a neighbour may be in its editor or asking
+// «¿Borrar…?», so its button is not there, and the list's heading comes after it.
+function focusById(...ids: string[]) {
+  for (const id of ids) {
+    const element = document.getElementById(id);
+    if (element !== null) {
+      element.focus();
+      return;
+    }
+  }
 }
 
 // The blocks that wait for /api/personas/me; the others show whatever happens to it.
@@ -153,7 +161,7 @@ function SectionView({ section, writes, maxLength }: { section: TraitSection; wr
   );
   const removed = (removedId: string) => {
     const next = removalFocus(editable, removedId);
-    focusById(next === null ? headingId : traitFocusId(next));
+    focusById(...(next === null ? [] : [traitFocusId(next)]), headingId);
   };
   return (
     <section aria-labelledby={headingId} className={styles.section}>
@@ -432,7 +440,7 @@ function SamplesView({ section, writes }: { section: SampleSection; writes: Writ
   const ids = section.samples.map((sample) => sample.id);
   const removed = (removedId: string) => {
     const next = removalFocus(ids, removedId);
-    focusById(next === null ? headingId : sampleFocusId(next));
+    focusById(...(next === null ? [] : [sampleFocusId(next)]), headingId);
   };
   return (
     <section aria-labelledby={headingId} className={styles.section}>
@@ -576,7 +584,9 @@ function DeleteControl({
           ref={keepButton}
           type="button"
           className={styles.small}
+          aria-disabled={sending}
           onClick={() => {
+            if (sending) return;
             focusNext.current = "delete";
             setAsking(false);
           }}
@@ -586,8 +596,11 @@ function DeleteControl({
         <button
           type="button"
           className={classes(styles.small, styles.quiet)}
-          disabled={sending}
+          // Not `disabled`: a disabled button with the focus drops it to the page, and a
+          // refusal would leave it there. Taps are ignored while the API has not answered.
+          aria-disabled={sending}
           onClick={() => {
+            if (sending) return;
             setSending(true);
             remove()
               .then(removed)

@@ -6,8 +6,6 @@ import {
   addSampleMutation,
   addTraitMutation,
   changeTraitMutation,
-  cleanSampleText,
-  cleanTraitText,
   deleteSampleMutation,
   deleteTraitMutation,
   personaQuery,
@@ -51,7 +49,7 @@ export function usePersonaWrites() {
     add: async (trait: NewTrait) => {
       setNotice(null);
       const stored = await add.mutateAsync(trait);
-      setNotice(savedNotice("traitAdded", cleanTraitText(trait.body.content)));
+      setNotice(savedNotice("traitAdded", stored.content));
       return stored;
     },
     // For a switch: whether the pet may use the trait.
@@ -81,7 +79,7 @@ export function usePersonaWrites() {
     addSample: async (sample: NewSample) => {
       setNotice(null);
       const stored = await addSample.mutateAsync(sample);
-      setNotice(savedNotice("sampleAdded", cleanSampleText(sample.body.content)));
+      setNotice(savedNotice("sampleAdded", stored.content));
       return stored;
     },
     // Deleting a sample makes room: a refused «añadir» for lack of it stops showing.
