@@ -4,14 +4,17 @@ import { describe, expect, it, vi } from "vitest";
 import { ApiError, AUTH_HEADER, createApi, NetworkError, SCREENS, pathFor, screenAt, titleFor } from "../../shared";
 import type { Memories, Memory } from "../../shared";
 import {
+  forgetMutation,
   MEMORIES_KEY,
   readMemories,
   rowsOfMine,
   rowsSharedWithMyPet,
+  sendForgetting,
   sendVisibility,
   visibilityMutation,
   visibilityNotice,
   withMemory,
+  withoutMemory,
   writeFailure,
 } from "./memories";
 
@@ -35,7 +38,7 @@ function apiAnswering(...answers: (() => Response)[]) {
   const api = createApi(() => Promise.resolve("jwt-1"), {
     baseUrl: "https://twochi.test",
     baseFetch: async (request) => {
-      const body: unknown = request.method === "GET" ? null : await request.clone().json();
+      const body: unknown = request.method === "GET" || request.method === "DELETE" ? null : await request.clone().json();
       sent.push({ request: `${request.method} ${request.url}`, body });
       headers.push(request.headers);
       const answer = answers[Math.min(sent.length, answers.length) - 1];
@@ -122,7 +125,7 @@ describe("rowsOfMine", () => {
   it("offers to share what only the person reads, and to stop sharing what is shared", () => {
     const rows = rowsOfMine([memory(FIRST, "Tiene un perro."), memory(SECOND, "Es alérgico al polen.", "couple")]);
 
-    expect(rows).toEqual([
+    expect(rows).toMatchObject([
       {
         id: FIRST,
         content: "Tiene un perro.",
@@ -295,6 +298,143 @@ describe("sharing a memory", () => {
     queryClient.removeQueries({ queryKey: MEMORIES_KEY });
 
     await observer.mutate({ id: FIRST, visibility: "couple" });
+
+    expect(queryClient.getQueryData(MEMORIES_KEY)).toBeUndefined();
+  });
+});
+
+describe("sendForgetting", () => {
+  it("deletes the memory in the path and takes the 204 as the answer", async () => {
+    const { api, sent } = apiAnswering(() => new Response(null, { status: 204 }));
+
+    await sendForgetting(api, { id: FIRST });
+
+    expect(sent).toEqual([{ request: `DELETE https://twochi.test/api/memories/${FIRST}`, body: null }]);
+  });
+
+  it("fails with the problem's code when the memory is not the caller's to forget", async () => {
+    const { api } = apiAnswering(problem(404, "not_found"));
+
+    const failure = await sendForgetting(api, { id: FIRST }).catch((error: unknown) => error);
+
+    expect(failure).toMatchObject({ status: 404, code: "not_found" });
+  });
+});
+
+describe("rowsOfMine, forgetting", () => {
+  it("offers every memory of the person to be forgotten, asking first and naming it", () => {
+    const rows = rowsOfMine([memory(FIRST, "Tiene un perro."), memory(SECOND, "Es alérgico al polen.", "couple")]);
+
+    expect(rows.map((row) => row.forget)).toEqual([
+      {
+        label: "Olvida esto",
+        name: "Olvidar «Tiene un perro.»",
+        question: "¿Olvidar «Tiene un perro.»?",
+        hint: expect.stringContaining("Seguirá en tu historial del chat") as unknown,
+      },
+      {
+        label: "Olvida esto",
+        name: "Olvidar «Es alérgico al polen.»",
+        question: "¿Olvidar «Es alérgico al polen.»?",
+        hint: expect.stringContaining("tu pareja tampoco lo verá") as unknown,
+      },
+    ]);
+  });
+});
+
+describe("withoutMemory", () => {
+  const data: Memories = {
+    mine: [memory(FIRST, "A"), memory(SECOND, "B")],
+    shared_with_my_pet: [memory(THIRD, "C", "couple")],
+  };
+
+  it("drops the memory from the person's own list and touches nothing else", () => {
+    const left = withoutMemory(data, FIRST);
+
+    expect(left.mine).toEqual([memory(SECOND, "B")]);
+    expect(left.shared_with_my_pet).toEqual(data.shared_with_my_pet);
+    expect(data.mine).toHaveLength(2);
+  });
+
+  it("never drops what the partner shared", () => {
+    expect(withoutMemory(data, THIRD)).toEqual(data);
+  });
+});
+
+describe("forgetting a memory", () => {
+  function forgettingWith(api: ReturnType<typeof createApi>) {
+    const queryClient = new QueryClient();
+    queryClient.setQueryData<Memories>(MEMORIES_KEY, {
+      mine: [memory(FIRST, "A"), memory(SECOND, "B")],
+      shared_with_my_pet: [],
+    });
+    const observer = new MutationObserver(queryClient, { ...forgetMutation(api, queryClient), retryDelay: 0 });
+    return { queryClient, observer };
+  }
+
+  it("takes the memory off the list once the API says so, and reads the list again for its siblings", async () => {
+    const { api, sent } = apiAnswering(() => new Response(null, { status: 204 }));
+    const { queryClient, observer } = forgettingWith(api);
+
+    await observer.mutate({ id: FIRST });
+
+    expect(queryClient.getQueryData<Memories>(MEMORIES_KEY)?.mine.map((each) => each.id)).toEqual([SECOND]);
+    expect(queryClient.getQueryState(MEMORIES_KEY)?.isInvalidated).toBe(true);
+    expect(sent.map((each) => each.request)).toEqual([`DELETE https://twochi.test/api/memories/${FIRST}`]);
+  });
+
+  it("keeps the memory on the list, not shown as forgotten, when the API refused", async () => {
+    const { api } = apiAnswering(problem(500, "internal_error"));
+    const { queryClient, observer } = forgettingWith(api);
+
+    const failure = await observer.mutate({ id: FIRST }).catch((error: unknown) => error);
+
+    expect(failure).toMatchObject({ status: 500 });
+    expect(queryClient.getQueryData<Memories>(MEMORIES_KEY)?.mine.map((each) => each.id)).toEqual([FIRST, SECOND]);
+    expect(queryClient.getQueryState(MEMORIES_KEY)?.isInvalidated).toBe(false);
+  });
+
+  it("reads the memories again when the memory was not the caller's to forget", async () => {
+    const { api } = apiAnswering(problem(404, "not_found"));
+    const { queryClient, observer } = forgettingWith(api);
+
+    await observer.mutate({ id: FIRST }).catch((error: unknown) => error);
+
+    expect(queryClient.getQueryState(MEMORIES_KEY)?.isInvalidated).toBe(true);
+  });
+
+  it("sends the same deletion again when the API may not have applied it", async () => {
+    const { api, sent } = apiAnswering(problem(503, "database_unavailable"), () => new Response(null, { status: 204 }));
+    const { queryClient, observer } = forgettingWith(api);
+
+    await observer.mutate({ id: FIRST });
+
+    expect(sent).toHaveLength(2);
+    expect(queryClient.getQueryData<Memories>(MEMORIES_KEY)?.mine.map((each) => each.id)).toEqual([SECOND]);
+  });
+
+  it("never sends a retry once the person has left", async () => {
+    const { api, calls } = apiOnHold();
+    const { queryClient, observer } = forgettingWith(api);
+
+    const forgetting = observer.mutate({ id: FIRST }).catch((error: unknown) => error);
+    await vi.waitFor(() => {
+      expect(calls).toHaveLength(1);
+    });
+    queryClient.getMutationCache().clear();
+    calls[0]?.respond(problem(503, "database_unavailable")());
+    await settle();
+
+    expect(calls).toHaveLength(1);
+    expect(await forgetting).toBeInstanceOf(Error);
+  });
+
+  it("writes nothing into a cache the person already left", async () => {
+    const { api } = apiAnswering(() => new Response(null, { status: 204 }));
+    const { queryClient, observer } = forgettingWith(api);
+    queryClient.removeQueries({ queryKey: MEMORIES_KEY });
+
+    await observer.mutate({ id: FIRST });
 
     expect(queryClient.getQueryData(MEMORIES_KEY)).toBeUndefined();
   });

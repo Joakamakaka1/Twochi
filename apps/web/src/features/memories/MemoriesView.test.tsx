@@ -29,6 +29,7 @@ function markup(
       notice={extra.notice ?? null}
       failure={extra.failure ?? null}
       onToggle={() => undefined}
+      onForget={() => undefined}
       onRetry={() => undefined}
     />,
   );
@@ -81,12 +82,15 @@ describe("the Recuerdos screen", () => {
     expect(html).toContain("Odia el cilantro.");
   });
 
-  it("gives each of the person's own memories one button named for what it does to that memory", () => {
+  it("gives each of the person's own memories a button to share it and one to forget it, named for the memory", () => {
     const html = markup(ready);
 
-    expect(html.match(/<button/g)).toHaveLength(2);
+    expect(html.match(/<button/g)).toHaveLength(4);
     expect(html).toContain('aria-label="Compartir «Tiene un perro.» con tu pareja"');
     expect(html).toContain('aria-label="Dejar de compartir «Es alérgico al polen.»"');
+    expect(html).toContain('aria-label="Olvidar «Tiene un perro.»"');
+    expect(html).toContain('aria-label="Olvidar «Es alérgico al polen.»"');
+    expect(html.match(/>Olvida esto</g)).toHaveLength(2);
     expect(html).toContain("Solo tú");
     expect(html).toContain("Compartido con tu pareja");
   });
@@ -109,10 +113,18 @@ describe("the Recuerdos screen", () => {
     expect(html.match(/<h2/g)).toHaveLength(2);
   });
 
+  it("asks nothing yet: the question comes only when a memory is asked to be forgotten", () => {
+    const html = markup(ready);
+
+    expect(html).not.toContain("¿Olvidar");
+    expect(html).not.toContain("Conservar");
+    expect(html).not.toContain('role="group"');
+  });
+
   it("holds every button while a change is in flight, and marks the one being saved as busy", () => {
     const html = markup(ready, { saving: FIRST });
 
-    expect(html.match(/aria-disabled="true"/g)).toHaveLength(2);
+    expect(html.match(/aria-disabled="true"/g)).toHaveLength(4);
     expect(html.match(/aria-busy="true"/g)).toHaveLength(1);
     expect(html).toMatch(/aria-label="Compartir «Tiene un perro\.» con tu pareja"[^>]*aria-busy="true"/);
   });

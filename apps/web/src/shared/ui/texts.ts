@@ -36,7 +36,8 @@ export const texts = {
   // and what the partner shared with their own pet.
   memories: {
     title: "Recuerdos",
-    intro: "Lo que la mascota que cuidas guarda de lo que le has contado. Es privado: solo lo ves tú hasta que decidas compartirlo.",
+    intro:
+      "Lo que la mascota que cuidas guarda de lo que le has contado. Es privado: solo lo ves tú hasta que decidas compartirlo, y puedes pedirle que lo olvide.",
     mine: {
       title: "Lo que recuerda de ti",
       empty: "Todavía no recuerda nada de lo que le has contado. Cuando charles con la mascota que cuidas, lo importante irá apareciendo aquí.",
@@ -51,8 +52,20 @@ export const texts = {
     unshare: "Dejar de compartir",
     shareNamed: (content: string) => `Compartir «${content}» con tu pareja`,
     unshareNamed: (content: string) => `Dejar de compartir «${content}»`,
+    // Forgetting asks first, in the memory's own place; «Conservar» is the safe way out.
+    forget: "Olvida esto",
+    forgetNamed: (content: string) => `Olvidar «${content}»`,
+    forgetQuestion: (content: string) => `¿Olvidar «${content}»?`,
+    forgetHint:
+      "Tu mascota dejará de recordarlo, y también lo que salió de esa misma conversación. Si lo compartiste, tu pareja tampoco lo verá. Seguirá en tu historial del chat.",
+    confirmForget: "Sí, olvidar",
+    keep: "Conservar",
     // Said in the status region once the API has stored the change.
-    notices: { shared: "Compartido con tu pareja.", unshared: "Ahora solo lo ves tú." },
+    notices: {
+      shared: "Compartido con tu pareja.",
+      unshared: "Ahora solo lo ves tú.",
+      forgotten: "Tu mascota ya no lo recuerda.",
+    },
     gone: "Esa memoria ya no está disponible para cambiarla. La lista se ha actualizado.",
   },
   // The Ficha (GLOSSARY.md, «Ficha», «Rasgo» and «Perspectiva»).
