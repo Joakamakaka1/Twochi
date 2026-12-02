@@ -107,13 +107,22 @@ export function seeingStreak(
   return { seen, saying: saying !== null && alreadySaid?.(saying.kind) !== true ? saying : told.saying };
 }
 
-// The streak's saying while the pet holds the bubble with it: for its 4 seconds from the
-// moment it begins, which is after the care it came from (the streak is read after the care
-// that made it, so that care says its words first), and it gives way to a care that came
-// after it was read. A sleeping pet does not say it.
+/**
+ * Whether the pet says the streak's `saying` at `now`: for its 4 seconds from the moment it
+ * begins, which is after the care it came from (the streak is read after the care that made
+ * it, so that care says its words first). A sleeping pet does not say it. It is the moment
+ * a saying counts as said, so one that is never due (asleep, or left before it began) is
+ * said another time.
+ */
+export function sayingDue(saying: StreakSaying, now: number, asleep: boolean): boolean {
+  return !asleep && now >= saying.at && now < saying.at + BUBBLE_MS;
+}
+
+// The streak's saying while the pet holds the bubble with it: when it is due, and it gives
+// way to a care that came after it was read.
 function currentSaying(state: BubbleState, outcome: LastOutcome | null): StreakSaying | null {
   const { saying, now } = state;
-  if (saying === undefined || state.pet.asleep || now < saying.at || now >= saying.at + BUBBLE_MS) return null;
+  if (saying === undefined || !sayingDue(saying, now, state.pet.asleep)) return null;
   return outcome === null || saying.readAt >= outcome.at ? saying : null;
 }
 

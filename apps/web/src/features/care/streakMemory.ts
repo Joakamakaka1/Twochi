@@ -1,15 +1,19 @@
+import type { StreakSaying } from "./bubble";
+
 /** Where the memory is kept: the browser's `localStorage`, or anything that gets and sets text. */
 type Place = Pick<Storage, "getItem" | "setItem">;
+
+type Kind = StreakSaying["kind"];
 
 /**
  * What the pet has already said of the streak, so a moment of it is said once a day however
  * often Casa mounts again (coming back from the Ficha or reloading the page): it outlives
- * the hook's state. `kind` is the moment (`StreakSaying["kind"]`) and `now` the clock in
- * milliseconds, whose local day is the day it is remembered for.
+ * the hook's state. `kind` is the moment and `now` the clock in milliseconds, whose local
+ * day is the day it is remembered for.
  */
 export interface StreakMemory {
-  has: (kind: string, now: number) => boolean;
-  add: (kind: string, now: number) => void;
+  has: (kind: Kind, now: number) => boolean;
+  add: (kind: Kind, now: number) => void;
 }
 
 interface Day {

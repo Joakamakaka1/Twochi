@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 
 import type { CareAction, CareActionResult, Home } from "../../shared";
-import { BUBBLE_MS, currentOutcome, givenCare, heard, isFirstVisit, sameOutcome, seeingStreak, tickled } from "./bubble";
+import { BUBBLE_MS, currentOutcome, givenCare, heard, isFirstVisit, sameOutcome, sayingDue, seeingStreak, tickled } from "./bubble";
 import type { LastOutcome, StreakSaying, StreakTold } from "./bubble";
 import { startRestRounds } from "./restRounds";
 import { streakMemory } from "./streakMemory";
@@ -49,11 +49,13 @@ function changed(before: Said, last: LastOutcome): Said {
  * of a situation the bubble starts and how it goes through them; the round moves it to
  * the next every 20 to 30 seconds (7 to 9 while it introduces the house), so a pet left
  * alone does not repeat itself. What it says of the streak is remembered by pet and day
- * outside Casa's life, so mounting Casa again does not say it again.
+ * outside Casa's life once it has said it (`now`, in milliseconds, is the clock Casa
+ * shows), so mounting Casa again does not say it again.
  */
 export function usePetBubble(
-  pet: Pick<NonNullable<Home["pet"]>, "discovered" | "id">,
+  pet: Pick<NonNullable<Home["pet"]>, "discovered" | "id" | "asleep">,
   streak: Home["streak"],
+  now: number,
 ) {
   const memory = useMemo(() => streakMemory(pet.id), [pet.id]);
   const [said, setSaid] = useState<Said>(() => ({
@@ -69,11 +71,14 @@ export function usePetBubble(
   // Done while rendering, as the badge does (useStreakMoment), so the bubble never shows a
   // frame without the moment.
   if (said.read !== streak) setSaid((before) => streakRead({ ...before, read: streak }, streak, Date.now(), memory));
-  // What the pet says of the streak is remembered once it is said, so another Casa does not.
+  // What the pet says of the streak is remembered once it is said, not when it is read:
+  // one that is not due while Casa is open (the pet asleep, or left before it began) is
+  // said when it is again.
   const saying: StreakSaying | undefined = said.told.saying ?? undefined;
+  const sayingNow = saying !== undefined && sayingDue(saying, now, pet.asleep);
   useEffect(() => {
-    if (saying !== undefined) memory.add(saying.kind, saying.readAt);
-  }, [memory, saying]);
+    if (saying !== undefined && sayingNow) memory.add(saying.kind, saying.readAt);
+  }, [memory, saying, sayingNow]);
   // Stable, so Casa's care taps (and their lock) live as long as Casa. An answer that
   // adds nothing to a giggle in course leaves it on screen.
   const hear = useCallback((action: CareAction, result: CareActionResult) => {
@@ -101,7 +106,7 @@ export function usePetBubble(
         Math.random,
         firstVisit,
       ),
-    [said.luck, firstVisit],
+    [said.luck, firstVisit, saying],
   );
   return { last: said.last, luck: said.luck, round: said.round, firstVisit, saying, hear, hearTickle };
 }
