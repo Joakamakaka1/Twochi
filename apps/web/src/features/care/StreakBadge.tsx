@@ -13,6 +13,12 @@ function headline({ current, best, ended }: Home["streak"]): string {
   return best > 0 ? texts.care.streakRestart : texts.care.streakStart;
 }
 
+// The record is worth saying when it is more than the streak the person is looking at: the
+// current one, or, with none going, the one that ended (the same days already say it).
+function bestToShow({ current, best, ended }: Home["streak"]): number | null {
+  return best > (current > 0 ? current : ended) ? best : null;
+}
+
 function announcement(moment: Exclude<StreakMoment, null>, current: number): string {
   const days = texts.care.streakDays(current);
   return moment === "record" ? texts.care.streakRecordNow(days) : texts.care.streakCountedNow(days);
@@ -20,8 +26,8 @@ function announcement(moment: Exclude<StreakMoment, null>, current: number): str
 
 /**
  * The couple's streak, the days in a row on which both cared for their pet, with the best
- * one they ever had when it is more than the current one (when they are the same the days
- * already say it) and, below, whether today counts or who still has to care. With no
+ * one they ever had when it is more than the current one, or than the one that just ended
+ * when none is going (when they are the same the days already say it) and, below, whether today counts or who still has to care. With no
  * streak, it invites them to start (or start again) instead of showing a zero; the day
  * after one broke, it says how long it was.
  *
@@ -32,13 +38,14 @@ function announcement(moment: Exclude<StreakMoment, null>, current: number): str
 export function StreakBadge({ streak }: { streak: Home["streak"] }) {
   const seen = useStreakMoment(streak);
   const started = streak.current > 0;
+  const best = bestToShow(streak);
   return (
     <span className={styles.root}>
       {/* Keyed by the count of moments, so each one starts its pulse again. */}
       <span key={seen.count} className={styles.badge} data-started={started || undefined} data-moment={seen.moment ?? undefined}>
         <span>
           <span aria-hidden="true">{started ? STREAK_ICON : STREAK_START_ICON}</span> {headline(streak)}
-          {streak.best > streak.current && ` ${texts.care.streakBest(streak.best)}`}
+          {best !== null && ` ${texts.care.streakBest(best)}`}
         </span>
         <span className={styles.today}>{texts.care.streakToday[streak.today]}</span>
       </span>

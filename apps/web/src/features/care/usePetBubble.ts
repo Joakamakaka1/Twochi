@@ -1,7 +1,18 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 
 import type { CareAction, CareActionResult, Home } from "../../shared";
-import { BUBBLE_MS, currentOutcome, givenCare, heard, isFirstVisit, sameOutcome, sayingDue, seeingStreak, tickled } from "./bubble";
+import {
+  BUBBLE_MS,
+  currentOutcome,
+  givenCare,
+  heard,
+  isFirstVisit,
+  sameOutcome,
+  sayingShown,
+  seeingStreak,
+  tickled,
+  waitingFor,
+} from "./bubble";
 import type { LastOutcome, StreakSaying, StreakTold } from "./bubble";
 import { startRestRounds } from "./restRounds";
 import { streakMemory } from "./streakMemory";
@@ -30,12 +41,15 @@ export function newSaid(): Said {
  * brings no moment, or one the pet said already (`memory`); with a new one, the pet says it
  * when the care in course has had its say, and with a new luck and the rounds from the
  * start, as with an outcome, unless that care is still talking, whose words keep their luck.
+ * `clock` is the time Casa shows: with no care to wait for, the pet begins on it, so it is
+ * the first thing seen when Casa opens, not a second later, when the clock ticks.
  */
-export function streakRead(before: Said, streak: Home["streak"], at: number, memory: StreakMemory): Said {
+export function streakRead(before: Said, streak: Home["streak"], at: number, memory: StreakMemory, clock?: number): Said {
   const outcome = currentOutcome(before.last, at);
   const after = outcome === null ? undefined : outcome.at + BUBBLE_MS;
   const told = seeingStreak(before.told, streak, at, {
     after,
+    clock,
     alreadySaid: (kind) => memory.has(kind, at),
   });
   const read = { ...before, read: streak };
@@ -45,11 +59,13 @@ export function streakRead(before: Said, streak: Home["streak"], at: number, mem
 }
 
 // What the bubble holds once `last` is the last outcome: a new outcome draws a new luck and
-// starts its rounds over; one that is the same event with only its memory changed (the
-// pettings spent, learned during a fit of tickles) leaves the words it was saying.
+// starts its rounds over, and the streak's saying, if it is still to be said, waits for it;
+// one that is the same event with only its memory changed (the pettings spent, learned
+// during a fit of tickles) leaves the words it was saying.
 function changed(before: Said, last: LastOutcome): Said {
   if (last === before.last) return before;
-  return sameOutcome(before.last, last) ? { ...before, last } : { ...before, last, luck: Math.random(), round: 0 };
+  if (sameOutcome(before.last, last)) return { ...before, last };
+  return { ...before, last, luck: Math.random(), round: 0, told: waitingFor(before.told, last) };
 }
 
 /** What the bubble holds once the engine answered `action` at `at`: the outcome, and whether a care has been given. */
@@ -65,14 +81,14 @@ export function tickling(before: Said, at: number): Said {
 }
 
 /**
- * The streak's saying that Casa has to remember as said at `now`: the one the pet is
- * saying, if any. What the pet says of the streak is remembered once it is said, not when
- * it is read: one that is not due while Casa is open (the pet asleep, or left before it
- * began) is said when it is again.
+ * The streak's saying that Casa has to remember as said at `now`: the one the bubble is
+ * showing (`chooseBubble`), if any. What the pet says of the streak is remembered once it
+ * is said, not when it is read or due: one that never reaches the bubble (the pet asleep, a
+ * care in the way, or left before it began) is said another time.
  */
 export function shownSaying(said: Said, now: number, asleep: boolean): StreakSaying | null {
   const { saying } = said.told;
-  return saying !== null && sayingDue(saying, now, asleep) ? saying : null;
+  return saying !== null && sayingShown(saying, currentOutcome(said.last, now), now, asleep) ? saying : null;
 }
 
 /**
@@ -95,7 +111,7 @@ export function usePetBubble(
   // finds the same ones with the same function (seeStreak), so each counts once in both.
   // Done while rendering, as the badge does (useStreakMoment), so the bubble never shows a
   // frame without the moment.
-  if (said.read !== streak) setSaid((before) => streakRead(before, streak, Date.now(), memory));
+  if (said.read !== streak) setSaid((before) => streakRead(before, streak, Date.now(), memory, now));
   const shown = shownSaying(said, now, pet.asleep);
   useEffect(() => {
     if (shown !== null) memory.add(shown.kind, shown.readAt);
