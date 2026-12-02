@@ -2529,6 +2529,28 @@ async def test_another_couples_memory_and_an_unknown_one_are_404_problems(
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("retirement", ["deleted_at = now()", "superseded_by = $2"])
+async def test_a_retired_memory_is_a_404_problem_for_whoever_told_it(
+    couples: Couples, game: TestClient, retirement: str
+) -> None:
+    couple = await couples.create()
+    other = await remember(couples, couple, couple.bruno, "Otra.")
+    memory = await remember(couples, couple, couple.bruno, "Retirada.")
+    args = (memory, other) if "$2" in retirement else (memory,)
+    await couples.admin.execute(
+        f"update app.memories set {retirement} where id = $1",  # noqa: S608
+        *args,
+    )
+
+    response = share_memory(
+        game, token_of(couple, couple.bruno), memory, {"visibility": "couple"}
+    )
+
+    assert response.status_code == 404
+    assert response.json()["code"] == "not_found"
+
+
+@pytest.mark.anyio
 @pytest.mark.parametrize(
     "body",
     [

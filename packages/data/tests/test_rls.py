@@ -1800,6 +1800,29 @@ async def test_a_second_couple_changes_the_visibility_of_nothing_of_the_first(
     assert await visibility_in_db(couples, shared) == "couple"
 
 
+@pytest.mark.parametrize("url", [ADMIN_URL, API_URL])
+async def test_an_update_never_returns_what_the_other_person_told_in_private(
+    couples: Couples, url: str
+) -> None:
+    couple = await couples.create()
+    memory = await add_memory(
+        couples, couple, speaker=couple.bruno, content="Secreto de Bruno."
+    )
+    leak = (
+        "with changed as ("
+        "  update app.memories set visibility = 'couple' where id = $1 "
+        "  returning content"
+        ") select count(*) as value from changed"
+    )
+
+    leaked = await as_authenticated(
+        couple.actor(couple.alice).claims, leak, memory, url=url
+    )
+
+    assert leaked == 0
+    assert await visibility_in_db(couples, memory) == "speaker"
+
+
 async def test_a_deleted_memory_keeps_its_visibility(couples: Couples) -> None:
     couple = await couples.create()
     memory = await add_memory(couples, couple, speaker=couple.bruno, content="Fuera.")
