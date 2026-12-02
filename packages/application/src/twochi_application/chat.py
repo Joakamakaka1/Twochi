@@ -1,10 +1,16 @@
 """The chat (GLOSSARY.md, «Conversación» and «Turno»): the caretaker writes and the pet
 answers with its voice. Three short transactions, and the voice outside all of them
-(Arquitectura y convenciones, «Un caso de uso de principio a fin»)."""
+(Arquitectura y convenciones, «Un caso de uso de principio a fin»).
+
+The answer comes whole (`take_turn`) or by parts (`stream_turn`): the pet's mood, its
+text as it is written and, last, the turn. Both are the same three transactions, and
+nothing is final until the whole turn is: the stored message, its metrics and the
+buttons come from it, never from the parts."""
 
 import asyncio
 import logging
-from collections.abc import Sequence
+from collections.abc import AsyncIterator, Sequence
+from contextlib import aclosing
 from dataclasses import dataclass, replace
 from datetime import datetime
 
@@ -15,6 +21,7 @@ from twochi_application.jobs import TurnRecorded
 from twochi_application.ports import (
     Claim,
     Clock,
+    ConversationHistory,
     Database,
     JobQueue,
     MessageRole,
@@ -26,6 +33,8 @@ from twochi_application.ports import (
     VoiceFailure,
     VoiceReply,
     VoiceRequest,
+    VoiceState,
+    VoiceText,
 )
 from twochi_domain.care import PETTING_WINDOW
 from twochi_domain.chat import (
@@ -38,16 +47,22 @@ from twochi_domain.chat import (
     claim_stale,
 )
 from twochi_domain.errors import TwochiError
-from twochi_domain.ids import PetId
-from twochi_domain.persona import PetPeople, render_persona
+from twochi_domain.ids import PersonaVersionId, PetId
+from twochi_domain.persona import PetPeople, RenderedPersona, render_persona
 from twochi_domain.pet import Pet, read_pet
 from twochi_domain.proposals import Vetted, vet_proposals
 from twochi_domain.turn import (
+    Animation,
+    Emotion,
     ProposedAction,
     Turn,
     TurnFault,
+    held_words,
+    partial_faults,
+    shown_text,
     turn_faults,
     turn_over_budget,
+    whole_words,
 )
 
 _log = logging.getLogger(__name__)
@@ -73,8 +88,55 @@ class TurnResult:
     fallback: FallbackReason | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class TurnState:
+    """The pet's emotion and clip: it reacts before it has finished its sentence."""
+
+    emotion: Emotion
+    animation: Animation
+
+
+@dataclass(frozen=True, slots=True)
+class TurnText:
+    """The text shown so far, whole words only and all of it, not what is new."""
+
+    text: str
+
+
+@dataclass(frozen=True, slots=True)
+class TurnEnd:
+    """The turn, validated and stored: the only event that is final, and the only one
+    with the buttons."""
+
+    result: TurnResult
+
+
+@dataclass(frozen=True, slots=True)
+class TurnReplacement:
+    """The fixed phrase, which takes the place of whatever was shown: the turn did not
+    come out, or the voice said what the caretaker must not read. Nothing was kept."""
+
+    result: TurnResult
+
+
+type TurnEvent = TurnState | TurnText | TurnEnd | TurnReplacement
+
+
 class TurnInProgressError(TwochiError):
     """A message with this key is still waiting for the pet's answer."""
+
+
+@dataclass(frozen=True, slots=True)
+class _Open:
+    """A message claimed as pending, with what the voice needs to answer it."""
+
+    cmd: TakeTurn
+    claim: Claim
+    version: PersonaVersionId
+    persona: RenderedPersona
+    history: ConversationHistory
+    request: VoiceRequest
+    deadline: datetime
 
 
 async def take_turn(
@@ -90,6 +152,46 @@ async def take_turn(
     stored, the slow work is enqueued for the worker; a queue that fails never breaks
     the turn.
     """
+    opened = await _begin(cmd, db=db, clock=clock)
+    if isinstance(opened, TurnResult):
+        return opened
+    answer = await _ask(voice, opened.request, deadline=opened.deadline, clock=clock)
+    return await _settle(opened, answer, db=db, queue=queue, clock=clock)
+
+
+async def stream_turn(
+    cmd: TakeTurn, *, db: Database, voice: PetVoice, queue: JobQueue, clock: Clock
+) -> AsyncIterator[TurnEvent]:
+    """The same turn by parts: the events of the pet answering, in order.
+
+    The message is claimed before this returns, so whatever refuses it (no such pet,
+    a message still in flight, a key reused) is raised here, before any event: the
+    caller has not started to answer yet. Then come the pet's mood, its text growing a
+    whole word at a time and, last, `TurnEnd` or `TurnReplacement`; the stream ends
+    there and never raises. A message already answered gets its stored turn, at once.
+
+    The text shown is checked before it is shown, with what the caretaker must never
+    read (ADR 0022): an avoided topic or a style sample said whole stops the answer, and
+    what was shown is replaced by the fixed phrase. Nothing else is final until the
+    end: the stored message, the metrics and the buttons come from the whole turn.
+    """
+    opened = await _begin(cmd, db=db, clock=clock)
+    if isinstance(opened, TurnResult):
+        return _only(_event_of(opened))
+    return _answering(opened, db=db, voice=voice, queue=queue, clock=clock)
+
+
+def _event_of(result: TurnResult) -> TurnEnd | TurnReplacement:
+    return TurnReplacement(result) if result.fallback is not None else TurnEnd(result)
+
+
+async def _only(event: TurnEvent) -> AsyncIterator[TurnEvent]:
+    yield event
+
+
+async def _begin(cmd: TakeTurn, *, db: Database, clock: Clock) -> TurnResult | _Open:
+    # The first transaction: a message already answered gives its turn, a new one is
+    # claimed as pending with everything the voice will hear.
     user = cmd.actor.user_id
     async with db.transaction(cmd.actor) as tx:
         now = clock.now()
@@ -128,7 +230,36 @@ async def take_turn(
         setting=setting,
         summary=history.summary,
     )
-    answer = await _ask(voice, request, deadline=now + TURN_BUDGET, clock=clock)
+    return _Open(
+        cmd=cmd,
+        claim=claim,
+        version=version,
+        persona=persona,
+        history=history,
+        request=request,
+        deadline=now + TURN_BUDGET,
+    )
+
+
+def _heard(opened: _Open) -> tuple[str, ...]:
+    # Only what the speaker said: the pet's own lines are not theirs.
+    return (
+        opened.cmd.text,
+        *(line.text for line in opened.history.lines if line.role is MessageRole.USER),
+    )
+
+
+async def _settle(
+    opened: _Open,
+    answer: VoiceReply | FallbackReason,
+    *,
+    db: Database,
+    queue: JobQueue,
+    clock: Clock,
+) -> TurnResult:
+    # The third transaction: the whole turn is judged and stored, or the fixed phrase.
+    cmd, claim, persona = opened.cmd, opened.claim, opened.persona
+    user = cmd.actor.user_id
     # Only returned once the answer is stored: every other way out returns inside.
     result = _fallback(FallbackReason.VOICE_FAILED)
     async with db.transaction(cmd.actor) as tx:
@@ -140,15 +271,7 @@ async def take_turn(
                 avoided=persona.avoided,
                 phrases=persona.phrases,
                 samples=persona.samples,
-                # Only what the speaker said: the pet's own lines are not theirs.
-                heard=(
-                    cmd.text,
-                    *(
-                        line.text
-                        for line in history.lines
-                        if line.role is MessageRole.USER
-                    ),
-                ),
+                heard=_heard(opened),
             )
         )
         if isinstance(answer, FallbackReason):
@@ -176,7 +299,7 @@ async def take_turn(
             turn = replace(answer.turn, proposed_actions=vetted.kept)
             kept = replace(answer, turn=turn)
             if not await tx.chat.complete(
-                claim, user, kept, version, at=at, dropped=vetted.dropped
+                claim, user, kept, opened.version, at=at, dropped=vetted.dropped
             ):
                 # Given up as lost while the voice answered: its retry got the fixed
                 # phrase.
@@ -187,11 +310,81 @@ async def take_turn(
             # tell them they touched a sensitive topic (ADR 0018).
             _log.info("pet turn fell back: %s", reason.value)
             fixed = fallback_turn(reason)
-            await tx.chat.fail(claim, user, fixed, version, at=clock.now())
+            await tx.chat.fail(claim, user, fixed, opened.version, at=clock.now())
             return _fallback(reason)
     # The answer is committed: now the worker may read it.
     await _enqueue(queue, TurnRecorded(claim.conversation_id))
     return result
+
+
+async def _answering(
+    opened: _Open, *, db: Database, voice: PetVoice, queue: JobQueue, clock: Clock
+) -> AsyncIterator[TurnEvent]:
+    persona = opened.persona
+    heard = _heard(opened)
+    # The turn's whole budget is one deadline: it is counted on the loop's own clock
+    # so each wait for the voice can be bounded by it without holding the stream.
+    left = max((opened.deadline - clock.now()).total_seconds(), 0.0)
+    limit = asyncio.get_running_loop().time() + left
+    answer: VoiceReply | FallbackReason = FallbackReason.VOICE_FAILED
+    shown = ""
+    held = held_words(persona.avoided)
+    mood: VoiceState | None = None
+    try:
+        async with aclosing(
+            voice.stream(opened.request, deadline=opened.deadline)
+        ) as parts:
+            while True:
+                try:
+                    async with asyncio.timeout_at(limit):
+                        part = await anext(parts)
+                except StopAsyncIteration:
+                    # It ended without giving the whole turn.
+                    break
+                if isinstance(part, VoiceState):
+                    if part != mood:
+                        mood = part
+                        yield TurnState(part.emotion, part.animation)
+                elif isinstance(part, VoiceText):
+                    faults = partial_faults(
+                        whole_words(part.text),
+                        avoided=persona.avoided,
+                        phrases=persona.phrases,
+                        samples=persona.samples,
+                        heard=heard,
+                    )
+                    if faults:
+                        # Stopped before the caretaker reads it: the topic never shows.
+                        answer = (
+                            FallbackReason.AVOIDED_TOPIC
+                            if TurnFault.AVOIDED_TOPIC in faults
+                            else FallbackReason.VOICE_FAILED
+                        )
+                        break
+                    text = shown_text(part.text, held=held)
+                    if len(text) > len(shown) and text.startswith(shown):
+                        shown = text
+                        yield TurnText(text)
+                else:
+                    answer = part
+                    break
+    except PetVoiceError as error:
+        answer = _reason_of(error)
+    except TimeoutError:
+        answer = FallbackReason.TIMED_OUT
+    except Exception as error:
+        # A bug in the adapter: the pet still answers, and the message is not left
+        # pending for a minute of 409s. Only the type: an error may carry the text.
+        _log.error("pet voice failed unexpectedly: %s", type(error).__name__)
+        answer = FallbackReason.VOICE_FAILED
+    try:
+        result = await _settle(opened, answer, db=db, queue=queue, clock=clock)
+    except Exception as error:
+        # The stream is open and cannot become a 500: the pet says its phrase. The
+        # message waits as pending until its retry finds it lost.
+        _log.error("pet turn could not be stored: %s", type(error).__name__)
+        result = _fallback(FallbackReason.VOICE_FAILED)
+    yield _event_of(result)
 
 
 async def _vet(
@@ -262,11 +455,7 @@ async def _ask(
         async with asyncio.timeout(left):
             return await voice.reply(request, deadline=deadline)
     except PetVoiceError as error:
-        if error.reason is VoiceFailure.TIMED_OUT:
-            return FallbackReason.TIMED_OUT
-        if error.reason is VoiceFailure.REFUSED:
-            return FallbackReason.REFUSED
-        return FallbackReason.VOICE_FAILED
+        return _reason_of(error)
     except TimeoutError:
         return FallbackReason.TIMED_OUT
     except Exception as error:
@@ -274,6 +463,14 @@ async def _ask(
         # pending for a minute of 409s. Only the type: an error may carry the text.
         _log.error("pet voice failed unexpectedly: %s", type(error).__name__)
         return FallbackReason.VOICE_FAILED
+
+
+def _reason_of(error: PetVoiceError) -> FallbackReason:
+    if error.reason is VoiceFailure.TIMED_OUT:
+        return FallbackReason.TIMED_OUT
+    if error.reason is VoiceFailure.REFUSED:
+        return FallbackReason.REFUSED
+    return FallbackReason.VOICE_FAILED
 
 
 def _fallback(reason: FallbackReason) -> TurnResult:

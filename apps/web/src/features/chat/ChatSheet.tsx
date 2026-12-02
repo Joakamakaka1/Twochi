@@ -178,7 +178,7 @@ export function ChatSheet({ petId, petName, opener, onTurn, care, onCare, onClos
             <li className={styles.empty}>{chat.loading ? texts.loading : texts.chat.empty(petName)}</li>
           )}
           {chat.lines.map((line) => (
-            <li key={line.key} className={styles.line} data-from={line.from}>
+            <li key={line.key} className={styles.line} data-from={line.from} aria-busy={line.writing}>
               <span className={styles.who}>{line.from === "pet" ? petName : texts.chat.you}</span>
               <p className={styles.text}>{line.text}</p>
               {line.note !== null && <span className={styles.note}>{line.note}</span>}
@@ -198,7 +198,7 @@ export function ChatSheet({ petId, petName, opener, onTurn, care, onCare, onClos
 
         {chat.asked !== null && <ProposalButtons key={chat.asked.turnKey} proposals={chat.asked.proposals} send={care} onCare={onCare} />}
 
-        {chat.isPending && (
+        {chat.thinking && (
           <p className={styles.thinking} role="status">
             {texts.chat.thinking(petName)}
           </p>

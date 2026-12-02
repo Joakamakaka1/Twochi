@@ -35,7 +35,7 @@ Once puertos, todos `typing.Protocol` definidos en `twochi_application`. Un puer
 
 | Puerto | Para qué | Adaptador real | En los tests |
 | --- | --- | --- | --- |
-| `PetVoice` | Generar el turno de la mascota | `agent`: Pydantic AI con Sonnet 5.5 | Doble que devuelve un turno fijo |
+| `PetVoice` | Generar el turno de la mascota, entero (`reply`) o por partes (`stream`) | `agent`: Pydantic AI con Sonnet 5.5 | Doble que devuelve un turno fijo, también por partes y con el corte a mitad a elegir |
 | `MemoryExtractor` | Sacar memorias de una conversación | `agent`: Haiku 5.5 | Doble |
 | `Embedder` | Vectorizar texto | `agent`: Voyage | Doble determinista |
 | `TurnJudge` | Puntuar una muestra de turnos | `evals`: Haiku 5.5 como alarma | Doble |
@@ -100,6 +100,7 @@ async def take_turn(
 - La ruta que lo llama cabe en diez líneas: valida el JWT `aal2`, construye `TakeTurn`, llama y devuelve el esquema Pydantic de respuesta.
 - La clave se reserva antes del modelo. El mensaje del usuario entra como pendiente en la primera transacción; un duplicado en vuelo recibe la respuesta guardada o un 409, y no paga otra llamada.
 - Un plazo, dos llamadas. El turno tiene 25 s y el puerto `PetVoice` hace dos llamadas al modelo como máximo, sea cual sea el fallo.
+- El turno por partes (`stream_turn`, [ADR 0028](../adr/0028-the-turn-by-events-the-guard-before-showing-and-a-turn-that-outlives-its-reader.md)) son las mismas tres transacciones con la voz en medio: reserva el mensaje antes de devolver el flujo, para que lo que lo rechaza sea un problema normal y no un evento; da la emoción y el clip, el texto en palabras enteras y, al final, `fin` o `reemplazo`; y pasa la guarda sobre lo que va a mostrar antes de mostrarlo. Nada es definitivo hasta el final: el mensaje, las métricas y los botones salen del turno entero, y un fallo a mitad es la frase fija en lugar de lo mostrado, nunca un error. El flujo no sale nunca con una excepción.
 - Sin memorias antes que sin respuesta. Si Voyage falla o tarda más de 2 s, el turno sigue sin recuerdos.
 - El encolado no tumba el turno. Se encola tras guardar la respuesta y con un plazo de 2 s; si SQS falla o tarda, se responde igual y el barrido recoge el trabajo.
 - El resumen rodante lo hace el worker, nunca el turno. `record_turn` pliega los 6 mensajes respondidos más antiguos cuando quedan más de 12 fuera del resumen, y el prompt oye el resumen y los mensajes posteriores, sin los olvidados. Repetir el trabajo no duplica nada: el guardado solo cambia el resumen si sigue cubriendo hasta donde se leyó. El puerto `SessionSummarizer` existe porque Haiku está al otro lado de la red, cuesta dinero y varía: sin él, `record_turn` no se podría probar sin gastar ni sin azar, y no sería un adaptador más de `PetVoice`, cuya entrada y salida son las de un turno.
@@ -159,6 +160,7 @@ El contrato es el OpenAPI que genera FastAPI, y los cambios de API y de esquema 
 - Idempotencia: toda escritura lleva su clave (`client_message_id`, `idempotency_key`), como ya fija Datos y vectores. Reintentar devuelve la respuesta original, o un 409 si la primera petición sigue en curso. Las escrituras que fijan un valor no llevan clave ([ADR 0017](../adr/0017-writes-that-set-a-value-need-no-key.md)).
 - Sin `/v1`. Front y API se despliegan juntos, pero la PWA instalada puede servir un bundle antiguo. Un campo o una ruta se retira en un despliegue posterior al que deja de usarlo.
 - El contrato del turno va en inglés: `emotion`, `animation`, `text` y `proposed_actions`, en ese orden por el SSE.
+- El turno por SSE es la misma ruta con `Accept: text/event-stream`; el JSON sigue siendo el contrato base. Eventos: `estado` (emoción y clip), `texto` (lo acumulado, en palabras enteras), `fin` (el turno con sus botones) y `reemplazo` (la frase fija en lugar de lo mostrado). Los nombres de los eventos van en español, como el resto de la interfaz con quien lee, y los datos son el JSON del turno. Un comentario `: open` abre la conexión y otro, `: ping`, la mantiene cada 10 s. El turno corre aunque el cliente se vaya, y el cliente lo pide por su `client_message_id` ([ADR 0028](../adr/0028-the-turn-by-events-the-guard-before-showing-and-a-turn-that-outlives-its-reader.md)).
 
 ### Base de datos
 - Todo el SQL vive en `twochi_data`. Parámetros `$1`, nunca cadenas formateadas. Columnas explícitas, sin `select *`. Una función por consulta.
@@ -199,7 +201,7 @@ Tres sitios donde un cambio pequeño tiene un efecto grande; cada uno con su reg
 - Toda llamada al modelo cumple estas reglas, que `pydantic_ai_voice.py` ya sigue y es el ejemplo. Dan 400 o rompen la caché, y no las nota ningún check:
   - `effort` en cada llamada, aunque valga el valor por defecto del modelo. Nunca `temperature`, `top_p`, `top_k`, prefill ni un `tool_choice` forzado (`any` o `tool`), y el thinking se deja adaptativo: Sonnet 5.5 rechaza esos parámetros.
   - `max_tokens` es el tope de coste de la llamada, con el thinking dentro. Un `stop_reason: max_tokens` es un fallo aunque el JSON sea válido, y el reintento no sube el tope.
-  - El SDK con `max_retries=0` y Pydantic AI con `retries={'output': 0}`. En el turno cabe un solo reintento propio, y solo si queda plazo. Un trabajo del worker no tiene plazo de usuario: lo reintenta la cola, no la llamada.
+  - El SDK con `max_retries=0` y Pydantic AI con `retries={'output': 0}`. En el turno cabe un solo reintento propio, y solo si queda plazo y, por SSE, solo mientras no se haya dado texto. Un trabajo del worker no tiene plazo de usuario: lo reintenta la cola, no la llamada.
   - El historial entra solo como texto, reconstruido desde la base, sin bloques de thinking. Lo fijo (reglas, ficha) va antes de los puntos de caché y lo que cambia en cada llamada (fecha, estado, memorias, resumen, aviso de reintento, mensaje), después.
   - Tools, `tool_choice`, `effort`, thinking y esquema de salida son fijos por tipo de llamada: cambiar uno invalida la caché. El esquema va por `NativeOutput`, no por una tool forzada.
   - Los enums que escribe el modelo se leen sin distinguir mayúsculas y no llevan valores que solo difieran en ellas; longitudes y rangos se validan en código, porque el esquema no los aplica.

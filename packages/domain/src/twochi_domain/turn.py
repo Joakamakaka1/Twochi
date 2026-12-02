@@ -138,6 +138,71 @@ def turn_faults(
     return tuple(found)
 
 
+# What is shown lags this many words behind what is checked, at least: a style sample
+# said word for word trips the guard at its sixth word, so only the first can have been
+# read, and a topic spelled out in letters is cut before its last five.
+HELD_WORDS = 5
+
+
+def held_words(avoided: Sequence[str]) -> int:
+    """How many words wait to be checked before they are shown: a topic of N words trips
+    the guard at its last word, so N - 1 of them must still be waiting."""
+    longest = max((len(skeleton_words(topic)) for topic in avoided), default=0)
+    return max(HELD_WORDS, longest - 1)
+
+
+def whole_words(partial: str) -> str:
+    """The part of a half-written text that can be checked: whole words only.
+
+    The last word may still grow (the topic it is the start of included), so it waits
+    for what follows it. What is checked only grows as the text does.
+    """
+    last = max((i for i, c in enumerate(partial) if c.isspace()), default=0)
+    return partial[:last].rstrip()
+
+
+def shown_text(partial: str, *, held: int = HELD_WORDS) -> str:
+    """The part of a half-written text that may reach the caretaker: the checked words
+    but the last `held`, which wait to be checked together with what follows. A word is
+    what the guard counts as one: a lone emoji or dash is not. What is shown only grows
+    as the text does."""
+    words = [
+        word
+        for word in re.finditer(r"\S+", whole_words(partial))
+        if skeleton_words(word.group())
+    ]
+    if len(words) <= held:
+        return ""
+    return partial[: words[-held - 1].end()]
+
+
+# Not faults of an answer half written: it is empty until it starts, and it reads as
+# English until the Spanish around a borrowed phrase arrives.
+_ONLY_WHOLE = frozenset({TurnFault.EMPTY, TurnFault.NOT_SPANISH})
+
+
+def partial_faults(
+    text: str,
+    *,
+    avoided: Sequence[str],
+    heard: Sequence[str],
+    samples: Sequence[str] = (),
+    phrases: Sequence[str] = (),
+) -> tuple[TurnFault, ...]:
+    """The faults of a half-written text, which is checked before it is shown: what the
+    caretaker must never read, an avoided topic or a style sample said whole (ADR 0022),
+    cannot wait for the end of the answer. A text not written yet is no fault, and a
+    language is read on the whole answer only: its beginning can pass for English."""
+    faults = turn_faults(
+        Turn(Emotion.CALM, Animation.IDLE, text),
+        avoided=avoided,
+        heard=heard,
+        samples=samples,
+        phrases=phrases,
+    )
+    return tuple(fault for fault in faults if fault not in _ONLY_WHOLE)
+
+
 def turn_over_budget(latency_ms: int, cost_usd: Decimal) -> bool:
     """Whether a kept turn took longer or cost more than it should (criterion 6)."""
     return latency_ms > TURN_LATENCY_BUDGET_MS or cost_usd > TURN_COST_BUDGET_USD

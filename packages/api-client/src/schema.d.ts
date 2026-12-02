@@ -1341,13 +1341,14 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
+            /** @description The turn in JSON, or with `Accept: text/event-stream` a stream of events: `estado` (emotion and clip, before the text), `texto` (the text so far, whole words), then `fin` (the turn, with its buttons) or `reemplazo` (the fixed phrase in place of what was shown). Both carry the JSON turn. Comments are the open connection and a heartbeat every 10 s. */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": components["schemas"]["TurnOut"];
+                    "text/event-stream": string;
                 };
             };
             /** @description Validation Error */

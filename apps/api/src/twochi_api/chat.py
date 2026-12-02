@@ -82,6 +82,19 @@ class TurnOut(BaseModel):
     fallback: bool
 
 
+class TurnStateOut(BaseModel):
+    """The `estado` event of the stream: the pet's emotion and clip, before its text."""
+
+    emotion: Emotion
+    animation: Animation
+
+
+class TurnTextOut(BaseModel):
+    """The `texto` event of the stream: the text so far, all of it, whole words only."""
+
+    text: str
+
+
 class MessageFeedbackOut(BaseModel):
     """What the caller said of a pet's answer."""
 
