@@ -1342,8 +1342,10 @@ async def test_the_open_conversation_lists_its_messages(
         "emotion",
         "animation",
         "feedback",
+        "proposed_actions",
         "created_at",
     }
+    assert listed[1]["proposed_actions"] == []
 
 
 @pytest.mark.anyio

@@ -66,10 +66,11 @@ export function useChat(petId: string, onTurn: (turn: Turn) => void) {
     // Waiting for the first words of the pet's answer: nothing of it is shown yet.
     thinking: turn.isPending && streaming.text === "",
     failure: chatFailureText(turn.error),
-    // The buttons of the last answer, under it, until the next message goes. They come with
-    // the history, which is read again after each turn (also one recovered by its key, which
-    // brings none of its own) and each time the sheet opens, and which keeps the used ones.
-    asked: turn.isPending ? null : askedAfterHistory(history),
+    // The buttons of the last answer, under it, until the next message goes (even one that
+    // fails). They come with the history, which is read again after each turn (also one
+    // recovered by its key, which brings none of its own) and each time the sheet opens, and
+    // which keeps the used ones.
+    asked: turn.isPending || turn.isError ? null : askedAfterHistory(history),
     // Reads the history again, for the buttons to follow what the care route just did.
     reread: () => {
       void queryClient.invalidateQueries({ queryKey: messagesKey(petId) });

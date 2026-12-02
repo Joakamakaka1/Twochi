@@ -47,6 +47,7 @@ async def ask(
     pet_id: PetId,
     *proposals: ProposedAction,
     key: str | None = None,
+    at: datetime = T0,
 ) -> str:
     key = key or str(uuid4())
     voice = FakePetVoice(
@@ -54,7 +55,7 @@ async def ask(
     )
     command = TakeTurn(actor=actor, pet_id=pet_id, client_message_id=key, text="Hola")
     await take_turn(
-        command, db=db, voice=voice, queue=FakeJobQueue(), clock=FixedClock(T0)
+        command, db=db, voice=voice, queue=FakeJobQueue(), clock=FixedClock(at)
     )
     return key
 
@@ -155,6 +156,23 @@ async def test_a_button_the_caretaker_tapped_comes_back_as_done(
         OfferedAction(ASK_TORTILLA, done=True),
         OfferedAction(ASK_BALL),
     )
+
+
+async def test_a_care_given_before_the_answer_does_not_do_its_button(
+    couples: Couples, db: PostgresDatabase
+) -> None:
+    couple = await couples.create(needs_of_alices_pet={Need.HUNGER: 40}, updated_at=T0)
+    bruno = couple.actor(couple.bruno)
+    await ask(db, bruno, couple.pet_of_alice.id, ASK_TORTILLA)
+    await give(db, couple, CareAction.FEED, FoodKey.TORTILLA)
+
+    # The pet asks for the same tortilla again, after the first one was eaten.
+    await ask(
+        db, bruno, couple.pet_of_alice.id, ASK_TORTILLA, at=T0 + timedelta(minutes=5)
+    )
+    page = await read(db, couple, at=T0 + timedelta(minutes=6))
+
+    assert page.messages[-1].offered == (OfferedAction(ASK_TORTILLA),)
 
 
 async def test_only_the_newest_page_brings_buttons(

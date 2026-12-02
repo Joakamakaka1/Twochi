@@ -116,7 +116,11 @@ class PostgresPetEventRepository:
         rows = await self._connection.fetch(_CARES_SINCE, pet_id, actor, since)
         cares: set[tuple[CareAction, ItemKey | None]] = set()
         for row in rows:
-            action = CareAction(text_at(row, "action"))
+            name = text_at(row, "action")
+            # An action this engine does not know cannot be a button's care.
+            if name not in CareAction:
+                continue
+            action = CareAction(name)
             item = optional_text_at(row, "item_key")
             cares.add((action, None if item is None else item_key(item)))
         return frozenset(cares)
