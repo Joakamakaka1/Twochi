@@ -247,7 +247,7 @@ export const texts = {
       counted: "Hoy ya cuenta",
       you_missing: "Te falta cuidar hoy",
       partner_missing: "A tu pareja le falta cuidar hoy",
-      both_missing: "Os falta cuidar hoy a los dos",
+      both_missing: "Hoy os falta cuidar",
     },
     asleep: "Durmiendo",
     needsTitle: "Necesidades",

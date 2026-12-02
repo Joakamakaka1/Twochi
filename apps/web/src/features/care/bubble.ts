@@ -50,13 +50,26 @@ export interface BubbleState {
 }
 
 /**
- * What the pet says of the streak, and when it began saying it: today has just counted, the
- * record was just beaten, or the streak ended yesterday (with the days it lasted).
+ * What the pet says of the streak, and when it begins saying it: today has just counted, the
+ * record was just beaten, or the streak ended yesterday (with the days it lasted). `readAt`
+ * is when Casa read it; `at`, when the pet begins to say it, is that moment or, if a care's
+ * words are still on screen, when they end (`seeingStreak`).
  */
 export interface StreakSaying {
   kind: NonNullable<StreakMoment> | "ended";
   days: number;
   at: number;
+  readAt: number;
+}
+
+/**
+ * What a read of the streak has besides the streak: `after`, when the words of the care in
+ * course end, which the streak waits for; and `alreadySaid`, whether a moment was said
+ * already (before Casa mounted again), which is not said twice.
+ */
+export interface StreakReading {
+  after?: number | undefined;
+  alreadySaid?: ((kind: StreakSaying["kind"]) => boolean) | undefined;
 }
 
 /** What Casa knows of the streak: the one it last saw (with its moments counted) and what the pet last said of it. */
@@ -67,33 +80,50 @@ export interface StreakTold {
 
 // The ended streak is said the first time Casa reads it, or when it changes, while no
 // other is going: the day after it broke, and then not again until it does.
-function endedSaying(before: StreakSeen | null, { streak }: StreakSeen, at: number): StreakSaying | null {
+function endedSaying(before: StreakSeen | null, { streak }: StreakSeen, readAt: number, at: number): StreakSaying | null {
   const isNew = before === null || before.streak.ended !== streak.ended;
-  return isNew && streak.ended > 0 && streak.current === 0 ? { kind: "ended", days: streak.ended, at } : null;
+  return isNew && streak.ended > 0 && streak.current === 0 ? { kind: "ended", days: streak.ended, at, readAt } : null;
 }
 
 /**
  * What Casa knows after reading the streak at `at`: the streak seen by `seeStreak`, the very
  * function the badge pulses with, so a moment is the same moment for both and counts once,
  * and what the pet says of it, which keeps the last thing it said until a new moment comes.
- * The same read again changes nothing.
+ * The same read again changes nothing. The pet begins to say a moment once the care in course
+ * has had its say (`after`), and not at all if it said it already (`alreadySaid`).
  */
-export function seeingStreak(told: StreakTold, streak: Home["streak"], at: number): StreakTold {
+export function seeingStreak(
+  told: StreakTold,
+  streak: Home["streak"],
+  readAt: number,
+  { after = 0, alreadySaid }: StreakReading = {},
+): StreakTold {
   const seen = seeStreak(told.seen, streak);
   if (seen === told.seen) return told;
   const moment = seen.moment;
+  const at = Math.max(readAt, after);
   const saying: StreakSaying | null =
-    moment === null ? endedSaying(told.seen, seen, at) : { kind: moment, days: streak.current, at };
-  return { seen, saying: saying ?? told.saying };
+    moment === null ? endedSaying(told.seen, seen, readAt, at) : { kind: moment, days: streak.current, at, readAt };
+  return { seen, saying: saying !== null && alreadySaid?.(saying.kind) !== true ? saying : told.saying };
 }
 
-// The streak's saying while the pet still holds the bubble with it: it is read after the care
-// that made it, so it goes before that care's outcome, and gives way to a care that came after
-// it. A sleeping pet does not say it.
+/**
+ * Whether the pet says the streak's `saying` at `now`: for its 4 seconds from the moment it
+ * begins, which is after the care it came from (the streak is read after the care that made
+ * it, so that care says its words first). A sleeping pet does not say it. It is the moment
+ * a saying counts as said, so one that is never due (asleep, or left before it began) is
+ * said another time.
+ */
+export function sayingDue(saying: StreakSaying, now: number, asleep: boolean): boolean {
+  return !asleep && now >= saying.at && now < saying.at + BUBBLE_MS;
+}
+
+// The streak's saying while the pet holds the bubble with it: when it is due, and it gives
+// way to a care that came after it was read.
 function currentSaying(state: BubbleState, outcome: LastOutcome | null): StreakSaying | null {
   const { saying, now } = state;
-  if (saying === undefined || state.pet.asleep || now >= saying.at + BUBBLE_MS) return null;
-  return outcome === null || saying.at >= outcome.at ? saying : null;
+  if (saying === undefined || !sayingDue(saying, now, state.pet.asleep)) return null;
+  return outcome === null || saying.readAt >= outcome.at ? saying : null;
 }
 
 /**
@@ -126,10 +156,10 @@ export function dayPart(now: number): DayPart {
   return hour >= 12 && hour < 20 ? "afternoon" : "night";
 }
 
-// Awake from 22 hours to 5 with nothing urgent, it sometimes asks to go to bed.
+// From 21 hours to 5 it is time to go to bed: awake with nothing urgent, it invites to it.
 function lateAtNight(now: number): boolean {
   const hour = new Date(now).getHours();
-  return hour >= 22 || hour < 5;
+  return hour >= 21 || hour < 5;
 }
 
 // Whether a tray (feeding or playing) still has something the caretaker never gave.
@@ -364,12 +394,13 @@ function outcomePhrase(outcome: LastOutcome, state: BubbleState, random: () => n
 }
 
 // Nothing urgent: when it is not happy, the first phrase (round 0: on opening Casa and after
-// each care) is the soft request for what it lacks most; from there its mood, and sometimes,
-// when it fits, a soft request, a suggestion to go to bed or an invitation to try something
-// new among the phrases.
+// each care) is the soft request for what it lacks most, and at night, with none to make,
+// the invitation to go to bed; from there its mood, and sometimes, when it fits, a soft
+// request, a suggestion to go to bed or an invitation to try something new among the phrases.
 function moodPhrase(mood: Exclude<Mood, "sick">, state: BubbleState, spent: boolean, luck: number): string {
   const soft = softNeed(state, spent);
   if (soft !== null && state.round === 0) return rotated(phrases.soft[soft], 0, luck);
+  if (soft === null && state.round === 0 && lateAtNight(state.now)) return rotated(phrases.bedtime, 0, luck);
   const pool = [
     ...phrases.moods[mood],
     ...(soft === null ? [] : phrases.soft[soft]),
@@ -418,12 +449,13 @@ export function hintedNeed(state: BubbleState, last: LastOutcome | null): Need |
 /**
  * What the pet says (GLOSSARY.md, «Bocadillo»), in order: something neutral while a care
  * action has failed (unless it sleeps), the last outcome (tickles included) for a few
- * seconds (a moment of the streak, read after the care that made it, goes before it),
+ * seconds (a moment of the streak, read after the care that made it, goes after it),
  * asleep (with its own words when it has malestar), sick with a hint of what it
  * lacks most, the most urgent request under 30 (the bed last but after fun, and no mimos
  * once the hour's pettings are spent), on the first visit an introduction of the house, in
- * order, and its mood, with a soft request first when it is not happy and among its phrases
- * afterwards. `random` picks among the phrases of that situation; at rest, the state's
+ * order, and its mood, with a soft request first when it is not happy, else at night the
+ * invitation to bed, and among its phrases afterwards. `random` picks among the phrases of
+ * that situation; at rest, the state's
  * `round` moves it on to another one.
  */
 export function chooseBubble(state: BubbleState, last: LastOutcome | null, random: () => number): string {

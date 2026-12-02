@@ -20,7 +20,8 @@ function announcement(moment: Exclude<StreakMoment, null>, current: number): str
 
 /**
  * The couple's streak, the days in a row on which both cared for their pet, with the best
- * one they ever had and, below, whether today counts or who still has to care. With no
+ * one they ever had when it is more than the current one (when they are the same the days
+ * already say it) and, below, whether today counts or who still has to care. With no
  * streak, it invites them to start (or start again) instead of showing a zero; the day
  * after one broke, it says how long it was.
  *
@@ -37,7 +38,7 @@ export function StreakBadge({ streak }: { streak: Home["streak"] }) {
       <span key={seen.count} className={styles.badge} data-started={started || undefined} data-moment={seen.moment ?? undefined}>
         <span>
           <span aria-hidden="true">{started ? STREAK_ICON : STREAK_START_ICON}</span> {headline(streak)}
-          {streak.best > 0 && ` ${texts.care.streakBest(streak.best)}`}
+          {streak.best > streak.current && ` ${texts.care.streakBest(streak.best)}`}
         </span>
         <span className={styles.today}>{texts.care.streakToday[streak.today]}</span>
       </span>

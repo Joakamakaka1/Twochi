@@ -75,19 +75,20 @@ export const phrases = {
   // Touched or petted while asleep: it grumbles and goes on sleeping.
   grumble: ["Mmm… ¿quién me toca? Zzz…", "Grrr… déjame dormir… zzz.", "Zzz… ahora no… zzz."],
   // The couple's streak (GLOSSARY.md, «Racha»): when today has just counted, when the record
-  // has just been beaten (both with the days as the badge writes them, «8 días seguidos») and,
+  // has just been beaten (both with the days as the badge writes them, «8 días seguidos»,
+  // inside the sentence: «Ya llevamos 8 días seguidos») and,
   // when Casa opens the day after a streak broke, something loving that does not repeat the
   // badge.
   streak: {
     counted: [
-      (days: string) => `¡Hoy contamos los dos! ${days}`,
-      (days: string) => `¡Lo hemos conseguido hoy! ${days}`,
-      (days: string) => `¡Qué bien cuidarme entre los dos! ${days}`,
+      (days: string) => `¡Hoy contamos! Ya llevamos ${days}.`,
+      (days: string) => `¡Lo hemos conseguido hoy! Llevamos ${days}.`,
+      (days: string) => `¡Qué bien me cuidáis! Ya llevamos ${days}.`,
     ],
     record: [
-      (days: string) => `¡Récord! ${days}: nunca habíamos llegado tan lejos.`,
-      (days: string) => `¡Nuevo récord! ${days} y lo que nos queda.`,
-      (days: string) => `¡Lo hemos superado! ${days}, ¡qué orgullo!`,
+      (days: string) => `¡Récord! Llevamos ${days}: nunca habíamos llegado tan lejos.`,
+      (days: string) => `¡Nuevo récord! Ya llevamos ${days} y lo que nos queda.`,
+      (days: string) => `¡Lo hemos superado! Llevamos ${days}, ¡qué orgullo!`,
     ],
     ended: [
       "Ayer no pudo ser, pero no pasa nada. ¡Hoy empezamos de nuevo!",

@@ -80,7 +80,7 @@ export function PetHome({
   const [cared, setCared] = useState<CareFeedback | null>(null);
   const now = useNow(TICK_MS);
   const { attach, react, tickle, perform } = usePetStage(pet);
-  const { last, luck, round, firstVisit, saying, hear, hearTickle } = usePetBubble(pet, streak);
+  const { last, luck, round, firstVisit, saying, hear, hearTickle } = usePetBubble(pet, streak, now.getTime());
   // Each outcome the engine gives plays its reaction and takes the bubble for a while,
   // unless it adds nothing to a giggle in course.
   const onOutcome = useCallback(

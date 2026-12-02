@@ -2,9 +2,10 @@ import { describe, expect, it } from "vitest";
 
 import { ACTIVITIES, FOODS, phrases, texts } from "../../shared";
 import type { CareAction, CareActionResult, Home, Mood, Need, Pet } from "../../shared";
-import { BUBBLE_MS, bubbleId, bubbleSituation, chooseBubble, seeingStreak, spoken } from "./bubble";
+import { BUBBLE_MS, bubbleId, bubbleSituation, chooseBubble, seeingStreak, sayingDue, spoken } from "./bubble";
 import type { BubbleState, LastOutcome, StreakSaying, StreakTold } from "./bubble";
 import { NEEDS, needBars } from "./needBars";
+import { streakMemory } from "./streakMemory";
 import { seeStreak } from "./streakMoment";
 import type { Discovered } from "./tray";
 
@@ -38,13 +39,13 @@ describe("what the pet says of each read of the streak", () => {
   });
 
   it("says that today counts, with the days, when the second care of the day makes it count", () => {
-    expect(reading(before, counted).saying).toEqual({ kind: "counted", days: 8, at: NOON + 1 });
+    expect(reading(before, counted).saying).toEqual({ kind: "counted", days: 8, at: NOON + 1, readAt: NOON + 1 });
   });
 
   it("says the record only the day the streak passes the one to beat", () => {
     const record = reading({ ...before, current: 8, to_beat: 8 }, { ...counted, current: 9, to_beat: 8 });
 
-    expect(record.saying).toEqual({ kind: "record", days: 9, at: NOON + 1 });
+    expect(record.saying).toEqual({ kind: "record", days: 9, at: NOON + 1, readAt: NOON + 1 });
     // The days after, the streak is past the record already: it only counts.
     expect(reading({ ...counted, current: 9, to_beat: 8 }, { ...counted, current: 10, to_beat: 8 }).saying?.kind).toBe("counted");
   });
@@ -58,7 +59,7 @@ describe("what the pet says of each read of the streak", () => {
   it("keeps what it said while a read that brings no moment goes by", () => {
     const told = reading(before, counted, { ...counted, best: 9 });
 
-    expect(told.saying).toEqual({ kind: "counted", days: 8, at: NOON + 1 });
+    expect(told.saying).toEqual({ kind: "counted", days: 8, at: NOON + 1, readAt: NOON + 1 });
   });
 
   it("is told by the same moment as the badge: it asks seeStreak, which counts each moment once", () => {
@@ -74,7 +75,7 @@ describe("what the pet says of each read of the streak", () => {
   it("says something loving the day after the streak broke, once, when Casa opens", () => {
     const told = reading({ current: 0, best: 7, ended: 7, to_beat: 7 });
 
-    expect(told.saying).toEqual({ kind: "ended", days: 7, at: NOON });
+    expect(told.saying).toEqual({ kind: "ended", days: 7, at: NOON, readAt: NOON });
     expect(seeingStreak(told, streakOf({ current: 0, best: 7, ended: 7, to_beat: 7, today: "you_missing" }), NOON + 5).saying).toBe(
       told.saying,
     );
@@ -125,12 +126,12 @@ function outcome(action: CareAction, at: number): Extract<LastOutcome, { result:
 }
 
 describe("the bubble while the pet says the streak", () => {
-  const counted: StreakSaying = { kind: "counted", days: 8, at: NOON };
-  const record: StreakSaying = { kind: "record", days: 9, at: NOON };
-  const ended: StreakSaying = { kind: "ended", days: 7, at: NOON };
+  const counted: StreakSaying = { kind: "counted", days: 8, at: NOON, readAt: NOON };
+  const record: StreakSaying = { kind: "record", days: 9, at: NOON, readAt: NOON };
+  const ended: StreakSaying = { kind: "ended", days: 7, at: NOON, readAt: NOON };
 
-  it("says «¡Hoy contamos los dos!» with the days in a row", () => {
-    expect(chooseBubble(stateOf({ saying: counted }), null, FIRST)).toBe("¡Hoy contamos los dos! 8 días seguidos");
+  it("says «¡Hoy contamos!» with the days in a row inside the sentence", () => {
+    expect(chooseBubble(stateOf({ saying: counted }), null, FIRST)).toBe("¡Hoy contamos! Ya llevamos 8 días seguidos.");
   });
 
   it("says the days as the badge does, one day included", () => {
@@ -190,7 +191,7 @@ describe("the bubble while the pet says the streak", () => {
 
   it("is a situation of its own for each moment, so a screen reader hears each one", () => {
     const first = bubbleSituation(stateOf({ saying: counted }), null);
-    const second = bubbleSituation(stateOf({ saying: { ...counted, at: NOON + 1 }, now: NOON + 2 }), null);
+    const second = bubbleSituation(stateOf({ saying: { ...counted, at: NOON + 1, readAt: NOON + 1 }, now: NOON + 2 }), null);
 
     expect(first).toBe(`streak:counted:${String(NOON)}`);
     expect(second).not.toBe(first);
@@ -199,7 +200,7 @@ describe("the bubble while the pet says the streak", () => {
 });
 
 describe("what the bubble is keyed and announced by", () => {
-  const counted: StreakSaying = { kind: "counted", days: 8, at: NOON + 300 };
+  const counted: StreakSaying = { kind: "counted", days: 8, at: NOON + 300, readAt: NOON + 300 };
 
   it("keeps one key for the whole saying, even when the care it followed runs out first", () => {
     const care = outcome("pet", NOON);
@@ -218,7 +219,7 @@ describe("what the bubble is keyed and announced by", () => {
   it("leaves the announcement of today counting and of the record to the badge, which has its own", () => {
     const before = { situation: "outcome:1", text: "¡Me encantan las caricias!" };
 
-    expect(spoken(before, `streak:counted:${String(NOON)}`, "¡Hoy contamos los dos! 8 días seguidos")).toBe(before);
+    expect(spoken(before, `streak:counted:${String(NOON)}`, "¡Hoy contamos! Ya llevamos 8 días seguidos.")).toBe(before);
     expect(spoken(before, `streak:record:${String(NOON)}`, "¡Récord! 9 días seguidos")).toBe(before);
   });
 
@@ -233,5 +234,179 @@ describe("what the bubble is keyed and announced by", () => {
 describe("the loving word after a broken streak", () => {
   it("does not tell the person looking that they were missed or failed: either of the two may have broken it", () => {
     for (const phrase of phrases.streak.ended) expect(phrase).not.toMatch(/te he echado|echado de menos|no viniste|faltaste|fallaste/i);
+  });
+});
+
+describe("the words of the streak", () => {
+  const sayings = (days: number) => [
+    ...phrases.streak.counted.map((phrase) => phrase(texts.care.streakDays(days))),
+    ...phrases.streak.record.map((phrase) => phrase(texts.care.streakDays(days))),
+  ];
+
+  it("carry the days in the sentence, not as a piece stuck at the end", () => {
+    for (const days of [1, 8]) {
+      for (const said of sayings(days)) {
+        expect(said).toContain(texts.care.streakDays(days));
+        expect(said).not.toMatch(/[!?.] \d+ días? seguidos?$/);
+      }
+    }
+  });
+
+  it("have no generic masculine for the couple: a couple of two women is one too", () => {
+    const words = [...sayings(8), ...phrases.streak.ended, ...Object.values(texts.care.streakToday)];
+
+    for (const said of words) expect(said).not.toMatch(/\b(los dos|ambos|juntos|todos)\b/i);
+  });
+
+  it("say that today is missing for both without the masculine «los dos»", () => {
+    expect(texts.care.streakToday.both_missing).toBe("Hoy os falta cuidar");
+  });
+});
+
+describe("the streak waits for the care it followed", () => {
+  const before = { current: 7, best: 7, today: "you_missing" } as const;
+  const counted = { current: 8, best: 8, today: "counted" } as const;
+  const care = outcome("pet", NOON);
+  const CARE_ENDS = NOON + BUBBLE_MS;
+  // Read half a second after the care, while its words are still on screen.
+  const waiting: StreakSaying = { kind: "counted", days: 8, at: CARE_ENDS, readAt: NOON + 500 };
+  const at = (later: number) => stateOf({ saying: waiting, now: later });
+
+  it("begins when the care in course ends, and remembers when it was read", () => {
+    const told = seeingStreak(reading(before), streakOf(counted), NOON + 500, { after: CARE_ENDS });
+
+    expect(told.saying).toEqual(waiting);
+  });
+
+  it("begins at once when no care is in course, or the care ends before the read", () => {
+    const told = reading(before);
+
+    expect(seeingStreak(told, streakOf(counted), NOON + 500, { after: NOON + 100 }).saying).toEqual({
+      kind: "counted",
+      days: 8,
+      at: NOON + 500,
+      readAt: NOON + 500,
+    });
+    expect(seeingStreak(told, streakOf(counted), NOON + 500).saying?.at).toBe(NOON + 500);
+  });
+
+  it("leaves the care its 4 seconds: the care first, then the streak for 4 seconds, then the state", () => {
+    expect(chooseBubble(at(NOON + 600), care, FIRST)).toBe(phrases.applied.pet[0]);
+    expect(chooseBubble(at(CARE_ENDS - 1), care, FIRST)).toBe(phrases.applied.pet[0]);
+    expect(chooseBubble(at(CARE_ENDS), care, FIRST)).toContain("contamos");
+    expect(chooseBubble(at(CARE_ENDS + BUBBLE_MS - 1), care, FIRST)).toContain("contamos");
+    expect(phrases.moods.normal).toContain(chooseBubble(at(CARE_ENDS + BUBBLE_MS), care, FIRST));
+  });
+
+  it("is a bubble of its own only once it begins, and then one key for all its time", () => {
+    expect(bubbleId(at(CARE_ENDS - 1), care)).toBe(`outcome:${String(NOON)}`);
+    expect(bubbleId(at(CARE_ENDS), care)).toBe(`streak:${String(CARE_ENDS)}`);
+    expect(bubbleId(at(CARE_ENDS + BUBBLE_MS - 1), care)).toBe(`streak:${String(CARE_ENDS)}`);
+    expect(bubbleId(at(CARE_ENDS + BUBBLE_MS), care)).toBe("state");
+  });
+
+  it("is about the care until it ends, and about the streak after", () => {
+    expect(bubbleSituation(at(CARE_ENDS - 1), care)).toBe(`outcome:${String(NOON)}`);
+    expect(bubbleSituation(at(CARE_ENDS), care)).toBe(`streak:counted:${String(CARE_ENDS)}`);
+  });
+
+  it("gives way to a care that comes after it was read, and has only what is left of its time", () => {
+    const later = outcome("pet", NOON + 2000);
+
+    expect(chooseBubble(at(CARE_ENDS + 500), later, FIRST)).toBe(phrases.applied.pet[0]);
+    expect(bubbleId(at(CARE_ENDS + 500), later)).toBe(`outcome:${String(NOON + 2000)}`);
+    expect(chooseBubble(at(NOON + 2000 + BUBBLE_MS), later, FIRST)).toContain("contamos");
+  });
+});
+
+describe("a moment of the streak is said once, however many times Casa mounts", () => {
+  const DAY = 24 * 3_600_000;
+  const stored = () => {
+    const values = new Map<string, string>();
+    return {
+      getItem: (key: string) => values.get(key) ?? null,
+      setItem: (key: string, value: string) => void values.set(key, value),
+    };
+  };
+  const ended = { current: 0, best: 7, ended: 7, to_beat: 7 } as const;
+  // A mount of Casa that reads the streak at `at`, as the hook does: what the memory
+  // already holds is not said again, and what it says goes into the memory.
+  const mount = (memory: ReturnType<typeof streakMemory>, at: number, ...streaks: Partial<Streak>[]) => {
+    const told = streaks.reduce<StreakTold>(
+      (before, streak, index) =>
+        seeingStreak(before, streakOf(streak), at + index, { alreadySaid: (kind) => memory.has(kind, at) }),
+      NOTHING,
+    );
+    if (told.saying !== null) memory.add(told.saying.kind, at);
+    return told;
+  };
+
+  it("does not repeat the streak that ended when Casa mounts again that day, or after a reload", () => {
+    const storage = stored();
+
+    expect(mount(streakMemory("pet-1", storage), NOON, ended).saying?.kind).toBe("ended");
+    expect(mount(streakMemory("pet-1", storage), NOON + 30_000, ended).saying).toBeNull();
+    expect(mount(streakMemory("pet-1", storage), NOON + 90_000, ended, { ...ended, today: "you_missing" }).saying).toBeNull();
+  });
+
+  it("still reads the streak, so the next moment is not missed", () => {
+    const storage = stored();
+    mount(streakMemory("pet-1", storage), NOON, ended);
+    const told = mount(streakMemory("pet-1", storage), NOON + 1000, ended);
+
+    expect(told.seen?.streak.ended).toBe(7);
+    expect(seeingStreak(told, streakOf({ current: 1, best: 7, today: "counted", to_beat: 7 }), NOON + 2000).saying?.kind).toBe(
+      "counted",
+    );
+  });
+
+  it("says each moment once a day, and again another day or to another pet", () => {
+    const storage = stored();
+    mount(streakMemory("pet-1", storage), NOON, ended);
+
+    expect(mount(streakMemory("pet-1", storage), NOON + DAY, ended).saying?.kind).toBe("ended");
+    expect(mount(streakMemory("pet-2", storage), NOON + DAY, ended).saying?.kind).toBe("ended");
+  });
+
+  it("does not repeat that today counts either", () => {
+    const storage = stored();
+    const play = [
+      { current: 7, best: 7, today: "you_missing" },
+      { current: 8, best: 8, today: "counted" },
+    ] as const;
+
+    expect(mount(streakMemory("pet-1", storage), NOON, ...play).saying?.kind).toBe("counted");
+    expect(mount(streakMemory("pet-1", storage), NOON + 5000, ...play).saying).toBeNull();
+    expect(mount(streakMemory("pet-1", storage), NOON + 5000, ...play).seen?.moment).toBe("counted");
+  });
+
+  it("says it as before without a place to remember it", () => {
+    const memory = streakMemory("pet-1", null);
+
+    expect(mount(memory, NOON, ended).saying?.kind).toBe("ended");
+    expect(mount(memory, NOON + 1000, ended).saying?.kind).toBe("ended");
+  });
+});
+
+describe("when a moment of the streak counts as said", () => {
+  const saying: StreakSaying = { kind: "counted", days: 8, at: NOON + BUBBLE_MS, readAt: NOON + 500 };
+
+  it("is only while it is on screen: from when it begins for its 4 seconds", () => {
+    expect(sayingDue(saying, saying.at - 1, false)).toBe(false);
+    expect(sayingDue(saying, saying.at, false)).toBe(true);
+    expect(sayingDue(saying, saying.at + BUBBLE_MS - 1, false)).toBe(true);
+    expect(sayingDue(saying, saying.at + BUBBLE_MS, false)).toBe(false);
+  });
+
+  it("is not while the pet sleeps, since asleep it says nothing of it, so it is said when it is awake", () => {
+    expect(sayingDue(saying, saying.at, true)).toBe(false);
+  });
+
+  it("is the very rule of the bubble: it says it exactly when it is due", () => {
+    for (const now of [saying.at - 1, saying.at, saying.at + BUBBLE_MS - 1, saying.at + BUBBLE_MS]) {
+      const said = chooseBubble(stateOf({ saying, now }), null, FIRST).includes("contamos");
+
+      expect(said).toBe(sayingDue(saying, now, false));
+    }
   });
 });
