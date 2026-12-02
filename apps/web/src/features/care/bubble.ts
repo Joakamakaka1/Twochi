@@ -2,6 +2,8 @@ import { needValueAt, phrases, texts } from "../../shared";
 import type { CareAction, CareActionResult, Home, Mood, Need, Pet } from "../../shared";
 import { lowestNeed, mostUrgent } from "./needBars";
 import type { NeedBar } from "./needBars";
+import { seeStreak } from "./streakMoment";
+import type { StreakMoment, StreakSeen } from "./streakMoment";
 import { trayFor } from "./tray";
 import { quietDuringTickles } from "./touch";
 
@@ -43,6 +45,55 @@ export interface BubbleState {
   careFailed: boolean;
   /** The couple has not cared yet (`isFirstVisit`, and no care given since): it introduces the house. */
   firstVisit?: boolean | undefined;
+  /** The streak's last moment, which holds the bubble for a few seconds (`seeingStreak`). */
+  saying?: StreakSaying | undefined;
+}
+
+/**
+ * What the pet says of the streak, and when it began saying it: today has just counted, the
+ * record was just beaten, or the streak ended yesterday (with the days it lasted).
+ */
+export interface StreakSaying {
+  kind: NonNullable<StreakMoment> | "ended";
+  days: number;
+  at: number;
+}
+
+/** What Casa knows of the streak: the one it last saw (with its moments counted) and what the pet last said of it. */
+export interface StreakTold {
+  seen: StreakSeen | null;
+  saying: StreakSaying | null;
+}
+
+// The ended streak is said the first time Casa reads it, or when it changes, while no
+// other is going: the day after it broke, and then not again until it does.
+function endedSaying(before: StreakSeen | null, { streak }: StreakSeen, at: number): StreakSaying | null {
+  const isNew = before === null || before.streak.ended !== streak.ended;
+  return isNew && streak.ended > 0 && streak.current === 0 ? { kind: "ended", days: streak.ended, at } : null;
+}
+
+/**
+ * What Casa knows after reading the streak at `at`: the streak seen by `seeStreak`, the very
+ * function the badge pulses with, so a moment is the same moment for both and counts once,
+ * and what the pet says of it, which keeps the last thing it said until a new moment comes.
+ * The same read again changes nothing.
+ */
+export function seeingStreak(told: StreakTold, streak: Home["streak"], at: number): StreakTold {
+  const seen = seeStreak(told.seen, streak);
+  if (seen === told.seen) return told;
+  const moment = seen.moment;
+  const saying: StreakSaying | null =
+    moment === null ? endedSaying(told.seen, seen, at) : { kind: moment, days: streak.current, at };
+  return { seen, saying: saying ?? told.saying };
+}
+
+// The streak's saying while the pet still holds the bubble with it: it is read after the care
+// that made it, so it goes before that care's outcome, and gives way to a care that came after
+// it. A sleeping pet does not say it.
+function currentSaying(state: BubbleState, outcome: LastOutcome | null): StreakSaying | null {
+  const { saying, now } = state;
+  if (saying === undefined || state.pet.asleep || now >= saying.at + BUBBLE_MS) return null;
+  return outcome === null || saying.at >= outcome.at ? saying : null;
 }
 
 /**
@@ -367,7 +418,8 @@ export function hintedNeed(state: BubbleState, last: LastOutcome | null): Need |
 /**
  * What the pet says (GLOSSARY.md, «Bocadillo»), in order: something neutral while a care
  * action has failed (unless it sleeps), the last outcome (tickles included) for a few
- * seconds, asleep (with its own words when it has malestar), sick with a hint of what it
+ * seconds (a moment of the streak, read after the care that made it, goes before it),
+ * asleep (with its own words when it has malestar), sick with a hint of what it
  * lacks most, the most urgent request under 30 (the bed last but after fun, and no mimos
  * once the hour's pettings are spent), on the first visit an introduction of the house, in
  * order, and its mood, with a soft request first when it is not happy and among its phrases
@@ -377,9 +429,17 @@ export function hintedNeed(state: BubbleState, last: LastOutcome | null): Need |
 export function chooseBubble(state: BubbleState, last: LastOutcome | null, random: () => number): string {
   if (state.careFailed && !state.pet.asleep) return rotated(phrases.careTrouble, state.round, random());
   const outcome = currentOutcome(last, state.now);
+  const saying = currentSaying(state, outcome);
+  if (saying !== null) return sayingPhrase(saying, random);
   return outcome !== null
     ? outcomePhrase(outcome, state, random)
     : statePhrase(state, pettingsSpent(last, state.now), random());
+}
+
+// What the pet says of a moment of the streak, with its days as the badge writes them.
+function sayingPhrase({ kind, days }: StreakSaying, random: () => number): string {
+  if (kind === "ended") return pick(phrases.streak.ended, random);
+  return pick(phrases.streak[kind], random)(texts.care.streakDays(days));
 }
 
 /**
@@ -391,6 +451,8 @@ export function bubbleSituation(state: BubbleState, last: LastOutcome | null): s
   const { pet, bars } = state;
   if (state.careFailed && !pet.asleep) return "failure";
   const outcome = currentOutcome(last, state.now);
+  const saying = currentSaying(state, outcome);
+  if (saying !== null) return `streak:${saying.kind}:${String(saying.at)}`;
   if (outcome !== null) return `outcome:${String(outcome.at)}`;
   if (pet.asleep) return pet.mood === "sick" ? `asleep:${feelsBetter(bars) ? "better" : "unwell"}` : "asleep";
   const spent = pettingsSpent(last, state.now);
@@ -407,11 +469,26 @@ export interface Spoken {
   text: string;
 }
 
+// The streak's moments the badge already announces from its own status region (today
+// counts, the record): telling them from the bubble as well would say each one twice.
+const TOLD_BY_THE_BADGE = /^streak:(counted|record):/;
+
 /**
  * What a screen reader is told after `before`: the phrase when it is about something new,
  * what it was told when only the phrase moved on by itself (the rounds), which would be
- * chatter nobody asked for.
+ * chatter nobody asked for, or when the badge tells it already.
  */
 export function spoken(before: Spoken | null, situation: string, text: string): Spoken {
-  return before?.situation === situation ? before : { situation, text };
+  if (before?.situation === situation) return before;
+  return before !== null && TOLD_BY_THE_BADGE.test(situation) ? before : { situation, text };
+}
+
+/**
+ * What the bubble is keyed by (`bubbleKey`), except that a moment of the streak is one key
+ * for as long as the pet says it, however the care it came after runs out meanwhile, so it
+ * pops in once, and the chat's sheet does not hide it as it hides the state's.
+ */
+export function bubbleId(state: BubbleState, last: LastOutcome | null): string {
+  const saying = currentSaying(state, currentOutcome(last, state.now));
+  return saying === null ? bubbleKey(last, state.now) : `streak:${String(saying.at)}`;
 }

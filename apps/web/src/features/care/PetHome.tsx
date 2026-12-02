@@ -4,7 +4,7 @@ import type { MouseEvent, ReactNode } from "react";
 
 import { texts } from "../../shared";
 import type { CareAction, CareActionResult, Home, Turn } from "../../shared";
-import { bubbleKey, bubbleSituation, celebrating, chooseBubble, hintedNeed } from "./bubble";
+import { bubbleId, bubbleSituation, celebrating, chooseBubble, hintedNeed } from "./bubble";
 import { CareDeltas } from "./CareDeltas";
 import type { CareFeedback } from "./CareDeltas";
 import { Celebration } from "./Celebration";
@@ -80,7 +80,7 @@ export function PetHome({
   const [cared, setCared] = useState<CareFeedback | null>(null);
   const now = useNow(TICK_MS);
   const { attach, react, tickle, perform } = usePetStage(pet);
-  const { last, luck, round, firstVisit, hear, hearTickle } = usePetBubble(pet, streak);
+  const { last, luck, round, firstVisit, saying, hear, hearTickle } = usePetBubble(pet, streak);
   // Each outcome the engine gives plays its reaction and takes the bubble for a while,
   // unless it adds nothing to a giggle in course.
   const onOutcome = useCallback(
@@ -102,7 +102,7 @@ export function PetHome({
   const actions = roomActions(room, pet.asleep);
   const backdrop = roomBackdrop(room, pet);
   const bars = needBars(pet, now);
-  const bubbleState = { pet, bars, now: now.getTime(), round, careFailed: care.failure !== null, firstVisit };
+  const bubbleState = { pet, bars, now: now.getTime(), round, careFailed: care.failure !== null, firstVisit, saying };
   const bubble = chooseBubble(bubbleState, last, () => luck);
   const healing = celebrating(last, now.getTime());
   const sick = pet.mood === "sick";
@@ -161,7 +161,7 @@ export function PetHome({
         </div>
         {/* While the chat is open, its answers take the bubble's place, except for what a care
             from its buttons just gave. */}
-        {(talking === null || bubbleKey(last, now.getTime()) !== "state") && <PetBubble text={bubble} id={bubbleKey(last, now.getTime())} situation={bubbleSituation(bubbleState, last)} />}
+        {(talking === null || bubbleId(bubbleState, last) !== "state") && <PetBubble text={bubble} id={bubbleId(bubbleState, last)} situation={bubbleSituation(bubbleState, last)} />}
         {/* At the foot of the stage, over the room: a failed tap's text and the way into the chat
             take no room from the rest of Casa, so nothing moves when they come or go. */}
         <div className={styles.dock}>
