@@ -160,7 +160,9 @@ async def test_it_holds_privileges_only_on_its_tables_and_columns(
             )
             if bool_at(allowed[0], "held"):
                 held.add((text_at(table, "name"), privilege))
-    assert held == {(f"app.{table}", "select") for table in READS}
+    assert held == {(f"app.{table}", "select") for table in READS} | {
+        ("app.memories", "delete")
+    }
 
     columns = await worker.fetch(
         "select n.nspname || '.' || c.relname as table_name, a.attname as column_name "
@@ -584,7 +586,6 @@ async def test_a_memory_is_replaced_only_by_one_of_the_same_pet_and_speaker(
         "update app.memories set speaker_user_id = subject_user_id where id = $1",
         "update app.memories set embedding = embedding where id = $1",
         "update app.memories set access_count = 1 where id = $1",
-        "delete from app.memories where id = $1",
         "truncate app.memories",
     ],
 )
@@ -613,3 +614,77 @@ async def test_it_marks_a_conversation_extracted_but_never_a_mirror_one(
     assert await worker.execute(mark, conversation) == "UPDATE 1"
     with pytest.raises(Exception, match="violates check constraint"):
         await worker.execute(mark, mirror)
+
+
+# The purge (TWO-124): a forgotten memory is deleted for good once the grace has run
+# out. The role may delete only what a person forgot; the 30 days are the sweep's rule.
+
+
+async def forgotten_memory(
+    couples: Couples, worker: Connection, couple: TestCouple
+) -> UUID:
+    _, memory = await stored_memory(couples, worker, couple)
+    await couples.admin.execute(
+        "update app.memories set deleted_at = now() where id = $1", memory
+    )
+    return memory
+
+
+async def test_it_deletes_a_forgotten_memory(
+    couples: Couples, worker: Connection
+) -> None:
+    couple = await couples.create()
+    memory = await forgotten_memory(couples, worker, couple)
+
+    deleted = await worker.execute("delete from app.memories where id = $1", memory)
+
+    assert deleted == "DELETE 1"
+
+
+async def test_it_deletes_no_memory_that_is_still_kept(
+    couples: Couples, worker: Connection
+) -> None:
+    couple = await couples.create()
+    _, active = await stored_memory(couples, worker, couple)
+    _, replaced = await stored_memory(couples, worker, couple)
+    await couples.admin.execute(
+        "update app.memories set superseded_by = $2 where id = $1", replaced, active
+    )
+    shared = await couples.admin.fetch(
+        "insert into app.memories (couple_id, pet_id, speaker_user_id, "
+        "visibility, kind, content, content_hash, importance, embedding, "
+        "embedding_model, extraction_version) "
+        "values ($1, $2, $3, 'couple', 'fact', 'Plan.', md5('Plan.'), 5, $4, 'm', 'v') "
+        "returning id",
+        couple.id,
+        couple.pet_of_alice.id,
+        couple.bruno,
+        VECTOR,
+    )
+
+    for memory in (active, replaced, uuid_at(shared[0], "id")):
+        deleted = await worker.execute("delete from app.memories where id = $1", memory)
+        assert deleted == "DELETE 0"
+
+
+async def test_deleting_a_memory_takes_the_ones_it_replaced_with_it(
+    couples: Couples, worker: Connection
+) -> None:
+    couple = await couples.create()
+    _, old = await stored_memory(couples, worker, couple)
+    _, current = await stored_memory(couples, worker, couple)
+    _, other = await stored_memory(couples, worker, couple)
+    await couples.admin.execute(
+        "update app.memories set superseded_by = $2 where id = $1", old, current
+    )
+    await couples.admin.execute(
+        "update app.memories set deleted_at = now() where id = $1", current
+    )
+
+    await worker.execute("delete from app.memories where id = $1", current)
+
+    left = await couples.admin.fetch(
+        "select id from app.memories where id = any($1::uuid[])", [old, current, other]
+    )
+    # What the forgotten one replaced would otherwise come back as active.
+    assert [uuid_at(row, "id") for row in left] == [other]

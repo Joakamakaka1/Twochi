@@ -11,7 +11,7 @@ from typing import cast
 from uuid import UUID, uuid4
 
 import pytest
-from conftest import WORKER_URL, Couples, TestCouple
+from conftest import API_URL, WORKER_URL, Couples, TestCouple
 
 from twochi_application.jobs import ExtractMemories
 from twochi_application.memories import extract_memories, sweep
@@ -20,6 +20,7 @@ from twochi_application.ports import (
     MemoryExtractorError,
     MessageRole,
 )
+from twochi_application.recollections import ForgetMemory, forget_memory
 from twochi_application.testing import (
     FakeEmbedder,
     FakeJobQueue,
@@ -51,6 +52,15 @@ EVERYTHING = 100_000  # a sweep that is not cut short by other tests' conversati
 @pytest.fixture
 async def worker() -> AsyncIterator[PostgresDatabase]:
     database = PostgresDatabase(WORKER_URL, require_tls=False)
+    try:
+        yield database
+    finally:
+        await database.close()
+
+
+@pytest.fixture
+async def api() -> AsyncIterator[PostgresDatabase]:
+    database = PostgresDatabase(API_URL, require_tls=False)
     try:
         yield database
     finally:
@@ -1089,3 +1099,237 @@ async def test_repeating_the_extraction_of_a_long_conversation_duplicates_nothin
 
     assert await kept(couples, chat.id) == before
     assert len(before) == 2  # the memory and the episode
+
+
+# What the person forgot (TWO-124): the extraction never reads it, a forgotten message
+# that was being read does not end up in a memory, and the sweep deletes for good what
+# was forgotten more than thirty days ago.
+
+
+async def kept_with_source(
+    couples: Couples,
+    couple: TestCouple,
+    chat: Talk,
+    content: str,
+    sources: Sequence[int],
+) -> MemoryId:
+    """A memory an earlier extraction of this conversation wrote, which is now extracted
+    again (the version of the extraction changed): Bruno's, citing these messages."""
+    memory = await remember(couples, couple, content)
+    await couples.admin.execute(
+        "update app.memories set source_conversation_id = $2, "
+        "source_message_ids = $3 where id = $1",
+        memory,
+        chat.id,
+        list(sources),
+    )
+    return memory
+
+
+async def forget_as_bruno(
+    api: PostgresDatabase, couple: TestCouple, memory: MemoryId
+) -> None:
+    await forget_memory(
+        ForgetMemory(actor=couple.actor(couple.bruno), memory_id=memory), db=api
+    )
+
+
+async def sources_of_kept(couples: Couples, chat: Talk) -> set[int]:
+    return {
+        source
+        for row in await kept(couples, chat.id)
+        for source in cast(list[int], row["source_message_ids"])
+    }
+
+
+async def test_a_message_forgotten_while_the_model_thinks_ends_up_in_no_memory(
+    couples: Couples, worker: PostgresDatabase
+) -> None:
+    couple = await couples.create()
+    chat = await talk(couples, couple, "Mi perro se llama Rex", "Mañana tengo examen")
+
+    async def person_forgets() -> None:
+        await couples.admin.execute(
+            "update app.messages set forgotten_at = now() where id = $1", chat.said[0]
+        )
+
+    extractor = FakeMemoryExtractor(
+        candidates=[
+            memory_candidate("Bruno tiene un perro, Rex.", chat.said[:1]),
+            memory_candidate("Bruno tiene un examen.", chat.said[1:]),
+        ],
+        during_extract=person_forgets,
+    )
+
+    stored = await run(worker, chat.id, extractor)
+
+    # The conversation is as it was not when it was read: nothing is written, and the
+    # next sweep reads it again, without the message.
+    assert not stored
+    assert await kept(couples, chat.id) == []
+    assert (await conversation_row(couples, chat.id))["memory_extracted_at"] is None
+
+    again = FakeMemoryExtractor(
+        candidates=[
+            memory_candidate("Bruno tiene un perro, Rex.", chat.said[:1]),
+            memory_candidate("Bruno tiene un examen.", chat.said[1:]),
+        ]
+    )
+    assert await run(worker, chat.id, again)
+
+    (request,) = again.extract_requests
+    assert chat.said[0] not in [m.id for m in request.messages]
+    contents = {text_at(row, "content") for row in await kept(couples, chat.id)}
+    assert "Bruno tiene un perro, Rex." not in contents
+    assert "Bruno tiene un examen." in contents
+    assert chat.said[0] not in await sources_of_kept(couples, chat)
+
+
+async def test_a_memory_forgotten_while_its_conversation_is_extracted_again(
+    couples: Couples, worker: PostgresDatabase, api: PostgresDatabase
+) -> None:
+    couple = await couples.create()
+    chat = await talk(couples, couple, "Mi perro se llama Rex", "Mañana tengo examen")
+    dog = await kept_with_source(
+        couples, couple, chat, "Bruno tiene un perro, Rex.", chat.said[:1]
+    )
+
+    async def person_forgets_it() -> None:
+        await forget_as_bruno(api, couple, dog)
+
+    extractor = FakeMemoryExtractor(
+        candidates=[
+            memory_candidate("Bruno tiene un perro llamado Rex.", chat.said[:1]),
+            memory_candidate("Bruno tiene un examen mañana.", chat.said[1:]),
+        ],
+        during_extract=person_forgets_it,
+    )
+
+    stored = await run(worker, chat.id, extractor)
+
+    assert not stored
+    # Only the memory that was already there, now forgotten: nothing new was written.
+    assert [uuid_at(row, "id") for row in await kept(couples, chat.id)] == [dog]
+    live = await couples.admin.fetch(
+        "select content from app.memories where couple_id = $1 "
+        "and deleted_at is null and superseded_by is null",
+        couple.id,
+    )
+    assert live == []
+
+
+async def test_a_re_extraction_does_not_recover_what_was_forgotten(
+    couples: Couples, worker: PostgresDatabase, api: PostgresDatabase
+) -> None:
+    couple = await couples.create()
+    chat = await talk(couples, couple, "Mi perro se llama Rex", "Mañana tengo examen")
+    dog = await kept_with_source(
+        couples, couple, chat, "Bruno tiene un perro, Rex.", chat.said[:1]
+    )
+    await forget_as_bruno(api, couple, dog)
+    # The extraction of the conversation runs again, as when its version changes.
+    extractor = FakeMemoryExtractor(
+        candidates=[
+            memory_candidate("Bruno tiene un perro, Rex.", chat.said[:1]),
+            memory_candidate("Bruno tiene un perro llamado Rex.", chat.said[:1]),
+            memory_candidate("Bruno tiene un examen mañana.", chat.said[1:]),
+        ],
+        episode="Bruno habló de Rex y de su examen.",
+    )
+
+    assert await run(worker, chat.id, extractor)
+
+    (request,) = extractor.extract_requests
+    heard = [message.text for message in request.messages]
+    assert "Mi perro se llama Rex" not in heard
+    assert "Respuesta a: Mi perro se llama Rex" not in heard
+    assert "Mañana tengo examen" in heard
+    contents = {text_at(row, "content") for row in await kept(couples, chat.id)}
+    assert contents == {
+        "Bruno tiene un examen mañana.",
+        "Bruno habló de Rex y de su examen.",
+    }
+    assert chat.said[0] not in await sources_of_kept(couples, chat)
+
+
+async def test_the_sweep_purges_what_was_forgotten_31_days_ago_and_not_29(
+    couples: Couples, worker: PostgresDatabase
+) -> None:
+    couple = await couples.create()
+    old = await remember(couples, couple, "Olvidada hace 31 días.")
+    recent = await remember(couples, couple, "Olvidada hace 29 días.")
+    edge = await remember(couples, couple, "Olvidada hace 30 días.")
+    kept_memory = await remember(couples, couple, "Sigue.")
+    replaced = await remember(couples, couple, "Cambiada.", superseded=True)
+    for memory, age in ((old, 31), (recent, 29), (edge, 30)):
+        await couples.admin.execute(
+            "update app.memories set deleted_at = $2 where id = $1",
+            memory,
+            NOW - timedelta(days=age),
+        )
+
+    await sweep(
+        db=worker, queue=FakeJobQueue(), clock=FixedClock(NOW), limit=EVERYTHING
+    )
+
+    left = await couples.admin.fetch(
+        "select id from app.memories where couple_id = $1", couple.id
+    )
+    ids = {uuid_at(row, "id") for row in left}
+    assert old not in ids
+    # More than thirty days, not thirty: the memory forgotten exactly 30 days ago waits.
+    assert {recent, edge, kept_memory, replaced} <= ids
+
+
+async def test_purging_a_memory_deletes_its_embedding_and_the_ones_it_replaced(
+    couples: Couples, worker: PostgresDatabase
+) -> None:
+    couple = await couples.create()
+    old = await remember(couples, couple, "Primera versión.")
+    current = await remember(couples, couple, "Segunda versión.")
+    await couples.admin.execute(
+        "update app.memories set superseded_by = $2 where id = $1", old, current
+    )
+    await couples.admin.execute(
+        "update app.memories set deleted_at = $2 where id = $1",
+        current,
+        NOW - timedelta(days=31),
+    )
+
+    await sweep(
+        db=worker, queue=FakeJobQueue(), clock=FixedClock(NOW), limit=EVERYTHING
+    )
+
+    # Nothing is left that says what was forgotten, and the first version does not come
+    # back to life as an active memory.
+    left = await couples.admin.fetch(
+        "select id from app.memories where id = any($1::uuid[])", [old, current]
+    )
+    assert left == []
+
+
+async def test_the_sweep_purges_the_memories_of_every_couple_and_enqueues_as_before(
+    couples: Couples, worker: PostgresDatabase
+) -> None:
+    ours, theirs = await couples.create(), await couples.create()
+    mine = await remember(couples, ours, "Mía.")
+    other = await remember(couples, theirs, "Suya.")
+    for memory in (mine, other):
+        await couples.admin.execute(
+            "update app.memories set deleted_at = $2 where id = $1",
+            memory,
+            NOW - timedelta(days=40),
+        )
+    chat = await talk(couples, ours, "Hola")
+    queue = FakeJobQueue()
+
+    enqueued = await sweep(
+        db=worker, queue=queue, clock=FixedClock(NOW), limit=EVERYTHING
+    )
+
+    assert ExtractMemories(chat.id) in queue.jobs
+    assert enqueued >= 1
+    left = await couples.admin.fetch(
+        "select id from app.memories where id = any($1::uuid[])", [mine, other]
+    )
+    assert left == []

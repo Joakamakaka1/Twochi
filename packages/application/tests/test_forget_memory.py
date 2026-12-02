@@ -1,0 +1,420 @@
+"""`forget_memory` against local Supabase with real RLS (GLOSSARY.md, «Olvidar»): the
+person who told a memory forgets it, and with it the messages it came from, the
+memories that cite them and the rolling summary that may carry them. The messages stay
+in their history. Nobody forgets what they did not tell."""
+
+from collections.abc import AsyncIterator, Mapping
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from uuid import UUID, uuid4
+
+import pytest
+from conftest import API_URL, Couples, TestCouple
+
+from twochi_application.actors import UserActor
+from twochi_application.history import list_messages
+from twochi_application.recollections import (
+    ForgetMemory,
+    MemoryNotFoundError,
+    forget_memory,
+    list_recollections,
+)
+from twochi_application.testing import FixedClock
+from twochi_data.database import PostgresDatabase
+from twochi_data.sql import bool_at, int_at
+from twochi_domain.ids import ConversationId, MemoryId, UserId
+
+pytestmark = pytest.mark.anyio
+
+T0 = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
+
+
+@pytest.fixture
+async def db() -> AsyncIterator[PostgresDatabase]:
+    database = PostgresDatabase(API_URL, require_tls=False)
+    try:
+        yield database
+    finally:
+        await database.close()
+
+
+@dataclass(frozen=True, slots=True)
+class Chat:
+    """Bruno's conversation with Alice's pet: the ids of what he said and of what the
+    pet answered, in the same order."""
+
+    id: ConversationId
+    said: list[int]
+    answered: list[int]
+
+
+async def chat_of(
+    couples: Couples,
+    couple: TestCouple,
+    exchanges: int,
+    *,
+    speaker: UserId | None = None,
+    summary: bool = False,
+) -> Chat:
+    conversation = ConversationId(uuid4())
+    who = speaker or couple.bruno
+    # Alice talks to Bruno's pet, which she cares for, and Bruno to Alice's.
+    pet = couple.pet_of_alice.id if who == couple.bruno else couple.pet_of_bruno.id
+    await couples.admin.execute(
+        "insert into app.conversations (id, couple_id, pet_id, user_id, mode, "
+        "started_at, last_message_at) values ($1, $2, $3, $4, 'normal', $5, $5)",
+        conversation,
+        couple.id,
+        pet,
+        who,
+        T0 - timedelta(hours=1),
+    )
+    said: list[int] = []
+    answered: list[int] = []
+    for number in range(exchanges):
+        rows = await couples.admin.fetch(
+            "insert into app.messages (couple_id, conversation_id, user_id, role, "
+            "content, status, client_message_id, created_at) "
+            "values ($1, $2, $3, 'user', $4, 'done', $5, $6) returning id",
+            couple.id,
+            conversation,
+            who,
+            f"Cuento {number}",
+            f"m-{uuid4()}",
+            T0 - timedelta(hours=1, seconds=-2 * number),
+        )
+        said.append(int_at(rows[0], "id"))
+        rows = await couples.admin.fetch(
+            "insert into app.messages (couple_id, conversation_id, user_id, role, "
+            "content, reply_to, emotion, animation, model, created_at) "
+            "values ($1, $2, $3, 'pet', $4, $5, 'happy', 'happy', 'test', $6) "
+            "returning id",
+            couple.id,
+            conversation,
+            who,
+            f"Respuesta {number}",
+            said[-1],
+            T0 - timedelta(hours=1, seconds=-2 * number - 1),
+        )
+        answered.append(int_at(rows[0], "id"))
+    if summary:
+        await couples.admin.execute(
+            "update app.conversations set summary = 'Contó cosas.', "
+            "summary_through_message_id = $2 where id = $1",
+            conversation,
+            answered[-1],
+        )
+    return Chat(conversation, said, answered)
+
+
+async def keep(
+    couples: Couples,
+    couple: TestCouple,
+    chat: Chat | None,
+    sources: list[int],
+    content: str,
+    *,
+    speaker: UserId | None = None,
+    visibility: str = "speaker",
+    kind: str = "fact",
+    superseded: bool = False,
+) -> MemoryId:
+    """A memory of Bruno about Alice's pet that cites these messages as its source."""
+    who = speaker or couple.bruno
+    pet = couple.pet_of_alice.id if who == couple.bruno else couple.pet_of_bruno.id
+    memory = MemoryId(uuid4())
+    await couples.admin.execute(
+        "insert into app.memories (id, couple_id, pet_id, speaker_user_id, "
+        "visibility, kind, content, content_hash, importance, source_conversation_id, "
+        "source_message_ids, embedding, embedding_model, extraction_version) "
+        "values ($1, $2, $3, $4, $5, $6, $7, md5($7), 5, $8, $9, "
+        "array_fill(0.1::real, array[1024])::extensions.vector, 'test-model', 'test')",
+        memory,
+        couple.id,
+        pet,
+        who,
+        visibility,
+        kind,
+        content,
+        chat.id if chat else None,
+        sources,
+    )
+    if superseded:
+        newer = await keep(couples, couple, None, [], f"{content} (otra vez)")
+        await couples.admin.execute(
+            "update app.memories set superseded_by = $2 where id = $1", memory, newer
+        )
+    return memory
+
+
+async def forget(db: PostgresDatabase, who: UserActor, memory: MemoryId) -> None:
+    await forget_memory(ForgetMemory(actor=who, memory_id=memory), db=db)
+
+
+async def deleted(couples: Couples, memory: MemoryId) -> bool:
+    rows = await couples.admin.fetch(
+        "select deleted_at is not null as value from app.memories where id = $1", memory
+    )
+    return bool_at(rows[0], "value")
+
+
+async def forgotten(couples: Couples, messages: list[int]) -> list[bool]:
+    rows = await couples.admin.fetch(
+        "select id, forgotten_at is not null as value from app.messages "
+        "where id = any($1::bigint[]) order by id",
+        messages,
+    )
+    return [bool_at(row, "value") for row in rows]
+
+
+async def summary_of(couples: Couples, chat: Chat) -> str | None:
+    rows = await couples.admin.fetch(
+        "select summary from app.conversations where id = $1", chat.id
+    )
+    summary = rows[0]["summary"]
+    return None if summary is None else str(summary)
+
+
+async def test_forgetting_retires_the_memory_and_marks_what_it_came_from(
+    couples: Couples, db: PostgresDatabase
+) -> None:
+    couple = await couples.create()
+    chat = await chat_of(couples, couple, 3)
+    memory = await keep(couples, couple, chat, [chat.said[0]], "Tiene un perro.")
+    bruno = couple.actor(couple.bruno)
+
+    await forget(db, bruno, memory)
+
+    assert await deleted(couples, memory)
+    # Its source message and the pet's answer to it, which could echo it.
+    assert await forgotten(couples, [chat.said[0], chat.answered[0]]) == [True, True]
+    # The rest of the conversation is not touched.
+    rest = [*chat.said[1:], *chat.answered[1:]]
+    assert await forgotten(couples, rest) == [False] * 4
+    assert (await list_recollections(bruno, db=db)).mine == ()
+
+
+async def test_a_source_that_is_the_pets_answer_marks_the_message_it_answered(
+    couples: Couples, db: PostgresDatabase
+) -> None:
+    couple = await couples.create()
+    chat = await chat_of(couples, couple, 2)
+    memory = await keep(couples, couple, chat, [chat.answered[1]], "Algo.")
+
+    await forget(db, couple.actor(couple.bruno), memory)
+
+    assert await forgotten(couples, [chat.said[1], chat.answered[1]]) == [True, True]
+    assert await forgotten(couples, [chat.said[0], chat.answered[0]]) == [False] * 2
+
+
+async def test_the_memories_that_cite_a_forgotten_message_go_with_it(
+    couples: Couples, db: PostgresDatabase
+) -> None:
+    couple = await couples.create()
+    chat = await chat_of(couples, couple, 3)
+    forgotten_one = await keep(couples, couple, chat, [chat.said[0]], "Perro.")
+    sibling = await keep(
+        couples, couple, chat, [chat.said[0], chat.said[1]], "Perro llamado Rex."
+    )
+    replaced_sibling = await keep(
+        couples, couple, chat, [chat.said[0]], "Perro viejo.", superseded=True
+    )
+    shared_sibling = await keep(
+        couples,
+        couple,
+        chat,
+        [chat.said[0]],
+        "Perro, dicho a ella.",
+        visibility="couple",
+    )
+    episode = await keep(
+        couples,
+        couple,
+        chat,
+        list(chat.said),
+        "Hablaron de su perro y de su trabajo.",
+        kind="episode",
+    )
+    unrelated = await keep(couples, couple, chat, [chat.said[2]], "Trabaja en casa.")
+    elsewhere = await keep(couples, couple, None, [], "Sin origen.")
+    bruno = couple.actor(couple.bruno)
+
+    await forget(db, bruno, forgotten_one)
+
+    for retired in (forgotten_one, sibling, replaced_sibling, shared_sibling, episode):
+        assert await deleted(couples, retired)
+    assert not await deleted(couples, unrelated)
+    assert not await deleted(couples, elsewhere)
+    kept = {m.id for m in (await list_recollections(bruno, db=db)).mine}
+    assert kept == {unrelated, elsewhere}
+    # What the sibling cited besides is not what was forgotten.
+    assert await forgotten(couples, [chat.said[1]]) == [False]
+    assert await forgotten(couples, [chat.said[0]]) == [True]
+
+
+async def test_forgetting_a_shared_memory_takes_it_from_the_partner_too(
+    couples: Couples, db: PostgresDatabase
+) -> None:
+    couple = await couples.create()
+    chat = await chat_of(couples, couple, 1)
+    memory = await keep(
+        couples, couple, chat, [chat.said[0]], "Plan.", visibility="couple"
+    )
+    alice = couple.actor(couple.alice)
+    assert [
+        m.id for m in (await list_recollections(alice, db=db)).shared_with_my_pet
+    ] == [memory]
+
+    await forget(db, couple.actor(couple.bruno), memory)
+
+    assert (await list_recollections(alice, db=db)).shared_with_my_pet == ()
+
+
+async def test_the_summary_of_a_conversation_with_a_forgotten_message_is_dropped(
+    couples: Couples, db: PostgresDatabase
+) -> None:
+    couple = await couples.create()
+    chat = await chat_of(couples, couple, 2, summary=True)
+    other = await chat_of(couples, couple, 2, summary=True)
+    memory = await keep(couples, couple, chat, [chat.said[0]], "Perro.")
+
+    await forget(db, couple.actor(couple.bruno), memory)
+
+    assert await summary_of(couples, chat) is None
+    through = await couples.admin.fetch(
+        "select summary_through_message_id as value from app.conversations "
+        "where id = $1",
+        chat.id,
+    )
+    assert through[0]["value"] is None
+    # Another conversation of the same person keeps its own.
+    assert await summary_of(couples, other) == "Contó cosas."
+
+
+async def test_the_forgotten_messages_stay_in_the_history(
+    couples: Couples, db: PostgresDatabase
+) -> None:
+    couple = await couples.create()
+    chat = await chat_of(couples, couple, 2)
+    memory = await keep(couples, couple, chat, [chat.said[0]], "Perro.")
+    bruno = couple.actor(couple.bruno)
+
+    await forget(db, bruno, memory)
+
+    page = await list_messages(
+        bruno, couple.pet_of_alice.id, before=None, db=db, clock=FixedClock(T0)
+    )
+    assert [m.id for m in page.messages] == [*sorted([*chat.said, *chat.answered])]
+    assert page.messages[0].text == "Cuento 0"
+
+
+async def test_forgetting_the_same_memory_twice_is_not_found(
+    couples: Couples, db: PostgresDatabase
+) -> None:
+    couple = await couples.create()
+    memory = await keep(couples, couple, None, [], "Perro.")
+    bruno = couple.actor(couple.bruno)
+    await forget(db, bruno, memory)
+
+    with pytest.raises(MemoryNotFoundError):
+        await forget(db, bruno, memory)
+
+
+async def test_a_replaced_or_unknown_memory_is_not_found(
+    couples: Couples, db: PostgresDatabase
+) -> None:
+    couple = await couples.create()
+    replaced = await keep(couples, couple, None, [], "Vieja.", superseded=True)
+    bruno = couple.actor(couple.bruno)
+
+    for target in (replaced, MemoryId(UUID(int=9))):
+        with pytest.raises(MemoryNotFoundError):
+            await forget(db, bruno, target)
+
+    assert not await deleted(couples, replaced)
+
+
+@pytest.mark.parametrize("visibility", ["speaker", "couple"])
+async def test_the_other_person_forgets_nothing_they_did_not_tell(
+    couples: Couples, db: PostgresDatabase, visibility: str
+) -> None:
+    couple = await couples.create()
+    chat = await chat_of(couples, couple, 2, summary=True)
+    memory = await keep(
+        couples, couple, chat, [chat.said[0]], "De Bruno.", visibility=visibility
+    )
+    sibling = await keep(couples, couple, chat, [chat.said[0]], "Más de Bruno.")
+
+    with pytest.raises(MemoryNotFoundError):
+        await forget(db, couple.actor(couple.alice), memory)
+
+    assert not await deleted(couples, memory)
+    assert not await deleted(couples, sibling)
+    assert await forgotten(couples, [*chat.said, *chat.answered]) == [False] * 4
+    assert await summary_of(couples, chat) == "Contó cosas."
+
+
+async def test_a_memory_that_cites_a_message_of_another_person_marks_only_the_callers(
+    couples: Couples, db: PostgresDatabase
+) -> None:
+    couple = await couples.create()
+    mine = await chat_of(couples, couple, 1)
+    alices = await chat_of(couples, couple, 1, speaker=couple.alice, summary=True)
+    # What the extraction never writes, but a bug could: a source that is not Bruno's.
+    memory = await keep(
+        couples, couple, mine, [mine.said[0], alices.said[0]], "Mezcla."
+    )
+
+    await forget(db, couple.actor(couple.bruno), memory)
+
+    assert await forgotten(couples, [mine.said[0], mine.answered[0]]) == [True, True]
+    assert await forgotten(couples, [alices.said[0], alices.answered[0]]) == [False] * 2
+    assert await summary_of(couples, alices) == "Contó cosas."
+
+
+async def test_a_second_couple_forgets_nothing_of_the_first(
+    couples: Couples, db: PostgresDatabase
+) -> None:
+    ours, theirs = await couples.create(), await couples.create()
+    chat = await chat_of(couples, theirs, 2, summary=True)
+    private = await keep(couples, theirs, chat, [chat.said[0]], "Suya.")
+    shared = await keep(
+        couples, theirs, chat, [chat.said[1]], "Compartida.", visibility="couple"
+    )
+    ours_bruno: Mapping[str, object] = ours.actor(ours.bruno).claims
+    theirs_bruno: Mapping[str, object] = theirs.actor(theirs.bruno).claims
+    # The person of one couple with the claim of the other, both ways.
+    mixed = UserActor(
+        user_id=ours.bruno, claims={**ours_bruno, "couple_id": str(theirs.id)}
+    )
+    mixed_with_their_person = UserActor(
+        user_id=theirs.bruno, claims={**theirs_bruno, "couple_id": str(ours.id)}
+    )
+    actors = [
+        ours.actor(ours.alice),
+        ours.actor(ours.bruno),
+        mixed,
+        mixed_with_their_person,
+    ]
+
+    for actor in actors:
+        for target in (private, shared):
+            with pytest.raises(MemoryNotFoundError):
+                await forget(db, actor, target)
+
+    assert not await deleted(couples, private)
+    assert not await deleted(couples, shared)
+    assert await forgotten(couples, [*chat.said, *chat.answered]) == [False] * 4
+    assert await summary_of(couples, chat) == "Contó cosas."
+
+
+async def test_a_token_without_the_second_factor_forgets_nothing(
+    couples: Couples, db: PostgresDatabase
+) -> None:
+    couple = await couples.create()
+    memory = await keep(couples, couple, None, [], "Perro.")
+
+    with pytest.raises(MemoryNotFoundError):
+        await forget(db, couple.actor(couple.bruno, aal="aal1"), memory)
+
+    assert not await deleted(couples, memory)
