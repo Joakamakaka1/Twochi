@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import type { SubmitEvent } from "react";
 
-import { texts } from "../../shared";
+import { failureText, texts } from "../../shared";
 import styles from "./AnswerMarks.module.css";
 import { feedbackBody, noteDraft } from "./feedback";
 import type { Mark, MessageFeedback, Verdict } from "./feedback";
@@ -28,7 +28,8 @@ const VERDICTS = ["not_me", "love_it"] as const;
 export function AnswerMarks({ petName, messageId, feedback, noteMaxLength, onMark, onWriting }: AnswerMarksProps) {
   const [verdict, setVerdict] = useState<Verdict | null>(null);
   const [note, setNote] = useState("");
-  const [failed, setFailed] = useState(false);
+  // Why the last mark did not save, in words: nothing after an auth failure, as the gate takes over.
+  const [failure, setFailure] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const field = useRef<HTMLTextAreaElement>(null);
   const noteId = useId();
@@ -53,20 +54,20 @@ export function AnswerMarks({ petName, messageId, feedback, noteMaxLength, onMar
   const open = (next: Verdict) => {
     setVerdict(next);
     setNote(feedback?.note ?? "");
-    setFailed(false);
+    setFailure(null);
   };
 
   const save = (event: SubmitEvent) => {
     event.preventDefault();
     if (verdict === null || !draft.canSave || saving) return;
     setSaving(true);
-    setFailed(false);
+    setFailure(null);
     onMark({ messageId, body: feedbackBody(verdict, note) })
       .then(() => {
         setVerdict(null);
       })
-      .catch(() => {
-        setFailed(true);
+      .catch((error: unknown) => {
+        setFailure(failureText(error));
       })
       .finally(() => {
         setSaving(false);
@@ -125,9 +126,9 @@ export function AnswerMarks({ petName, messageId, feedback, noteMaxLength, onMar
               {texts.chat.marks.save}
             </button>
           </div>
-          {failed && (
+          {failure !== null && (
             <p className={styles.failure} role="alert">
-              {texts.failure}
+              {failure}
             </p>
           )}
         </form>

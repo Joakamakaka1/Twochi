@@ -6,4 +6,5 @@ export { phrases } from "./phrases";
 export { ITEM_ICONS } from "./itemIcons";
 export { AFFINITY_FACES } from "./affinityFaces";
 export { ACTIVITIES, FOODS } from "./catalogue";
+export { failureText } from "./failureText";
 export { devTexts, texts } from "./texts";

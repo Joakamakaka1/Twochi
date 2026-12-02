@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 
-import { texts } from "../../shared";
+import { failureText, texts } from "../../shared";
 import { DevSignInForm } from "./DevSignInForm";
 import styles from "./SignInScreen.module.css";
 import { useAuth, useGoogleSignIn } from "./useAuth";
@@ -9,6 +9,7 @@ export function SignInScreen({ sessionExpired }: { sessionExpired: boolean }) {
   const auth = useAuth();
   const google = useGoogleSignIn();
   const notice = useRef<HTMLParagraphElement>(null);
+  const failure = google.isError ? failureText(google.error) : null;
 
   // A live region announces what is put in it after it exists: a notice that is in the
   // page from the first paint is often not read. So the region is there empty and the
@@ -38,7 +39,7 @@ export function SignInScreen({ sessionExpired }: { sessionExpired: boolean }) {
         >
           {texts.auth.signInWithGoogle}
         </button>
-        {google.isError && <p role="alert">{texts.failure}</p>}
+        {failure !== null && <p role="alert">{failure}</p>}
         {import.meta.env.DEV && auth.signInWithPassword !== undefined && (
           <DevSignInForm signIn={auth.signInWithPassword} />
         )}

@@ -3,7 +3,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 
-import { devTexts, texts } from "../../shared";
+import { devTexts, failureText } from "../../shared";
 import type { AuthPort } from "./authPort";
 import styles from "./DevSignInForm.module.css";
 import { GATE_KEY } from "./gateQuery";
@@ -26,6 +26,7 @@ export function DevSignInForm({ signIn }: { signIn: PasswordSignIn }) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const attempt = usePasswordSignIn(signIn);
+  const failure = attempt.isError ? failureText(attempt.error) : null;
   return (
     <form
       className={styles.form}
@@ -63,7 +64,7 @@ export function DevSignInForm({ signIn }: { signIn: PasswordSignIn }) {
         {devTexts.submit}
       </button>
       {attempt.data === "wrong_credentials" && <p role="alert">{devTexts.wrongCredentials}</p>}
-      {attempt.isError && <p role="alert">{texts.failure}</p>}
+      {failure !== null && <p role="alert">{failure}</p>}
     </form>
   );
 }

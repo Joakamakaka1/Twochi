@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createContext, use, useEffect } from "react";
 
+import { failureText } from "../../shared";
 import type { AuthPort } from "./authPort";
 import { followAuth, GATE_KEY, gateQuery, TOTP_ENROLLMENT_KEY } from "./gateQuery";
 import { submitTotpCode } from "./totp";
@@ -64,6 +65,7 @@ export function useTotpCode(factorId: string) {
     isPending: mutation.isPending,
     // Why the last code did not verify, if the person has to type another.
     problem: mutation.data === undefined || mutation.data === "verified" ? null : mutation.data,
-    failed: mutation.isError,
+    // Why the code could not be sent (not that it was wrong), or null.
+    failure: mutation.isError ? failureText(mutation.error) : null,
   };
 }

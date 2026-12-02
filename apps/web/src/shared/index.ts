@@ -15,6 +15,7 @@ export {
   CONTENT_SHA256_HEADER,
   createApi,
   createSignedFetch,
+  deviceIsOnline,
   errorKind,
   isAuthFailure,
   isStillWanted,
@@ -66,5 +67,5 @@ export type {
 } from "./api";
 export { ACTIVITIES, FOODS } from "./ui";
 export { AFFINITY_FACES } from "./ui";
-export { devTexts, ITEM_ICONS, texts } from "./ui";
+export { devTexts, failureText, ITEM_ICONS, texts } from "./ui";
 export { phrases } from "./ui";

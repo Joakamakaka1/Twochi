@@ -3,7 +3,8 @@ import type { MutationKey, QueryClient } from "@tanstack/react-query";
 import { createApiClient } from "@twochi/api-client";
 import type { ApiClient, components } from "@twochi/api-client";
 
-import { ApiError, isAuthFailure, toNetworkError } from "./errors";
+import { ApiError, isAuthFailure, NetworkError, toNetworkError } from "./errors";
+import { withReadTimeout } from "./readTimeout";
 import { createSignedFetch } from "./signedFetch";
 import type { FetchLike, TokenSource } from "./signedFetch";
 
@@ -53,12 +54,14 @@ export interface ApiOptions {
   // Origin that serves /api: the page's own, in production and behind Vite's proxy.
   baseUrl: string;
   baseFetch?: FetchLike;
+  // How long a read waits for an answer; the tests shorten it.
+  readTimeoutMs?: number;
 }
 
 // Query assumes a network until the browser announces a change, so a page opened offline would
 // take its failures for the server's. A failed request on a browser that says it is offline is the
 // proof: Query is told, and reads again by itself when the network is back.
-function deviceIsOnline(): boolean {
+export function deviceIsOnline(): boolean {
   if ("onLine" in navigator && !navigator.onLine) onlineManager.setOnline(false);
   return onlineManager.isOnline();
 }
@@ -74,19 +77,25 @@ function reportingNetworkFailures(baseFetch: FetchLike = (request) => fetch(requ
   };
 }
 
-// The only way the front talks to the API: the generated client over the signed fetch.
+// The only way the front talks to the API: the generated client over the signed fetch. A read
+// waits for the answer for a limited time, signing included (the token may need Auth), and a
+// failure of the network, or that wait running out, comes out as NetworkError.
 export function createApi(token: TokenSource, options: ApiOptions): ApiClient {
+  const signed = createSignedFetch(token, options.baseFetch);
   return createApiClient({
     baseUrl: options.baseUrl,
-    fetch: createSignedFetch(token, reportingNetworkFailures(options.baseFetch)),
+    fetch: reportingNetworkFailures(withReadTimeout(signed, options.readTimeoutMs)),
   });
 }
 
 const RETRIES = 3;
 
-// TanStack Query's own three retries, except after an auth failure: the same token
-// would get the same answer, and the person would wait for nothing.
+// TanStack Query's own three retries, except after an auth failure (the same token would get
+// the same answer, and the person would wait for nothing) and after a read that waited out its
+// whole time: the person is told, and reads again with «Reintentar» instead of waiting the
+// same ten seconds three more times.
 export function retryApiRead(failureCount: number, error: unknown): boolean {
+  if (error instanceof NetworkError && error.timedOut) return false;
   return failureCount < RETRIES && !isAuthFailure(error);
 }
 

@@ -1,4 +1,4 @@
-import { texts } from "../../shared";
+import { errorKind, texts } from "../../shared";
 import { AuthScreen } from "./AuthScreen";
 import { CopyKeyButton } from "./CopyKeyButton";
 import styles from "./EnrollTotpScreen.module.css";
@@ -35,7 +35,7 @@ export function EnrollTotpScreen() {
         </>
       ) : enrollment.isError ? (
         <>
-          <p role="alert">{texts.failure}</p>
+          <p role="alert">{texts.errors[errorKind(enrollment.error)]}</p>
           <button type="button" onClick={() => void enrollment.refetch()}>
             {texts.retry}
           </button>

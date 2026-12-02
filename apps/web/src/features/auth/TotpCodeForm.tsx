@@ -63,7 +63,7 @@ export function TotpCodeForm({ factorId, focusOnOpen = false }: TotpCodeFormProp
           {problem}
         </p>
       )}
-      {code.failed && <p role="alert">{texts.failure}</p>}
+      {code.failure !== null && <p role="alert">{code.failure}</p>}
     </form>
   );
 }

@@ -1,6 +1,7 @@
 // The AuthPort on Supabase Auth: the only module of the front that imports supabase-js.
-import { createClient, isAuthApiError, isAuthSessionMissingError } from "@supabase/supabase-js";
+import { createClient, isAuthApiError, isAuthRetryableFetchError, isAuthSessionMissingError } from "@supabase/supabase-js";
 
+import { deviceIsOnline, NetworkError } from "../../shared";
 import type { AuthPort } from "./authPort";
 
 export interface SupabaseAuthConfig {
@@ -49,6 +50,25 @@ function isSessionGone(error: unknown): boolean {
   return isAuthSessionMissingError(error) || (isAuthApiError(error) && SESSION_GONE.includes(error.status));
 }
 
+/**
+ * What Auth threw, as the screens tell failures apart (`errorKind`): a request that did not
+ * get through (the network, or a gateway: Auth marks both retryable) is the network's failure,
+ * the device's or the server's. Auth's own answers and anything else come back as they are.
+ */
+export function networkFailure(error: unknown): unknown {
+  return isAuthRetryableFetchError(error) ? new NetworkError(deviceIsOnline() ? "server" : "offline") : error;
+}
+
+function reportingNetworkFailures<Args extends unknown[], Result>(call: (...args: Args) => Promise<Result>) {
+  return async (...args: Args): Promise<Result> => {
+    try {
+      return await call(...args);
+    } catch (cause) {
+      throw networkFailure(cause);
+    }
+  };
+}
+
 export function createSupabaseAuth(config: SupabaseAuthConfig): AuthPort {
   // The session is kept in localStorage, so opening the app again does not ask for the
   // code. PKCE keeps tokens out of the redirect URL: Google returns a one-use code.
@@ -59,7 +79,7 @@ export function createSupabaseAuth(config: SupabaseAuthConfig): AuthPort {
     if (session !== null && !signingOut) rememberSession();
   });
 
-  return {
+  const port: AuthPort = {
     assurance: async () => {
       const session = await auth.getSession();
       if (session.error !== null) throw session.error;
@@ -153,5 +173,15 @@ export function createSupabaseAuth(config: SupabaseAuthConfig): AuthPort {
           throw error;
         }
       : undefined,
+  };
+
+  return {
+    ...port,
+    assurance: reportingNetworkFailures(port.assurance),
+    signInWithGoogle: reportingNetworkFailures(port.signInWithGoogle),
+    enrollTotp: reportingNetworkFailures(port.enrollTotp),
+    verifyTotp: reportingNetworkFailures(port.verifyTotp),
+    signOut: reportingNetworkFailures(port.signOut),
+    signInWithPassword: port.signInWithPassword && reportingNetworkFailures(port.signInWithPassword),
   };
 }

@@ -11,6 +11,7 @@ import type { Viewport } from "./history";
 import { ProposalButtons } from "./ProposalButtons";
 import type { SendCare } from "./proposals";
 import { useChat } from "./useChat";
+import { useHistoryFailure } from "./useHistoryFailure";
 import { useSheetBox } from "./useSheetBox";
 
 export interface ChatSheetProps {
@@ -58,6 +59,7 @@ export function ChatSheet({ petId, petName, opener, onTurn, care, onCare, onClos
   const enlarged = tall || openNotes > 0;
   const box = useSheetBox(enlarged);
   const chat = useChat(petId, onTurn);
+  const readFailure = useHistoryFailure(petId);
   const max = chat.maxLength;
   const draft = max === null ? null : draftOf(text, max);
   const canSend = draft?.canSend === true && !chat.isPending;
@@ -205,7 +207,7 @@ export function ChatSheet({ petId, petName, opener, onTurn, care, onCare, onClos
         )}
         {chat.olderFailed && (
           <div className={styles.failure}>
-            <p role="alert">{texts.failure}</p>
+            <p role="alert">{readFailure}</p>
             <button type="button" className={styles.close} onClick={chat.loadOlder}>
               {texts.retry}
             </button>
@@ -218,7 +220,7 @@ export function ChatSheet({ petId, petName, opener, onTurn, care, onCare, onClos
         )}
         {chat.loadFailed && (
           <div className={styles.failure}>
-            <p role="alert">{texts.failure}</p>
+            <p role="alert">{readFailure}</p>
             <button type="button" className={styles.close} onClick={chat.reload}>
               {texts.retry}
             </button>
