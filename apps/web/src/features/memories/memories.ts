@@ -100,8 +100,8 @@ export function visibilityMutation(api: ApiClient, queryClient: QueryClient) {
 // Forgetting waits for the API as well, one change at a time with sharing (the same scope):
 // the list shows it gone only once the API said so. The API also retires the memories that
 // came from the same messages, which this list cannot know, so it is read again. Forgetting
-// sets a state, so sending it again is safe; a retry that finds it already done gets a 404,
-// and the list is read again then too.
+// sets a state, so sending it again is safe (a repeated deletion answers 204 as the first). A
+// memory that is not the caller's to forget gets a 404, and the list is read again then.
 export function forgetMutation(api: ApiClient, queryClient: QueryClient) {
   return mutationOptions({
     mutationKey: FORGET_KEY,

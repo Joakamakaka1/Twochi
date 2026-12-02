@@ -743,8 +743,9 @@ class MemoryRepository(Protocol):
         ...
 
     async def purge(self, *, forgotten_before: datetime) -> int:
-        """Delete for good the memories forgotten before `forgotten_before`, and with
-        them the ones they replaced; how many memories went."""
+        """Delete for good the memories retired (`deleted_at`) before
+        `forgotten_before`, forgotten by a person or dropped by the extraction, and with
+        them the ones they replaced; how many it deleted directly."""
         ...
 
 

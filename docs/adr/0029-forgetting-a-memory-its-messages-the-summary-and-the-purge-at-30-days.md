@@ -16,10 +16,10 @@
 
 1. Bloquea la conversación de la que salió la memoria (`source_conversation_id`), como hace la extracción, para que lo que una escribe lo vea la otra.
 2. Toma como orígenes los `source_message_ids` de la memoria **y**, de cada uno, la respuesta de la mascota (`reply_to`) y el mensaje al que contesta: la frase de la persona puede estar en la respuesta, y al revés. Solo los de quien llama.
-3. Retira (`deleted_at`) la memoria y **todas las demás de la persona que citan alguno de esos mensajes**, activas o ya sustituidas, incluido el episodio de la conversación, que cita todos los mensajes de la persona. Olvidar el episodio es, pues, olvidar toda la conversación. Una memoria sustituida también se retira: lleva el texto olvidado y, sin esto, nunca se purgaría.
-4. Marca `forgotten_at` en esos mensajes.
+3. Retira (`deleted_at`) la memoria, **las versiones anteriores que sustituyó** (`superseded_by`, hacia atrás: olvidar «le gusta el sushi y el ramen» olvida también «le gusta el sushi») y **todas las demás de la persona que citan alguno de esos mensajes**, activas o ya sustituidas, incluido el episodio de la conversación, que cita todos los mensajes de la persona. Olvidar el episodio es, pues, olvidar toda la conversación. Una memoria sustituida también se retira: lleva el texto olvidado y, sin esto, nunca se purgaría.
+4. Marca `forgotten_at` en los mensajes de origen de todas ellas.
 
-Solo la persona que la contó puede olvidarla, y solo mientras está activa. Cualquier otro caso (no existe, ya olvidada o sustituida, la contó su pareja, es de otra pareja, token sin segundo factor) es un 404 `not_found` igual para todos. El caso de uso aplica la regla en el dominio (`may_forget`); las políticas la repiten.
+Solo la persona que la contó puede olvidarla, y solo mientras está activa. Cualquier otro caso (no existe, sustituida, la contó su pareja, es de otra pareja, token sin segundo factor) es un 404 `not_found` igual para todos. Repetir el `DELETE` de una memoria que esa misma persona ya olvidó responde igual que el primero (204), como pide el [ADR 0017](0017-writes-that-set-a-value-need-no-key.md): quien la olvidó sigue leyendo su fila. El caso de uso aplica la regla en el dominio (`may_forget`); las políticas la repiten.
 
 ### La pareja deja de leer lo compartido, también contra la base
 
@@ -41,13 +41,15 @@ El trigger anota `last_forgotten_at`. La extracción lo lee con la conversación
 
 ### La purga
 
-El barrido (`sweep`) borra de verdad las memorias olvidadas hace **más de 30 días** (`FORGET_GRACE`, regla de dominio; a los 30 justos aún no). El rol `twochi_worker` recibe `delete` sobre `memories` con una política que solo deja borrar las que tienen `deleted_at`: el plazo es del código, no del rol, porque un reloj de la base y el del trabajo no tienen por qué coincidir. Una memoria ya sustituida por la que se purga se borra con ella (`superseded_by` pasa a `on delete cascade`): sin esto la clave foránea haría fallar la purga, y soltar el puntero devolvería la versión vieja a la vida como activa.
+El barrido (`sweep`) borra de verdad las memorias olvidadas hace **más de 30 días** (`FORGET_GRACE`, regla de dominio; a los 30 justos aún no). El rol `twochi_worker` recibe `delete` sobre `memories` con una política que solo deja borrar las que tienen `deleted_at`: el plazo es del código, no del rol, porque un reloj de la base y el del trabajo no tienen por qué coincidir. `deleted_at` también lo rellena la extracción cuando el modelo descarta una memoria (ADR 0026), así que la purga borra a los 30 días **toda memoria retirada**, la olvidó una persona o la descartó la extracción: nada del diseño pedía conservar las segundas más tiempo. Un worker defectuoso o comprometido podría retirar memorias privadas de alguien (ADR 0026) y purgarlas; ya podía dejarlas inservibles, y ahora no se recuperarían, riesgo que se acepta como el de ese ADR. Una memoria ya sustituida por la que se purga se borra con ella (`superseded_by` pasa a `on delete cascade`): sin esto la clave foránea haría fallar la purga, y soltar el puntero devolvería la versión vieja a la vida como activa.
 
 Tras la purga, una re-extracción no recupera lo olvidado: el mensaje de origen sigue olvidado y ninguna consulta del worker lo ve, así que ninguna candidata puede citarlo.
 
 ### Memorias compartidas y `worker_retire`
 
 No se amplía `worker_retire`: sigue sin dejar al worker retirar memorias `couple`. Lo compartido no se actualiza solo cuando la persona corrige algo (lo dice el ADR 0027); lo cambia a mano quien lo compartió, o lo olvida. Ampliarlo daría al worker un poder nuevo sobre lo que la pareja lee, y esto no lo necesita.
+
+Forgetting no bloquea ninguna conversación si la memoria no tiene `source_conversation_id`: sin conversación no hay extracción en vuelo que la compita.
 
 ## Alternativas descartadas
 

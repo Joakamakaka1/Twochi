@@ -5,7 +5,7 @@ import json
 import uuid
 from collections.abc import Callable, Iterable, Iterator
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, cast
 
 import jwt
 import pytest
@@ -2757,7 +2757,7 @@ async def said_to_the_pet(
             f"Respuesta {number}",
             asked[0]["id"],
         )
-        ids += [int(asked[0]["id"]), int(answered[0]["id"])]
+        ids += [cast(int, asked[0]["id"]), cast(int, answered[0]["id"])]
     return conversation, ids
 
 
@@ -2779,7 +2779,7 @@ async def forgotten_ids(couples: Couples, ids: list[int]) -> list[int]:
         "and forgotten_at is not null order by id",
         ids,
     )
-    return [int(row["id"]) for row in rows]
+    return [cast(int, row["id"]) for row in rows]
 
 
 @pytest.mark.anyio
@@ -2922,7 +2922,7 @@ async def test_a_token_mixing_two_couples_forgets_no_memory(
 
 
 @pytest.mark.anyio
-async def test_a_memory_already_forgotten_or_replaced_is_a_404_problem(
+async def test_forgetting_twice_is_the_same_and_a_replaced_memory_is_a_404_problem(
     couples: Couples, game: TestClient
 ) -> None:
     couple = await couples.create()
@@ -2935,11 +2935,15 @@ async def test_a_memory_already_forgotten_or_replaced_is_a_404_problem(
     )
     assert forget_memory(game, bruno, forgotten).status_code == 204
 
-    for target in (forgotten, replaced):
-        response = forget_memory(game, bruno, target)
-
-        assert response.status_code == 404
-        assert response.json()["code"] == "not_found"
+    # A repeated DELETE of whoever forgot it answers as the first (ADR 0017); one that
+    # replaced, not forgotten, is nobody's to forget.
+    assert forget_memory(game, bruno, forgotten).status_code == 204
+    response = forget_memory(game, bruno, replaced)
+    assert response.status_code == 404
+    assert response.json()["code"] == "not_found"
+    # Not for the partner: it is no more than a memory she cannot read.
+    other = forget_memory(game, token_of(couple, couple.alice), forgotten)
+    assert other.status_code == 404
 
 
 def test_a_memory_id_that_is_no_uuid_cannot_be_forgotten(game: TestClient) -> None:

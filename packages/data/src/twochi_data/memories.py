@@ -156,8 +156,9 @@ where id = $1 and pet_id = $3 and speaker_user_id = $4
   and superseded_by is null and deleted_at is null
 """
 
-# Only those forgotten by a person, and nothing else: the policy of the role says the
-# same. The memories a forgotten one replaced go with it (their foreign key cascades).
+# Only the memories retired by `deleted_at`, forgotten by a person or dropped by the
+# extraction, and nothing else: the policy of the role says the same. The memories a
+# purged one replaced go with it (their foreign key cascades).
 _PURGE = """
 delete from app.memories
 where deleted_at is not null and deleted_at < $1
@@ -262,8 +263,8 @@ class PostgresMemoryRepository:
         return True
 
     async def purge(self, *, forgotten_before: datetime) -> int:
-        """Delete for good what was forgotten before `forgotten_before`; how many
-        memories went, counting the ones they replaced."""
+        """Delete for good what was retired before `forgotten_before`; how many
+        memories it deleted directly (the ones they replaced go with them)."""
         rows = await self._connection.fetch(_PURGE, forgotten_before)
         return len(rows)
 

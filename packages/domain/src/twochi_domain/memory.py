@@ -236,7 +236,8 @@ class Visibility(StrEnum):
 @dataclass(frozen=True, slots=True)
 class KeptMemory:
     """A memory as a person sees it on Recuerdos: the sentence, who told it and who may
-    read it. `retired` is set when it was replaced by another or forgotten."""
+    read it. `retired` is set when it was replaced by another or forgotten, and
+    `forgotten` when it was forgotten."""
 
     id: MemoryId
     pet_id: PetId
@@ -247,6 +248,8 @@ class KeptMemory:
     occurred_at: datetime | None
     created_at: datetime
     retired: bool
+    # Retired because the person forgot it (and not because a newer one replaced it).
+    forgotten: bool = False
 
 
 @dataclass(frozen=True, slots=True)

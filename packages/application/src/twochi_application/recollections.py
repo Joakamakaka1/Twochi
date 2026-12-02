@@ -93,10 +93,18 @@ async def forget_memory(cmd: ForgetMemory, *, db: Database) -> None:
 
     Only who told a memory, while it is active, may forget it: any other case is
     MemoryNotFoundError, as if it did not exist, and nothing changes. The database says
-    the same through its policies; this is the rule they must also meet.
+    the same through its policies; this is the rule they must also meet. Forgetting a
+    memory the same person already forgot changes nothing and does not fail: a repeated
+    `DELETE` answers as the first (ADR 0017).
     """
     async with db.transaction(cmd.actor) as tx:
         memory = await tx.recollections.get(cmd.memory_id)
+        if (
+            memory is not None
+            and memory.forgotten
+            and memory.speaker == cmd.actor.user_id
+        ):
+            return
         if memory is None or not may_forget(memory, cmd.actor.user_id):
             raise MemoryNotFoundError
         if not await tx.recollections.forget(cmd.memory_id, cmd.actor.user_id):

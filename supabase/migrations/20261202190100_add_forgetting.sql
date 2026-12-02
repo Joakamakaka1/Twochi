@@ -95,7 +95,8 @@ create trigger stamp_forgotten
   when (old.forgotten_at is null and new.forgotten_at is not null)
   execute function app.stamp_forgotten_message();
 
--- The purge (the worker's sweep): it deletes a memory only once a person forgot it. That
+-- The purge (the worker's sweep): it deletes a memory only once it was retired by
+-- `deleted_at`, which a person's forgetting and the extraction's `delete` both fill. That
 -- it was thirty days ago is the sweep's rule, not the role's.
 grant delete on app.memories to twochi_worker;
 

@@ -310,16 +310,62 @@ async def test_the_forgotten_messages_stay_in_the_history(
     assert page.messages[0].text == "Cuento 0"
 
 
-async def test_forgetting_the_same_memory_twice_is_not_found(
+async def test_forgetting_the_same_memory_twice_changes_nothing_and_does_not_fail(
+    couples: Couples, db: PostgresDatabase
+) -> None:
+    couple = await couples.create()
+    chat = await chat_of(couples, couple, 1)
+    memory = await keep(couples, couple, chat, [chat.said[0]], "Perro.")
+    bruno = couple.actor(couple.bruno)
+    await forget(db, bruno, memory)
+    stamp = await couples.admin.fetch(
+        "select deleted_at from app.memories where id = $1", memory
+    )
+
+    await forget(db, bruno, memory)
+
+    again = await couples.admin.fetch(
+        "select deleted_at from app.memories where id = $1", memory
+    )
+    assert again[0]["deleted_at"] == stamp[0]["deleted_at"]
+
+
+async def test_the_partner_cannot_forget_what_the_speaker_already_forgot(
     couples: Couples, db: PostgresDatabase
 ) -> None:
     couple = await couples.create()
     memory = await keep(couples, couple, None, [], "Perro.")
-    bruno = couple.actor(couple.bruno)
-    await forget(db, bruno, memory)
+    await forget(db, couple.actor(couple.bruno), memory)
 
     with pytest.raises(MemoryNotFoundError):
-        await forget(db, bruno, memory)
+        await forget(db, couple.actor(couple.alice), memory)
+
+
+async def test_forgetting_a_memory_forgets_the_older_versions_it_replaced(
+    couples: Couples, db: PostgresDatabase
+) -> None:
+    couple = await couples.create()
+    chat = await chat_of(couples, couple, 3)
+    # "Le gusta el sushi" (first message) was corrected by "el sushi y el ramen"
+    # (from the second), which was corrected by a third version.
+    first = await keep(couples, couple, chat, [chat.said[0]], "Le gusta el sushi.")
+    second = await keep(couples, couple, chat, [chat.said[1]], "Le gusta el ramen.")
+    third = await keep(
+        couples, couple, chat, [chat.said[2]], "Le gusta el sushi y el ramen."
+    )
+    unrelated = await keep(couples, couple, None, [], "Tiene un perro.")
+    for old, new in ((first, second), (second, third)):
+        await couples.admin.execute(
+            "update app.memories set superseded_by = $2 where id = $1", old, new
+        )
+
+    await forget(db, couple.actor(couple.bruno), third)
+
+    for retired in (first, second, third):
+        assert await deleted(couples, retired)
+    assert not await deleted(couples, unrelated)
+    # What the older versions came from is forgotten too, with the pet's answers.
+    assert await forgotten(couples, [*chat.said, *chat.answered]) == [True] * 6
 
 
 async def test_a_replaced_or_unknown_memory_is_not_found(
