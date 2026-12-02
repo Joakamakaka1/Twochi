@@ -14,6 +14,8 @@ from twochi_domain.chat import CONVERSATION_IDLE
 from twochi_domain.ids import MemoryId
 from twochi_domain.memory import (
     EPISODE_MAX_LENGTH,
+    EXTRACTION_LINE_OVERHEAD,
+    EXTRACTION_TRANSCRIPT_LIMIT,
     MEMORY_MAX_LENGTH,
     SIMILAR_LIMIT,
     MemoryAction,
@@ -24,6 +26,7 @@ from twochi_domain.memory import (
     Subject,
     content_hash,
     conversation_closed,
+    first_message_within,
     keep_candidates,
     nearest,
     settle,
@@ -318,3 +321,69 @@ def test_a_settled_choice_only_ever_names_a_memory_that_was_shown(
     assert (settled.action in {MemoryAction.UPDATE, MemoryAction.DELETE}) == (
         settled.target is not None
     )
+
+
+# What of a long conversation reaches the extraction prompt.
+
+
+def lines_of(*sizes: int) -> list[str]:
+    """Texts whose line in the prompt weighs exactly these sizes."""
+    return ["x" * (size - EXTRACTION_LINE_OVERHEAD) for size in sizes]
+
+
+def test_a_transcript_under_the_limit_is_read_whole() -> None:
+    assert first_message_within(lines_of(100, 200, 300), limit=1000) == 0
+    assert first_message_within([]) == 0
+
+
+def test_a_transcript_of_exactly_the_limit_is_read_whole() -> None:
+    assert first_message_within(lines_of(400, 600), limit=1000) == 0
+
+
+def test_a_transcript_over_the_limit_loses_its_oldest_messages_only() -> None:
+    texts = lines_of(400, 300, 300, 200)
+
+    assert first_message_within(texts, limit=800) == 2
+    assert first_message_within(texts, limit=799) == 3
+
+
+def test_the_oldest_message_goes_whole_and_is_never_cut_in_half() -> None:
+    # 1001 does not fit by one: the message it ends is dropped, not shortened.
+    assert first_message_within(lines_of(1, 500, 500), limit=999) == 2
+
+
+def test_a_newest_message_that_alone_exceeds_the_limit_leaves_nothing() -> None:
+    assert first_message_within(lines_of(10, 2000), limit=1000) == 2
+
+
+def test_the_limit_counts_the_text_as_the_prompt_writes_it() -> None:
+    # `neutralize` turns each `&` into `&amp;`: five characters in the prompt.
+    amps = ["&" * 10] * 2
+    weight = 10 * 5 + EXTRACTION_LINE_OVERHEAD
+
+    assert first_message_within(amps, limit=2 * weight) == 0
+    assert first_message_within(amps, limit=2 * weight - 1) == 1
+
+
+def test_the_default_limit_leaves_room_for_the_answer_inside_max_tokens() -> None:
+    # About three characters to a token in Spanish, and the extractor's answer
+    # (thinking included) fits in 8000 tokens only if the input stays well below.
+    assert EXTRACTION_TRANSCRIPT_LIMIT <= 24_000
+
+
+@given(
+    st.lists(st.integers(0, 3000), max_size=40),
+    st.integers(0, 20_000),
+)
+def test_what_is_read_is_the_longest_newest_tail_that_fits(
+    extras: list[int], limit: int
+) -> None:
+    texts = ["x" * extra for extra in extras]
+    weights = [extra + EXTRACTION_LINE_OVERHEAD for extra in extras]
+
+    start = first_message_within(texts, limit=limit)
+
+    assert 0 <= start <= len(texts)
+    assert sum(weights[start:]) <= limit
+    # One older message more would not fit.
+    assert start == 0 or sum(weights[start - 1 :]) > limit
