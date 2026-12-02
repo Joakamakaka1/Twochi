@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { RefObject } from "react";
 
 import { focusHeading, landing, moveTo, pathFor, screenAt, stateFor, texts, titleFor } from "../shared";
 import type { HistoryStep, Screen } from "../shared";
+import { openAtTop } from "./openAtTop";
 
 function applyStep(step: HistoryStep): void {
   const path = pathFor(step.screen);
@@ -54,6 +55,12 @@ export function useNavigation(main: RefObject<HTMLElement | null>): { screen: Sc
     return () => {
       document.title = texts.appName;
     };
+  }, [screen]);
+
+  // A screen opens at its top, before the paint: it runs when the frame mounts (the way in to
+  // Casa) and on every change of screen, so Casa never shows scrolled.
+  useLayoutEffect(() => {
+    openAtTop(window);
   }, [screen]);
 
   const shown = useRef(screen);
