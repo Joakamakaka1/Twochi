@@ -6,20 +6,17 @@
   gap: var(--stack-gap);
 }
 
-/* Two rows whatever the mood says: the name with the chips, then the streak. The chips never
-   wrap and the name gives way to them on one line, so no mood makes the header taller. */
+/* Three rows, each on its own: the name, the chips, the streak. The name has the whole width, so
+   it is shown whole (a long one wraps instead of being cut), and the chips are always on the row
+   under it, so no mood, nor the pet falling asleep, makes the header taller or moves the name. */
 .status {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-  gap: var(--space-1) var(--space-2);
+  gap: var(--space-1);
 }
 
 .name {
-  overflow: hidden;
   font-size: var(--text-lg);
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 .chips {
@@ -64,7 +61,6 @@
 }
 
 .streak {
-  grid-column: 1 / -1;
   display: flex;
   /* The badge's two lines sit close together, so the header is not taller than it must be. */
   line-height: var(--leading-tight);
