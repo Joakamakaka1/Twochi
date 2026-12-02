@@ -11,7 +11,7 @@ from datetime import date, datetime, timedelta
 from enum import StrEnum
 
 from twochi_domain.chat import CONVERSATION_IDLE
-from twochi_domain.ids import MemoryId
+from twochi_domain.ids import MemoryId, PetId, UserId
 from twochi_domain.persona import neutralize
 
 # One sentence of what a person told, and the summary of the episode (two to four).
@@ -221,3 +221,79 @@ def settle(choice: MemoryChoice, shown: Collection[MemoryId]) -> MemoryChoice:
             return MemoryChoice(MemoryAction.NOTHING, None)
         case action:
             return MemoryChoice(action, None)
+
+
+class Visibility(StrEnum):
+    """Who may read a memory: only who told it, or both people of the couple."""
+
+    SPEAKER = "speaker"
+    COUPLE = "couple"
+
+
+@dataclass(frozen=True, slots=True)
+class KeptMemory:
+    """A memory as a person sees it on Recuerdos: the sentence, who told it and who may
+    read it. `retired` is set when it was replaced by another or forgotten."""
+
+    id: MemoryId
+    pet_id: PetId
+    speaker: UserId | None
+    visibility: Visibility
+    kind: MemoryKind
+    content: str
+    occurred_at: datetime | None
+    created_at: datetime
+    retired: bool
+
+
+@dataclass(frozen=True, slots=True)
+class Recollections:
+    """What the Recuerdos screen lists: what the person told the pet they care for, and
+    apart from it what their partner shared with the pet that represents them."""
+
+    mine: tuple[KeptMemory, ...]
+    shared_with_my_pet: tuple[KeptMemory, ...]
+
+
+def _newest_first(memories: Sequence[KeptMemory]) -> tuple[KeptMemory, ...]:
+    return tuple(
+        sorted(memories, key=lambda m: (m.created_at, str(m.id)), reverse=True)
+    )
+
+
+def recollections_of(
+    person: UserId,
+    *,
+    cares_for: PetId | None,
+    represented_by: PetId | None,
+    memories: Sequence[KeptMemory],
+) -> Recollections:
+    """The memories `person` is shown: their own on the pet they care for (shared or
+    not) and, apart, those their partner shared with the pet that represents them. A
+    memory the partner kept private is never in either list, whatever `memories` holds:
+    the query that fetched them narrows them to what the person may read, and this is
+    the rule it must also meet. Retired memories are not listed; the newest come
+    first."""
+    active = [memory for memory in memories if not memory.retired]
+    mine = [
+        memory
+        for memory in active
+        if memory.pet_id == cares_for and memory.speaker == person
+    ]
+    shared = [
+        memory
+        for memory in active
+        if memory.pet_id == represented_by
+        and memory.visibility is Visibility.COUPLE
+        and memory.speaker is not None
+        and memory.speaker != person
+    ]
+    return Recollections(
+        mine=_newest_first(mine), shared_with_my_pet=_newest_first(shared)
+    )
+
+
+def may_change_visibility(memory: KeptMemory, person: UserId) -> bool:
+    """Whether `person` may share the memory or stop sharing it: only who told it, and
+    only while it is active."""
+    return memory.speaker == person and not memory.retired

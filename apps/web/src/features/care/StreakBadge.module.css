@@ -1,3 +1,9 @@
+/* Holds the badge and, apart from it, what a screen reader is told. */
+.root {
+  position: relative;
+  display: inline-flex;
+}
+
 .badge {
   display: inline-flex;
   flex-direction: column;
@@ -14,4 +20,38 @@
 
 .today {
   font-weight: var(--weight-body);
+}
+
+/* One short pulse when today has just counted, a little bigger when the record falls.
+   Without this opt-in (reduced motion) the badge only changes its words. */
+@media (prefers-reduced-motion: no-preference) {
+  .badge[data-moment] {
+    animation: pulse 0.7s var(--motion-ease) both;
+  }
+
+  .badge[data-moment="record"] {
+    --pulse-scale: 1.18;
+  }
+}
+
+@keyframes pulse {
+  0%,
+  100% {
+    scale: 1;
+  }
+
+  40% {
+    scale: var(--pulse-scale, 1.1);
+  }
+}
+
+/* Read by screen readers only: invisible and out of the way, but not removed from the
+   accessibility tree, as display: none would. */
+.announcement {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  opacity: 0;
+  pointer-events: none;
+  user-select: none;
 }

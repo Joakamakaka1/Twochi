@@ -24,11 +24,36 @@ export const texts = {
     intro: "Tu mascota es como tú. Dile qué te gusta: tu pareja lo descubrirá cuidándola.",
     kinds: { food: "Comidas", activity: "Actividades" },
     faces: { "-2": "Lo odio", "-1": "No me gusta", "0": "Me da igual", "1": "Me gusta", "2": "Me encanta" },
+    // What is announced once a rating is saved; the face comes in lower case.
+    saved: (item: string, face: string) => `Guardado: ${item}, ${face.toLocaleLowerCase("es")}`,
   },
   // The bar at the bottom: the screens of the app, also the name of each in the tab's title.
   nav: {
     label: "Pantallas",
-    screens: { home: "Casa", persona: "Ficha" },
+    screens: { home: "Casa", persona: "Ficha", memories: "Recuerdos" },
+  },
+  // Recuerdos (GLOSSARY.md, «Recuerdos»): what the pet keeps of what its caretaker told it,
+  // and what the partner shared with their own pet.
+  memories: {
+    title: "Recuerdos",
+    intro: "Lo que la mascota que cuidas guarda de lo que le has contado. Es privado: solo lo ves tú hasta que decidas compartirlo.",
+    mine: {
+      title: "Lo que recuerda de ti",
+      empty: "Todavía no recuerda nada de lo que le has contado. Cuando charles con la mascota que cuidas, lo importante irá apareciendo aquí.",
+    },
+    shared: {
+      title: "Lo que tu pareja comparte con tu mascota",
+      intro: "Lo que tu pareja ha querido que sepa tu mascota. Aquí solo se lee.",
+      empty: "Tu pareja aún no ha compartido nada con tu mascota.",
+    },
+    states: { private: "Solo tú", shared: "Compartido con tu pareja" },
+    share: "Compartir",
+    unshare: "Dejar de compartir",
+    shareNamed: (content: string) => `Compartir «${content}» con tu pareja`,
+    unshareNamed: (content: string) => `Dejar de compartir «${content}»`,
+    // Said in the status region once the API has stored the change.
+    notices: { shared: "Compartido con tu pareja.", unshared: "Ahora solo lo ves tú." },
+    gone: "Esa memoria ya no está disponible para cambiarla. La lista se ha actualizado.",
   },
   // The Ficha (GLOSSARY.md, «Ficha», «Rasgo» and «Perspectiva»).
   persona: {
@@ -69,6 +94,20 @@ export const texts = {
     delete: "Borrar",
     editing: (content: string) => `Editar «${content}»`,
     deleting: (content: string) => `Borrar «${content}»`,
+    // Deleting asks first, in the item's own place; «Conservar» is the safe way out.
+    deleteQuestion: (content: string) => `¿Borrar «${content}»?`,
+    confirmDelete: "Sí, borrar",
+    keep: "Conservar",
+    // What is announced once a write is saved (role="status").
+    saved: {
+      traitAdded: (content: string) => `Rasgo añadido: «${content}»`,
+      traitEdited: (content: string) => `Rasgo guardado: «${content}»`,
+      traitDeleted: (content: string) => `Rasgo borrado: «${content}»`,
+      traitOn: (content: string) => `Tu mascota usará «${content}»`,
+      traitOff: (content: string) => `Tu mascota ya no usará «${content}»`,
+      sampleAdded: (content: string) => `Muestra añadida: «${content}»`,
+      sampleDeleted: (content: string) => `Muestra borrada: «${content}»`,
+    },
     switchLabel: (content: string) => `Usar «${content}»`,
     active: "Activo",
     inactive: "Desactivado",
@@ -90,6 +129,7 @@ export const texts = {
       full: (max: number) => `Ya tienes ${String(max)}, el máximo. Borra una para añadir otra.`,
       fullFailure: "Ya tienes el máximo de muestras. Borra una para añadir otra.",
       deleting: (content: string) => `Borrar la muestra «${content}»`,
+      deleteQuestion: (content: string) => `¿Borrar la muestra «${content}»?`,
       draftProblems: {
         empty: "Pega el mensaje antes de guardarlo.",
         too_long: (max: number) => `Una muestra es un mensaje corto: como mucho ${String(max)} caracteres.`,
@@ -194,6 +234,12 @@ export const texts = {
     streakStart: "Empezad vuestra racha",
     // After a streak that ended, with a record to beat.
     streakRestart: "A por otra racha",
+    // The day after one broke: how long it was.
+    streakEnded: (days: number) => `Se acabó la racha de ${days === 1 ? "1 día" : `${String(days)} días`} · ¡a por otra!`,
+    // Told to a screen reader once, when today has just counted or the record was beaten,
+    // with the streak's days.
+    streakCountedNow: (streak: string) => `¡Hoy ya cuenta para la racha! ${streak}`,
+    streakRecordNow: (streak: string) => `¡Récord de racha batido! ${streak}`,
     // The best the couple ever had, after the current one.
     streakBest: (days: number) => `· récord ${String(days)}`,
     // Today, from the side of the person looking.

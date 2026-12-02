@@ -69,7 +69,7 @@ Una frase corta que dice la mascota en Casa sin pasar por el chat, según su án
 _Evitar_: mensaje, turno
 
 **Primera visita** (`firstVisit`):
-Mientras la pareja no ha hecho ningún cuidado: ningún gusto descubierto, ninguna racha (récord 0) y nadie ha cuidado hoy. El bocadillo se presenta en su voz y explica la casa, «sin probar» y la racha; deja de hacerlo en cuanto hay un cuidado, o antes si una necesidad pide.
+Mientras una persona no ha hecho ningún cuidado: ningún gusto descubierto, ninguna racha (récord 0) y ella no ha cuidado hoy, aunque su pareja sí (si la pareja solo acarició o bañó, que no deja gusto ni racha, también la ve). El bocadillo se presenta en su voz y explica la casa, «sin probar» y la racha, con sus frases en orden; deja de hacerlo en cuanto hay un cuidado suyo, o antes si una necesidad pide.
 
 **Cosquillas** (`tickle`):
 La reacción a muchos toques seguidos sobre la mascota. Solo se ve: no cambia ninguna necesidad.
@@ -113,10 +113,10 @@ Lo que hace la mascota con una comida o una actividad que odia (afinidad −2): 
 _Evitar_: rechazo cómico
 
 **Petición** (`asks`):
-Cuando una necesidad baja de 30, la mascota la pide en Casa. Ocurre dentro de la app; no es un aviso. Si pide varias, la **más urgente** (`mostUrgent`) es la más baja, y a igualdad la primera en el orden de las necesidades; Casa la destaca. Una necesidad que sube no pide, sea cual sea su valor: dormida, la energía sube y no pide.
+Cuando una necesidad baja de 30, la mascota la pide en Casa. Ocurre dentro de la app; no es un aviso. Si pide varias, el bocadillo pide primero comida, baño o cariño (la más baja de las tres, y a igualdad la primera en el orden de las necesidades), después jugar, si le queda energía para ello (15 o más), y la cama al final; Casa destaca el anillo de la necesidad que pide el bocadillo (`hintedNeed`), no el de la más baja. Una necesidad que sube no pide, sea cual sea su valor: dormida, la energía sube y no pide.
 
 **Petición suave** (`soft`):
-Lo que dice la mascota, a ratos, cuando no está feliz y ninguna necesidad pide: la más baja por debajo de 60. Solo la dice el bocadillo; no marca el anillo (la petición lo marca desde 30).
+Lo que dice la mascota cuando no está feliz y ninguna necesidad pide: la más baja por debajo de 70, la línea de feliz. Es la primera frase al abrir Casa y tras cada cuidado; después se reparte entre las demás frases que rotan. Solo la dice el bocadillo; no marca el anillo (la petición lo marca desde 30).
 
 **Algo que le encante** (`loved`):
 Lo que pide la mascota cuando solo le falta cariño y ya ha gastado las caricias de la hora: algo que le guste mucho, sin decir qué (el gusto se descubre cuidando, [ADR 0015](docs/adr/0015-tastes-hidden-by-the-api-not-by-rls.md)).
@@ -169,11 +169,11 @@ El trabajo del worker que, cada 15 minutos, encuentra las conversaciones normale
 **Episodio** (`episode`):
 La memoria que resume en dos a cuatro frases de qué se habló en una conversación, escrita al extraer las demás.
 
-**Recuerdos** (la pantalla):
+**Recuerdos** (la pantalla, `Recollections`):
 La pantalla donde cada persona ve las memorias que la mascota que cuida guarda de lo que le contó, para compartirlas u olvidarlas, y en solo lectura lo que su pareja compartió con su propia mascota.
 
 **Visibilidad** (`visibility`):
-Quién puede ver una memoria: solo quien la contó (`speaker`) o los dos (`couple`).
+Quién puede ver una memoria: solo quien la contó (`speaker`) o los dos (`couple`). Pasar una memoria de `speaker` a `couple` es **compartirla**, y volver, **dejar de compartirla**: solo lo decide quien la contó.
 
 **Modo espejo** (`mirror`):
 Chatear con tu propia mascota para comprobar que suena a ti. No escribe memorias ni cambia el juego.
@@ -191,7 +191,7 @@ _Evitar_: mensaje, nota
 Un objeto de la tienda que una persona envía a la mascota de su pareja.
 
 **Racha** (`streak`):
-Días seguidos en que los dos han cuidado a su mascota. Un día cuenta para una persona si hizo al menos una acción de cuidado aplicada ese día, desde la interfaz o el chat: ni los rechazos ni lo que hace el sistema cuentan. El día es el natural de la pareja, en su zona horaria y con corte a medianoche; el cambio de hora no lo parte ni lo repite. No hay día de gracia: un día ya terminado en que uno de los dos no cuidó rompe la racha. El día de hoy no la rompe mientras no termine: la racha actual es la que acaba ayer, y suma hoy cuando los dos ya han cuidado. La mejor racha es la más larga que ha tenido la pareja en todo su historial, nunca menor que la actual. El estado de hoy se dice desde quien mira: hoy ya cuenta, te falta a ti, le falta a tu pareja o os falta a los dos (el tipo `TodayState`, con los valores `counted`, `you_missing`, `partner_missing` y `both_missing`); la mejor racha es `best`. Se calcula al leer, de los eventos.
+Días seguidos en que los dos han cuidado a su mascota. Un día cuenta para una persona si hizo al menos una acción de cuidado aplicada ese día, desde la interfaz o el chat: ni los rechazos ni lo que hace el sistema cuentan. El día es el natural de la pareja, en su zona horaria y con corte a medianoche; el cambio de hora no lo parte ni lo repite. No hay día de gracia: un día ya terminado en que uno de los dos no cuidó rompe la racha. El día de hoy no la rompe mientras no termine: la racha actual es la que acaba ayer, y suma hoy cuando los dos ya han cuidado. La mejor racha es la más larga que ha tenido la pareja en todo su historial, nunca menor que la actual. El estado de hoy se dice desde quien mira: hoy ya cuenta, te falta a ti, le falta a tu pareja o os falta a los dos (el tipo `TodayState`, con los valores `counted`, `you_missing`, `partner_missing` y `both_missing`); la mejor racha es `best`. La racha que acabó (`ended`) es la longitud de la que se rompió ayer: terminó anteayer y ayer no contó; vale 0 en cualquier otro caso, así que Casa la dice solo el día siguiente a romperse. El récord a batir (`to_beat`) es la más larga de las rachas que terminaron antes de la actual; vale 0 mientras no ha habido ninguna, y no cambia porque hoy cuente ni porque la actual ya lo supere. El momento de la racha es lo que la relectura de Casa hace notar: que hoy acaba de contar o que se acaba de batir el récord, es decir, que la actual pasa el récord a batir (`streakMoment`, en el front); ese día y no los siguientes, y nunca la primera racha de la pareja. Se calcula al leer, de los eventos.
 
 **Monedas** (`coins`):
 La moneda del juego, que se gana cuidando, jugando y con misiones.

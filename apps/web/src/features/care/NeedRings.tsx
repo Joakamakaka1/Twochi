@@ -1,9 +1,9 @@
 import { useId } from "react";
 
 import { texts } from "../../shared";
+import type { Need } from "../../shared";
 import { NEED_ICONS } from "./icons";
 import type { NeedBar } from "./needBars";
-import { mostUrgent } from "./needBars";
 import styles from "./NeedRings.module.css";
 
 // The ring's circle in its own 44×44 box; pathLength 100 makes the dash the value itself.
@@ -13,15 +13,15 @@ const CENTER = RING.size / 2;
 /**
  * The five needs as rings that empty as the need goes down. Each one keeps a real
  * `meter` over its ring for screen readers; the needs under 30 say «la pide», and the
- * one the pet asks for most is highlighted and read out as such.
+ * one the pet's bubble hints at (`hinted`, bubble.ts) is highlighted and read out as the
+ * one it asks for most.
  */
-export function NeedRings({ bars }: { bars: readonly NeedBar[] }) {
-  const urgent = mostUrgent(bars);
+export function NeedRings({ bars, hinted }: { bars: readonly NeedBar[]; hinted: Need | null }) {
   return (
     <section aria-label={texts.care.needsTitle}>
       <ul className={styles.rings}>
         {bars.map((bar) => (
-          <NeedRing key={bar.need} bar={bar} urgent={bar.need === urgent} />
+          <NeedRing key={bar.need} bar={bar} urgent={bar.need === hinted} />
         ))}
       </ul>
     </section>

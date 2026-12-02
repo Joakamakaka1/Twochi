@@ -282,7 +282,13 @@ async def test_home_has_no_pet_until_both_people_arrive(
     assert response.status_code == 200
     assert response.json() == {
         "pet": None,
-        "streak": {"current": 0, "best": 0, "today": "both_missing"},
+        "streak": {
+            "current": 0,
+            "best": 0,
+            "today": "both_missing",
+            "ended": 0,
+            "to_beat": 0,
+        },
         "chat_available": False,
     }
 
@@ -333,7 +339,13 @@ async def test_home_never_shows_another_couples_pet(
     assert response.status_code == 200
     assert response.json() == {
         "pet": None,
-        "streak": {"current": 0, "best": 0, "today": "both_missing"},
+        "streak": {
+            "current": 0,
+            "best": 0,
+            "today": "both_missing",
+            "ended": 0,
+            "to_beat": 0,
+        },
         "chat_available": False,
     }
 
@@ -2223,6 +2235,37 @@ async def test_home_has_the_best_streak_of_the_whole_history(
 
 
 @pytest.mark.anyio
+async def test_home_says_the_streak_that_broke_yesterday(
+    couples: Couples, game: TestClient
+) -> None:
+    couple = await couples.create(updated_at=NOW)
+    # Both cared three days in a row, ending the day before yesterday: nobody cared
+    # yesterday, which broke the streak.
+    for days_ago in (2, 3, 4):
+        await cared(couples, couple, couple.bruno, days_ago)
+        await cared(couples, couple, couple.alice, days_ago)
+
+    for person in (couple.bruno, couple.alice):
+        streak = home(game, token_of(couple, person)).json()["streak"]
+        assert (streak["current"], streak["ended"]) == (0, 3)
+
+
+@pytest.mark.anyio
+async def test_home_says_the_record_the_current_streak_has_to_beat(
+    couples: Couples, game: TestClient
+) -> None:
+    couple = await couples.create(updated_at=NOW)
+    # A run of five days, a gap on the fourth, then the current run of three.
+    for days_ago in (1, 2, 3, 5, 6, 7, 8, 9):
+        await cared(couples, couple, couple.bruno, days_ago)
+        await cared(couples, couple, couple.alice, days_ago)
+
+    for person in (couple.bruno, couple.alice):
+        streak = home(game, token_of(couple, person)).json()["streak"]
+        assert (streak["current"], streak["to_beat"]) == (3, 5)
+
+
+@pytest.mark.anyio
 async def test_each_person_sees_today_from_their_own_side(
     couples: Couples, game: TestClient
 ) -> None:
@@ -2289,6 +2332,8 @@ async def test_home_has_a_zero_streak_before_both_people_arrive(
         "current": 0,
         "best": 0,
         "today": "both_missing",
+        "ended": 0,
+        "to_beat": 0,
     }
 
 
@@ -2350,3 +2395,309 @@ async def test_the_streak_of_another_couple_neither_counts_nor_shows(
     # Our caretaker's id with the other couple's claim sees neither couple's streak.
     forged_mix = token(sub=str(ours.bruno), couple_id=str(theirs.id))
     assert streak_of(game, forged_mix) == 0
+
+
+# Recuerdos (TWO-76): what the pet keeps of what each person told it, and sharing it.
+
+
+def list_memories(client: TestClient, auth: str | None) -> Any:
+    headers = {} if auth is None else {"X-Twochi-Auth": auth}
+    return client.get("/api/memories", headers=headers)
+
+
+def share_memory(
+    client: TestClient, auth: str | None, memory_id: object, body: object
+) -> Any:
+    headers = {} if auth is None else {"X-Twochi-Auth": auth}
+    return client.patch(f"/api/memories/{memory_id}", json=body, headers=headers)
+
+
+async def remember(
+    couples: Couples,
+    couple: TestCouple,
+    speaker: uuid.UUID,
+    content: str,
+    visibility: str = "speaker",
+) -> uuid.UUID:
+    """A memory the speaker told the pet they care for."""
+    pet = couple.pet_of_alice.id if speaker == couple.bruno else couple.pet_of_bruno.id
+    rows = await couples.admin.fetch(
+        "insert into app.memories (couple_id, pet_id, speaker_user_id, visibility, "
+        "kind, content, content_hash, importance, embedding, embedding_model, "
+        "extraction_version) "
+        "values ($1, $2, $3, $4, 'fact', $5, md5($5), 5, "
+        "array_fill(0.1::real, array[1024])::extensions.vector, 'test-model', 'test') "
+        "returning id",
+        couple.id,
+        pet,
+        speaker,
+        visibility,
+        content,
+    )
+    return uuid.UUID(str(rows[0]["id"]))
+
+
+@pytest.mark.anyio
+async def test_each_person_lists_what_they_told_and_what_their_partner_shared(
+    couples: Couples, game: TestClient
+) -> None:
+    couple = await couples.create()
+    told = await remember(couples, couple, couple.bruno, "Bruno tiene un perro.")
+    shared = await remember(
+        couples, couple, couple.alice, "Alice odia el cilantro.", "couple"
+    )
+
+    response = list_memories(game, token_of(couple, couple.bruno))
+
+    assert response.status_code == 200
+    body = response.json()
+    assert set(body) == {"mine", "shared_with_my_pet"}
+    assert [m["id"] for m in body["mine"]] == [str(told)]
+    assert [m["id"] for m in body["shared_with_my_pet"]] == [str(shared)]
+    assert body["mine"][0]["content"] == "Bruno tiene un perro."
+    assert body["mine"][0]["visibility"] == "speaker"
+    assert body["shared_with_my_pet"][0]["visibility"] == "couple"
+    # Nothing that names who told it, which pet it is on or its vector.
+    assert set(body["mine"][0]) == {"id", "content", "visibility", "created_at"}
+
+
+@pytest.mark.anyio
+async def test_a_person_never_receives_the_private_memories_of_their_partner(
+    couples: Couples, game: TestClient
+) -> None:
+    couple = await couples.create()
+    await remember(couples, couple, couple.bruno, "Secreto de Bruno.")
+    await remember(couples, couple, couple.alice, "Secreto de Alice.")
+
+    for person, secret, other in (
+        (couple.alice, "Secreto de Alice.", "Secreto de Bruno."),
+        (couple.bruno, "Secreto de Bruno.", "Secreto de Alice."),
+    ):
+        response = list_memories(game, token_of(couple, person))
+
+        assert response.status_code == 200
+        assert secret in response.text
+        assert other not in response.text
+        assert response.json()["shared_with_my_pet"] == []
+
+
+@pytest.mark.anyio
+async def test_the_memories_of_another_couple_are_never_listed(
+    couples: Couples, game: TestClient
+) -> None:
+    ours, theirs = await couples.create(), await couples.create()
+    await remember(couples, theirs, theirs.bruno, "Privada ajena.")
+    await remember(couples, theirs, theirs.alice, "Compartida ajena.", "couple")
+
+    for person in (ours.alice, ours.bruno):
+        response = list_memories(game, token_of(ours, person))
+
+        assert response.json() == {"mine": [], "shared_with_my_pet": []}
+    # Our caretaker with the other couple's claim reads neither couple's.
+    forged_mix = token(sub=str(ours.bruno), couple_id=str(theirs.id))
+    assert list_memories(game, forged_mix).json() == {
+        "mine": [],
+        "shared_with_my_pet": [],
+    }
+
+
+@pytest.mark.anyio
+async def test_the_memories_have_nothing_to_list_until_both_people_arrive(
+    couples: Couples, game: TestClient
+) -> None:
+    couple = await couples.create(with_pets=False)
+
+    response = list_memories(game, token_of(couple, couple.bruno))
+
+    assert response.status_code == 200
+    assert response.json() == {"mine": [], "shared_with_my_pet": []}
+
+
+@pytest.mark.anyio
+async def test_sharing_a_memory_shows_it_to_the_partner_and_taking_it_back_hides_it(
+    couples: Couples, game: TestClient
+) -> None:
+    couple = await couples.create()
+    memory = await remember(couples, couple, couple.bruno, "Plan del sábado.")
+    bruno, alice = token_of(couple, couple.bruno), token_of(couple, couple.alice)
+
+    shared = share_memory(game, bruno, memory, {"visibility": "couple"})
+
+    assert shared.status_code == 200
+    assert shared.json()["id"] == str(memory)
+    assert shared.json()["visibility"] == "couple"
+    seen_by_alice = list_memories(game, alice).json()
+    assert [m["id"] for m in seen_by_alice["shared_with_my_pet"]] == [str(memory)]
+    assert seen_by_alice["mine"] == []
+
+    taken_back = share_memory(game, bruno, memory, {"visibility": "speaker"})
+
+    assert taken_back.status_code == 200
+    assert taken_back.json()["visibility"] == "speaker"
+    assert list_memories(game, alice).json()["shared_with_my_pet"] == []
+    assert list_memories(game, bruno).json()["mine"][0]["visibility"] == "speaker"
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("visibility", ["speaker", "couple"])
+async def test_the_other_person_cannot_change_a_memory_they_did_not_tell(
+    couples: Couples, game: TestClient, visibility: str
+) -> None:
+    couple = await couples.create()
+    memory = await remember(couples, couple, couple.bruno, "De Bruno.", visibility)
+
+    for to in ("speaker", "couple"):
+        response = share_memory(
+            game, token_of(couple, couple.alice), memory, {"visibility": to}
+        )
+
+        assert response.status_code == 404
+        assert response.json()["code"] == "not_found"
+    mine = list_memories(game, token_of(couple, couple.bruno)).json()["mine"]
+    assert mine[0]["visibility"] == visibility
+
+
+@pytest.mark.anyio
+async def test_another_couples_memory_and_an_unknown_one_are_404_problems(
+    couples: Couples, game: TestClient
+) -> None:
+    ours, theirs = await couples.create(), await couples.create()
+    memory = await remember(couples, theirs, theirs.bruno, "Suya.")
+
+    for target in (memory, uuid.uuid4()):
+        response = share_memory(
+            game, token_of(ours, ours.bruno), target, {"visibility": "couple"}
+        )
+
+        assert response.status_code == 404
+        assert response.json()["code"] == "not_found"
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("retirement", ["deleted_at = now()", "superseded_by = $2"])
+async def test_a_retired_memory_is_a_404_problem_for_whoever_told_it(
+    couples: Couples, game: TestClient, retirement: str
+) -> None:
+    couple = await couples.create()
+    other = await remember(couples, couple, couple.bruno, "Otra.")
+    memory = await remember(couples, couple, couple.bruno, "Retirada.")
+    args = (memory, other) if "$2" in retirement else (memory,)
+    await couples.admin.execute(
+        f"update app.memories set {retirement} where id = $1",  # noqa: S608
+        *args,
+    )
+
+    response = share_memory(
+        game, token_of(couple, couple.bruno), memory, {"visibility": "couple"}
+    )
+
+    assert response.status_code == 404
+    assert response.json()["code"] == "not_found"
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("visibility", ["speaker", "couple"])
+async def test_a_token_mixing_two_couples_changes_no_memory(
+    couples: Couples, game: TestClient, visibility: str
+) -> None:
+    ours, theirs = await couples.create(), await couples.create()
+    ours_memory = await remember(couples, ours, ours.bruno, "Nuestra.", visibility)
+    theirs_memory = await remember(couples, theirs, theirs.bruno, "Suya.", visibility)
+    # Our caretaker's id with the other couple's claim.
+    forged_mix = token(sub=str(ours.bruno), couple_id=str(theirs.id))
+
+    for target in (ours_memory, theirs_memory):
+        for to in ("speaker", "couple"):
+            response = share_memory(game, forged_mix, target, {"visibility": to})
+
+            assert response.status_code == 404
+            assert response.json()["code"] == "not_found"
+    stored = await couples.admin.fetch(
+        "select visibility from app.memories where id = any($1::uuid[])",
+        [ours_memory, theirs_memory],
+    )
+    assert [row["visibility"] for row in stored] == [visibility, visibility]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "body",
+    [
+        {},
+        {"visibility": "private"},
+        {"visibility": "COUPLE"},
+        {"visibility": None},
+        {"content": "otro"},
+        [],
+    ],
+)
+async def test_an_invalid_visibility_is_a_422_problem(
+    couples: Couples, game: TestClient, body: object
+) -> None:
+    couple = await couples.create()
+    memory = await remember(couples, couple, couple.bruno, "Plan.")
+    bruno = token_of(couple, couple.bruno)
+
+    response = share_memory(game, bruno, memory, body)
+
+    assert response.status_code == 422
+    assert response.json()["code"] == "invalid_request"
+    assert list_memories(game, bruno).json()["mine"][0]["visibility"] == "speaker"
+
+
+def test_a_memory_id_that_is_no_uuid_is_a_422_problem(game: TestClient) -> None:
+    response = share_memory(game, token(), "no-uuid", {"visibility": "couple"})
+
+    assert response.status_code == 422
+    assert response.json()["code"] == "invalid_request"
+
+
+def get_memories_route(client: TestClient, auth: str | None) -> Any:
+    return list_memories(client, auth)
+
+
+def patch_memory_route(client: TestClient, auth: str | None) -> Any:
+    return share_memory(client, auth, USER_ID, {"visibility": "couple"})
+
+
+MEMORY_ROUTES = pytest.mark.parametrize(
+    "call", [get_memories_route, patch_memory_route], ids=["get", "patch"]
+)
+
+
+@MEMORY_ROUTES
+def test_the_memories_need_a_token(game: TestClient, call: Callable[..., Any]) -> None:
+    response = call(game, None)
+
+    assert response.status_code == 401
+    assert response.json()["code"] == "unauthenticated"
+
+
+@MEMORY_ROUTES
+def test_the_memories_need_the_second_factor(
+    game: TestClient, call: Callable[..., Any]
+) -> None:
+    response = call(game, token(aal="aal1"))
+
+    assert response.status_code == 403
+    assert response.json()["code"] == "mfa_required"
+
+
+def test_the_memories_contract_names_the_visibilities_and_both_lists() -> None:
+    verifier = TokenVerifier(
+        issuer=ISSUER, audience=AUDIENCE, signing_key=lambda _token: public_jwk()
+    )
+    app = create_app(verifier, db=PostgresDatabase(None), clock=FixedClock(NOW))
+    document: dict[str, Any] = app.openapi()
+    schemas: dict[str, Any] = document["components"]["schemas"]
+
+    assert schemas["Visibility"]["enum"] == ["speaker", "couple"]
+    assert schemas["MemoriesOut"]["required"] == ["mine", "shared_with_my_pet"]
+    assert schemas["MemoryOut"]["required"] == [
+        "id",
+        "content",
+        "visibility",
+        "created_at",
+    ]
+    assert "memories" in collections_of(document["paths"])
+    assert "patch" in document["paths"]["/api/memories/{memory_id}"]
