@@ -5,13 +5,13 @@ only says, in dry and with the pet as it is, which proposals deserve a button: t
 engine asks itself whether it would accept each one and writes nothing.
 """
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
 
 from twochi_domain.care import Applied, CareAction, Rejection, apply_care, check_item
-from twochi_domain.catalog import Affinity, InvalidItemError
+from twochi_domain.catalog import Affinity, InvalidItemError, ItemKey
 from twochi_domain.ids import UserId
 from twochi_domain.needs import Need
 from twochi_domain.pet import Pet
@@ -144,3 +144,49 @@ def _verdict(
     if raised is not None and outcome.deltas.get(raised, 0.0) < MIN_RISE:
         return DroppedProposal(proposal, DropReason.NO_EFFECT)
     return None
+
+
+@dataclass(frozen=True, slots=True)
+class OfferedAction:
+    """A button the pet's last answer offered, as the chat shows it when it is read
+    again: `done` when the caretaker already gave that care, so it reads «hecho»."""
+
+    proposal: ProposedAction
+    done: bool = False
+
+
+def reopened_buttons(
+    pet: Pet,
+    offered: Sequence[ProposedAction],
+    cared: Collection[tuple[CareAction, ItemKey | None]],
+    *,
+    actor: UserId,
+    now: datetime,
+    recent_effective_pets: int,
+) -> tuple[OfferedAction, ...]:
+    """The buttons of the pet's last answer that the chat still shows, in the order
+    the pet asked (TWO-125).
+
+    `offered` are the buttons stored with the answer and `cared` the care the caretaker
+    has given since, each as its action and its item. A button whose care was given
+    stays, as done, however the pet is now: the need it filled may be full. Any other
+    stays only while it makes sense now: the same dry run as when it was first offered
+    (criterion 5), against the pet as it is at `now`.
+    """
+    unused = [p for p in offered if (care_action_of(p.kind), p.item) not in cared]
+    still = set(
+        vet_proposals(
+            pet,
+            unused,
+            actor=actor,
+            now=now,
+            recent_effective_pets=recent_effective_pets,
+        ).kept
+    )
+    shown: list[OfferedAction] = []
+    for proposal in offered:
+        if (care_action_of(proposal.kind), proposal.item) in cared:
+            shown.append(OfferedAction(proposal, done=True))
+        elif proposal in still:
+            shown.append(OfferedAction(proposal))
+    return tuple(shown)

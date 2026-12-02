@@ -1739,6 +1739,13 @@
               }
             ]
           },
+          "proposed_actions": {
+            "items": {
+              "$ref": "#/components/schemas/OfferedActionOut"
+            },
+            "type": "array",
+            "title": "Proposed Actions"
+          },
           "created_at": {
             "type": "string",
             "format": "date-time",
@@ -1754,10 +1761,11 @@
           "emotion",
           "animation",
           "feedback",
+          "proposed_actions",
           "created_at"
         ],
         "title": "MessageOut",
-        "description": "A message of the history. `status` comes on the caller's messages; `emotion`,\n`animation` and `feedback` (their own mark) on the pet's answers."
+        "description": "A message of the history. `status` comes on the caller's messages; `emotion`,\n`animation` and `feedback` (their own mark) on the pet's answers. `proposed_actions`\nare the buttons of the pet's last answer, only on the newest page and only when that\nanswer is the newest message: those the engine would still accept and those already\ndone. Every other message has none (TWO-125)."
       },
       "MessageRole": {
         "type": "string",
@@ -1901,6 +1909,39 @@
       "NoteText": {
         "type": "string",
         "maxLength": 500
+      },
+      "OfferedActionOut": {
+        "properties": {
+          "action": {
+            "$ref": "#/components/schemas/CareAction"
+          },
+          "item_key": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FoodKey"
+              },
+              {
+                "$ref": "#/components/schemas/ActivityKey"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Item Key"
+          },
+          "done": {
+            "type": "boolean",
+            "title": "Done"
+          }
+        },
+        "type": "object",
+        "required": [
+          "action",
+          "item_key",
+          "done"
+        ],
+        "title": "OfferedActionOut",
+        "description": "A button the chat shows when it is read again: `done` when the caretaker already\ngave that care, so it reads «hecho» and is not offered again."
       },
       "PersonaOut": {
         "properties": {

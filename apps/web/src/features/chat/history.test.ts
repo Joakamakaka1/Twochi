@@ -11,6 +11,7 @@ const message = (id: number): ChatMessage => ({
   emotion: null,
   animation: null,
   feedback: null,
+  proposed_actions: [],
   created_at: "2026-12-01T12:00:00Z",
 });
 

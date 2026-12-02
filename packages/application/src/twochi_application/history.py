@@ -14,9 +14,11 @@ from twochi_application.ports import (
     Clock,
     Database,
     HistoryMessage,
+    MessageRole,
     MessageStatus,
     Transaction,
 )
+from twochi_domain.care import PETTING_WINDOW
 from twochi_domain.chat import HISTORY_PAGE_SIZE, ChatMode, chat_mode, claim_stale
 from twochi_domain.errors import TwochiError
 from twochi_domain.feedback import (
@@ -25,6 +27,7 @@ from twochi_domain.feedback import (
     feedback_source,
 )
 from twochi_domain.ids import PetId, UserId
+from twochi_domain.proposals import OfferedAction, reopened_buttons
 
 
 class MessageNotFoundError(TwochiError):
@@ -68,17 +71,25 @@ async def list_messages(
 ) -> MessagesPage:
     """A page of the caretaker's messages with the pet across all their conversations,
     ending before the message `before` or at the newest. A message pending past its
-    timeout shows as failed. Forgotten messages stay: they are the speaker's."""
+    timeout shows as failed. Forgotten messages stay: they are the speaker's.
+
+    The newest page brings the buttons of the pet's last answer when it is the newest
+    message: those the caretaker has not used while the engine would still accept them,
+    and those they used as done (TWO-125). No other message brings buttons.
+    """
     user = actor.user_id
+    now = clock.now()
     async with db.transaction(actor) as tx:
         await _caretaker_chat(tx, pet_id, user)
         # One more than a page, to know whether there is an earlier one.
         found = await tx.history.page(
             pet_id, user, ChatMode.NORMAL, before=before, limit=HISTORY_PAGE_SIZE + 1
         )
-    now = clock.now()
+        newest = found[0] if before is None and found else None
+        offered = () if newest is None else await _reopened(tx, newest, user, now=now)
     page = tuple(
-        _as_seen(message, now) for message in reversed(found[:HISTORY_PAGE_SIZE])
+        _as_seen(message, now, offered=offered if message is newest else ())
+        for message in reversed(found[:HISTORY_PAGE_SIZE])
     )
     return MessagesPage(
         messages=page,
@@ -103,7 +114,11 @@ async def get_message(
     if not found:
         raise MessageNotFoundError
     reply = found[1] if len(found) > 1 else None
-    return MessageExchange(message=_as_seen(found[0], clock.now()), reply=reply)
+    now = clock.now()
+    return MessageExchange(
+        message=_as_seen(found[0], now),
+        reply=None if reply is None else _as_seen(reply, now),
+    )
 
 
 async def give_feedback(cmd: GiveFeedback, *, db: Database, clock: Clock) -> Feedback:
@@ -134,7 +149,36 @@ async def _caretaker_chat(tx: Transaction, pet_id: PetId, user: UserId) -> None:
         raise PetNotFoundError
 
 
-def _as_seen(message: HistoryMessage, now: datetime) -> HistoryMessage:
+async def _reopened(
+    tx: Transaction, newest: HistoryMessage, user: UserId, *, now: datetime
+) -> tuple[OfferedAction, ...]:
+    # The buttons of a pet's answer that is the last word of the chat, as the engine
+    # judges them now; none for anything else.
+    if newest.role is not MessageRole.PET or not newest.offered:
+        return ()
+    pet = await tx.pets.cared_by(user)
+    if pet is None:
+        return ()
+    cared = await tx.events.cares_since(pet.id, user, newest.created_at)
+    recent = await tx.events.effective_pets_since(pet.id, now - PETTING_WINDOW)
+    return reopened_buttons(
+        pet,
+        [button.proposal for button in newest.offered],
+        cared,
+        actor=user,
+        now=now,
+        recent_effective_pets=recent,
+    )
+
+
+def _as_seen(
+    message: HistoryMessage,
+    now: datetime,
+    *,
+    offered: tuple[OfferedAction, ...] = (),
+) -> HistoryMessage:
+    # What the repository read as stored is replaced by what the history shows.
+    seen = replace(message, offered=offered)
     if message.status is MessageStatus.PENDING and claim_stale(message.created_at, now):
-        return replace(message, status=MessageStatus.FAILED)
-    return message
+        return replace(seen, status=MessageStatus.FAILED)
+    return seen

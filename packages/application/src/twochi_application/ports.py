@@ -42,7 +42,7 @@ from twochi_domain.persona import (
     TraitCategory,
 )
 from twochi_domain.pet import Pet, PetReading
-from twochi_domain.proposals import DroppedProposal
+from twochi_domain.proposals import DroppedProposal, OfferedAction
 from twochi_domain.turn import Animation, Emotion, Turn
 
 
@@ -253,9 +253,14 @@ class ChatMessage:
 @dataclass(frozen=True, slots=True)
 class HistoryMessage(ChatMessage):
     """A message of the history, with the mark its speaker gave it if it is a pet's
-    answer. Only their own: no one else's mark is ever readable."""
+    answer. Only their own: no one else's mark is ever readable.
+
+    `offered` are the buttons the answer was given with. The repository reads them as
+    stored; the history keeps them only on its newest message, judged against the pet
+    as it is now (TWO-125)."""
 
     feedback: Feedback | None = None
+    offered: tuple[OfferedAction, ...] = ()
 
 
 class MessageHistoryRepository(Protocol):
@@ -529,6 +534,13 @@ class PetEventRepository(Protocol):
 
     async def effective_pets_since(self, pet_id: PetId, since: datetime) -> int:
         """How many pettings with effect this pet got after `since`."""
+        ...
+
+    async def cares_since(
+        self, pet_id: PetId, actor: UserId, since: datetime
+    ) -> frozenset[tuple[CareAction, ItemKey | None]]:
+        """The care this person gave the pet from the interface after `since`, each as
+        its action and its item (none for the actions that take none)."""
         ...
 
     async def record_care(
