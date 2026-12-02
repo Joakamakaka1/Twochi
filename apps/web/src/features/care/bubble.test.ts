@@ -532,7 +532,8 @@ describe("the bubble by the time of day", () => {
       chooseBubble(stateOf({ mood: "normal", hour, round, ...extra }), null, FIRST),
     ).some((said) => asStrings(phrases.bedtime).includes(said));
 
-  it("sometimes suggests going to bed when it is awake from 22 hours until 5, with nothing urgent", () => {
+  it("suggests going to bed when it is awake from 21 hours until 5, with nothing urgent", () => {
+    expect(bedtimeAt(21)).toBe(true);
     expect(bedtimeAt(22)).toBe(true);
     expect(bedtimeAt(23)).toBe(true);
     expect(bedtimeAt(1)).toBe(true);
@@ -540,7 +541,7 @@ describe("the bubble by the time of day", () => {
   });
 
   it("does not suggest going to bed earlier or later", () => {
-    expect(bedtimeAt(21)).toBe(false);
+    expect(bedtimeAt(20)).toBe(false);
     expect(bedtimeAt(5)).toBe(false);
     expect(bedtimeAt(14)).toBe(false);
   });
@@ -548,6 +549,46 @@ describe("the bubble by the time of day", () => {
   it("does not suggest going to bed when it asks for something or is sick", () => {
     expect(bedtimeAt(23, { needs: { hunger: 10 } })).toBe(false);
     expect(bedtimeAt(23, { mood: "sick" })).toBe(false);
+  });
+});
+
+describe("the first phrase at night", () => {
+  const first = (hour: number, extra: Parameters<typeof stateOf>[0] = {}, luck = FIRST) =>
+    chooseBubble(stateOf({ hour, round: 0, ...extra }), null, luck);
+  const invitesToBed = (said: string) => asStrings(phrases.bedtime).includes(said);
+
+  it("invites to bed from 21 hours until 5, whatever the luck, whether happy or not, with nothing to ask", () => {
+    for (const hour of [21, 22, 23, 0, 3, 4]) {
+      for (const luck of [FIRST, LAST]) {
+        expect(invitesToBed(first(hour, { mood: "happy" }, luck))).toBe(true);
+        expect(invitesToBed(first(hour, { mood: "normal" }, luck))).toBe(true);
+      }
+    }
+  });
+
+  it("is the usual one by day and before 21 hours", () => {
+    for (const hour of [5, 9, 14, 20]) expect(invitesToBed(first(hour, { mood: "happy" }))).toBe(false);
+    expect(phrases.moods.happy).toContain(first(20, { mood: "happy" }));
+  });
+
+  it("is the soft request when there is one: it lacks something and is not happy", () => {
+    expect(phrases.soft.hunger).toContain(first(22, { mood: "normal", needs: { hunger: 50 } }));
+    expect(phrases.soft.hunger).toContain(first(21, { mood: "sad", needs: { hunger: 50 } }, LAST));
+  });
+
+  it("gives way to what the pet asks, the introduction, being asleep and being sick", () => {
+    expect(phrases.asks.hunger).toContain(first(23, { needs: { hunger: 10 } }));
+    expect(phrases.intro).toContain(chooseBubble({ ...stateOf({ hour: 23, round: 0 }), firstVisit: true }, null, FIRST));
+    expect(phrases.asleep.night).toContain(first(23, { asleep: true }));
+    expect(invitesToBed(first(23, { mood: "sick" }))).toBe(false);
+  });
+
+  it("goes on with the other phrases in the rounds that follow", () => {
+    const rounds = Array.from({ length: 8 }, (_, round) =>
+      chooseBubble(stateOf({ hour: 22, mood: "happy", round }), null, FIRST),
+    );
+
+    expect(rounds.some((said) => !invitesToBed(said))).toBe(true);
   });
 });
 

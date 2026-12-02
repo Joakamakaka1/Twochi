@@ -58,3 +58,35 @@ describe("startRestRounds", () => {
     expect(onRound).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("the rounds of the introduction", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("are about 8 seconds apart, so the introduction can be read whole before the first care", () => {
+    expect(restDelayMs(() => 0, true)).toBe(7000);
+    expect(restDelayMs(() => 0.5, true)).toBe(8000);
+    expect(restDelayMs(() => 0.999_999, true)).toBeLessThan(9000);
+  });
+
+  it("call back every 7 to 9 seconds, six times in under a minute", () => {
+    const onRound = vi.fn();
+    startRestRounds(onRound, Math.random, true);
+
+    vi.advanceTimersByTime(6999);
+    expect(onRound).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(60_000 - 6999);
+
+    expect(onRound.mock.calls.length).toBeGreaterThanOrEqual(6);
+    expect(onRound.mock.calls.length).toBeLessThanOrEqual(8);
+  });
+
+  it("leave the other rounds as they were: 20 to 30 seconds", () => {
+    expect(restDelayMs(() => 0, false)).toBe(20_000);
+    expect(restDelayMs(() => 0)).toBe(20_000);
+  });
+});
