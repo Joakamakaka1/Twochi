@@ -1,0 +1,109 @@
+.screen {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.hint,
+.empty {
+  color: var(--color-ink-soft);
+}
+
+/* What the screen says about the last change, kept in view while the list scrolls under the
+   name on top. The status region is always in the page (a live region that is not would not
+   announce what is put in it): empty, it takes no room, but it is never display: none. */
+.messages {
+  position: sticky;
+  top: calc(var(--tap-size) + env(safe-area-inset-top));
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.notice,
+.failure {
+  padding: var(--space-2) var(--space-4);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-card);
+  font-weight: var(--weight-strong);
+}
+
+.notice {
+  background: var(--color-highlight);
+}
+
+.notice:empty {
+  position: absolute;
+  padding: 0;
+  box-shadow: none;
+}
+
+.failure {
+  background: var(--color-alert-soft);
+  color: var(--color-alert);
+}
+
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* One card per memory: the sentence, who reads it, and the one thing to do with it. */
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-card);
+}
+
+.content {
+  overflow-wrap: anywhere;
+}
+
+.meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.state {
+  font-size: var(--text-sm);
+  color: var(--color-ink-soft);
+}
+
+.toggle {
+  min-height: var(--tap-size-small);
+  padding: var(--space-2) var(--space-4);
+  font-size: var(--text-sm);
+  --button-fill: var(--color-quiet);
+  --button-edge: var(--color-quiet-edge);
+}
+
+.toggle[aria-disabled="true"] {
+  opacity: 0.6;
+  cursor: progress;
+}
+
+.retry {
+  align-self: flex-start;
+}
+
+.retry[aria-disabled="true"] {
+  opacity: 0.6;
+}

@@ -4,13 +4,13 @@ import { texts } from "../ui/texts";
 // gives way to «atrás». Pure rules: the page's own wiring (pushState, popstate) is in app.
 
 /**
- * The screens, in the order the bottom bar lists them. Recuerdos (TWO-76) adds a line here
- * and in PATHS, the bar's icons (app), texts.nav and the screen switch in app.
+ * The screens, in the order the bottom bar lists them. A new screen adds a line here and in
+ * PATHS, the bar's icons (app), texts.nav and the screen switch in app.
  */
-export const SCREENS = ["home", "persona"] as const;
+export const SCREENS = ["home", "persona", "memories"] as const;
 export type Screen = (typeof SCREENS)[number];
 
-const PATHS: Readonly<Record<Screen, string>> = { home: "/", persona: "/ficha" };
+const PATHS: Readonly<Record<Screen, string>> = { home: "/", persona: "/ficha", memories: "/recuerdos" };
 
 export function pathFor(screen: Screen): string {
   return PATHS[screen];

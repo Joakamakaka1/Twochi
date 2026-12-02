@@ -109,11 +109,19 @@ describe("the Recuerdos screen", () => {
     expect(html.match(/<h2/g)).toHaveLength(2);
   });
 
-  it("marks only the memory being saved as busy, so the others stay tappable", () => {
+  it("holds every button while a change is in flight, and marks the one being saved as busy", () => {
     const html = markup(ready, { saving: FIRST });
 
-    expect(html.match(/aria-disabled="true"/g)).toHaveLength(1);
-    expect(html).toMatch(/aria-disabled="true"[^>]*aria-label="Compartir «Tiene un perro.»|aria-label="Compartir «Tiene un perro.»[^>]*aria-disabled="true"/);
+    expect(html.match(/aria-disabled="true"/g)).toHaveLength(2);
+    expect(html.match(/aria-busy="true"/g)).toHaveLength(1);
+    expect(html).toMatch(/aria-label="Compartir «Tiene un perro\.» con tu pareja"[^>]*aria-busy="true"/);
+  });
+
+  it("holds nothing when no change is in flight", () => {
+    const html = markup(ready);
+
+    expect(html).not.toContain("aria-disabled");
+    expect(html).not.toContain("aria-busy");
   });
 
   it("announces the change in the status region and shows a failed write as an alert", () => {

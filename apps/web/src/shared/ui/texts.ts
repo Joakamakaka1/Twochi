@@ -28,7 +28,30 @@ export const texts = {
   // The bar at the bottom: the screens of the app, also the name of each in the tab's title.
   nav: {
     label: "Pantallas",
-    screens: { home: "Casa", persona: "Ficha" },
+    screens: { home: "Casa", persona: "Ficha", memories: "Recuerdos" },
+  },
+  // Recuerdos (GLOSSARY.md, «Recuerdos»): what the pet keeps of what its caretaker told it,
+  // and what the partner shared with their own pet.
+  memories: {
+    title: "Recuerdos",
+    intro: "Lo que tu mascota guarda de lo que le has contado. Es privado: solo lo ves tú hasta que decidas compartirlo.",
+    mine: {
+      title: "Lo que recuerda de ti",
+      empty: "Todavía no recuerda nada de lo que le has contado. Cuando charles con tu mascota, lo importante irá apareciendo aquí.",
+    },
+    shared: {
+      title: "Lo que tu pareja comparte con tu mascota",
+      intro: "Lo que tu pareja ha querido que sepa tu mascota. Aquí solo se lee.",
+      empty: "Tu pareja aún no ha compartido nada con tu mascota.",
+    },
+    states: { private: "Solo tú", shared: "Compartido con tu pareja" },
+    share: "Compartir",
+    unshare: "Dejar de compartir",
+    shareNamed: (content: string) => `Compartir «${content}» con tu pareja`,
+    unshareNamed: (content: string) => `Dejar de compartir «${content}»`,
+    // Said in the status region once the API has stored the change.
+    notices: { shared: "Compartido con tu pareja.", unshared: "Ahora solo lo ves tú." },
+    gone: "Esa memoria ya no está disponible para cambiarla. La lista se ha actualizado.",
   },
   // The Ficha (GLOSSARY.md, «Ficha», «Rasgo» and «Perspectiva»).
   persona: {
