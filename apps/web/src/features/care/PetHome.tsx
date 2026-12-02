@@ -8,7 +8,8 @@ import { bubbleKey, bubbleSituation, celebrating, chooseBubble, hintedNeed } fro
 import { CareDeltas } from "./CareDeltas";
 import type { CareFeedback } from "./CareDeltas";
 import { Celebration } from "./Celebration";
-import { ACTION_ICONS, ASLEEP_ICON, AWAKE_ICON, ROOM_ICONS, SICK_ICON, TALK_ICON } from "./icons";
+import { headerChips } from "./headerChips";
+import { ACTION_ICONS, ASLEEP_ICON, ROOM_ICONS, SICK_ICON, TALK_ICON } from "./icons";
 import { needBars } from "./needBars";
 import { NeedRings } from "./NeedRings";
 import { PetBubble } from "./PetBubble";
@@ -119,14 +120,19 @@ export function PetHome({
       <header className={styles.status}>
         <h1 className={styles.name}>{texts.care.caringFor(pet.name)}</h1>
         <p className={styles.chips}>
-          <span className={styles.chip} data-asleep={pet.asleep || undefined}>
-            <span aria-hidden="true">{pet.asleep ? ASLEEP_ICON : AWAKE_ICON}</span>
-            {/* On a narrow phone the icon says it, and the words stay for a screen reader. */}
-            <span className={styles.chipWords}>{pet.asleep ? texts.care.asleep : texts.care.awake}</span>
-          </span>
-          <span className={styles.chip} data-mood={pet.mood}>
-            {texts.care.moodIs(texts.care.moods[pet.mood])}
-          </span>
+          {headerChips(pet).map((chip) =>
+            chip.kind === "asleep" ? (
+              <span key="asleep" className={styles.chip} data-asleep>
+                <span aria-hidden="true">{ASLEEP_ICON}</span>
+                {/* On a narrow phone the icon says it, and the words stay for a screen reader. */}
+                <span className={styles.chipWords}>{texts.care.asleep}</span>
+              </span>
+            ) : (
+              <span key="mood" className={styles.chip} data-mood={chip.mood}>
+                {texts.care.moodIs(texts.care.moods[chip.mood])}
+              </span>
+            ),
+          )}
         </p>
         <div className={styles.streak}>
           <StreakBadge streak={streak} />

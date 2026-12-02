@@ -227,7 +227,6 @@ export const texts = {
       both_missing: "Os falta cuidar hoy a los dos",
     },
     asleep: "Durmiendo",
-    awake: "Con los ojos abiertos",
     needsTitle: "Necesidades",
     needs: { hunger: "Hambre", energy: "Energía", hygiene: "Higiene", fun: "Diversión", affection: "Cariño" },
     // After a care action: what it raised, read out once (the «+N» over the stage are drawing).
