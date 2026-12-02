@@ -302,6 +302,30 @@ async def test_an_avoided_topic_is_never_shown_even_half_written(
     assert last.result.turn == fallback_turn(FallbackReason.VOICE_FAILED)
 
 
+async def test_a_topic_of_many_words_shows_none_of_itself_before_it_is_cut(
+    couples: Couples, db: PostgresDatabase
+) -> None:
+    couple = await couples.create()
+    await add_sensitive(couples, couple, "El despido de su padre el año pasado")
+    leaky = Turn(
+        Emotion.SAD,
+        Animation.SAD,
+        "Ay, qué dolor fue el despido de su padre el año pasado, qué duro fue todo",
+    )
+
+    events = await events_of(
+        db,
+        command(couple.actor(couple.bruno), couple.pet_of_alice.id),
+        FakePetVoice(leaky),
+    )
+
+    shown = [event.text for event in events if isinstance(event, TurnText)]
+    assert not any("padre" in text for text in shown)
+    *_, last = events
+    assert isinstance(last, TurnReplacement)
+    assert last.result.fallback is FallbackReason.AVOIDED_TOPIC
+
+
 async def test_a_topic_that_is_the_last_word_is_caught_by_the_whole_turn(
     couples: Couples, db: PostgresDatabase
 ) -> None:

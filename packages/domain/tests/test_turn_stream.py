@@ -8,6 +8,7 @@ from twochi_domain.turn import (
     Animation,
     Emotion,
     TurnFault,
+    held_words,
     partial_faults,
     shown_text,
     whole_words,
@@ -99,3 +100,45 @@ def test_a_half_written_answer_is_no_english_until_it_is_whole() -> None:
     start = "Tú me dijiste «I love you so much and I miss you»"
 
     assert TurnFault.NOT_SPANISH not in partial_faults(start, avoided=(), heard=())
+
+
+def test_a_topic_of_many_words_holds_back_all_but_its_last() -> None:
+    assert held_words(()) == HELD_WORDS
+    assert held_words(("Su despido",)) == HELD_WORDS
+    assert held_words(("el despido de su padre el año pasado",)) == 7
+
+    topic = ("el despido de su padre el año pasado",)
+    words = [
+        "Ay,",
+        "qué",
+        "dolor",
+        "fue",
+        "el",
+        "despido",
+        "de",
+        "su",
+        "padre",
+        "el",
+        "año",
+        "pasado,",
+        "qué",
+        "duro",
+    ]
+    for end in range(1, len(words) + 1):
+        partial = " ".join(words[:end]) + " "
+        shown = shown_text(partial, held=held_words(topic))
+        faults = partial_faults(whole_words(partial), avoided=topic, heard=())
+        if faults:
+            # Tripped: what could be shown by now has none of the topic's words but its
+            # first, at most.
+            assert "padre" not in shown
+            break
+    else:
+        raise AssertionError("the topic never tripped the guard")
+
+
+def test_a_lone_emoji_or_dash_is_not_a_word_that_holds_the_text_back() -> None:
+    seven = "uno — dos 🙂 tres cuatro cinco seis siete"
+
+    assert shown_text(seven) == "uno"
+    assert shown_text(f"{seven} ocho") == "uno — dos"

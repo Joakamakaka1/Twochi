@@ -57,6 +57,7 @@ from twochi_domain.turn import (
     ProposedAction,
     Turn,
     TurnFault,
+    held_words,
     partial_faults,
     shown_text,
     turn_faults,
@@ -327,6 +328,7 @@ async def _answering(
     limit = asyncio.get_running_loop().time() + left
     answer: VoiceReply | FallbackReason = FallbackReason.VOICE_FAILED
     shown = ""
+    held = held_words(persona.avoided)
     mood: VoiceState | None = None
     try:
         async with aclosing(
@@ -359,7 +361,7 @@ async def _answering(
                             else FallbackReason.VOICE_FAILED
                         )
                         break
-                    text = shown_text(part.text)
+                    text = shown_text(part.text, held=held)
                     if len(text) > len(shown) and text.startswith(shown):
                         shown = text
                         yield TurnText(text)

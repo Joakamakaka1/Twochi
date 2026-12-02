@@ -138,10 +138,17 @@ def turn_faults(
     return tuple(found)
 
 
-# What is shown lags this many words behind what is checked: a style sample said word
-# for word trips the guard at its sixth word, so only the first can have been read, and
-# a topic spelled out in letters is cut before its last five.
+# What is shown lags this many words behind what is checked, at least: a style sample
+# said word for word trips the guard at its sixth word, so only the first can have been
+# read, and a topic spelled out in letters is cut before its last five.
 HELD_WORDS = 5
+
+
+def held_words(avoided: Sequence[str]) -> int:
+    """How many words wait to be checked before they are shown: a topic of N words trips
+    the guard at its last word, so N - 1 of them must still be waiting."""
+    longest = max((len(skeleton_words(topic)) for topic in avoided), default=0)
+    return max(HELD_WORDS, longest - 1)
 
 
 def whole_words(partial: str) -> str:
@@ -154,14 +161,19 @@ def whole_words(partial: str) -> str:
     return partial[:last].rstrip()
 
 
-def shown_text(partial: str) -> str:
+def shown_text(partial: str, *, held: int = HELD_WORDS) -> str:
     """The part of a half-written text that may reach the caretaker: the checked words
-    but the last `HELD_WORDS`, which wait to be checked together with what follows.
-    What is shown only grows as the text does."""
-    words = list(re.finditer(r"\S+", whole_words(partial)))
-    if len(words) <= HELD_WORDS:
+    but the last `held`, which wait to be checked together with what follows. A word is
+    what the guard counts as one: a lone emoji or dash is not. What is shown only grows
+    as the text does."""
+    words = [
+        word
+        for word in re.finditer(r"\S+", whole_words(partial))
+        if skeleton_words(word.group())
+    ]
+    if len(words) <= held:
         return ""
-    return partial[: words[-HELD_WORDS - 1].end()]
+    return partial[: words[-held - 1].end()]
 
 
 # Not faults of an answer half written: it is empty until it starts, and it reads as
