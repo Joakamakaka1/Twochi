@@ -1,6 +1,6 @@
 import type { Pet } from "../../shared";
 
-/** A chip of Casa's header: the pet asleep, or its mood. */
+/** A chip of Casa's header: kept as data so what shows is decided here, not in the markup. */
 export type HeaderChip = { kind: "asleep" } | { kind: "mood"; mood: Pet["mood"] };
 
 // Which chips the header shows. The mood is always there; the state only when it is the unusual
