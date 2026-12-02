@@ -83,3 +83,58 @@
   border-color: var(--color-ink);
   transform: scale(1.1);
 }
+
+/* Folded by default. The summary is a card-sized button; its triangle is drawn here so it
+   sits next to the label, and turns when it opens. */
+.details {
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-card);
+}
+
+.summary {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--tap-size-small);
+  padding: var(--space-2) var(--space-4);
+  border-radius: var(--radius-md);
+  font-size: var(--text-lg);
+  font-weight: var(--weight-strong);
+  cursor: pointer;
+  list-style: none;
+}
+
+.summary::-webkit-details-marker {
+  display: none;
+}
+
+.summary::before {
+  content: "\25B8";
+  flex: none;
+  color: var(--color-ink-soft);
+}
+
+.details[open] > .summary::before {
+  transform: rotate(90deg);
+}
+
+.details > .screen {
+  padding: var(--space-1) var(--space-4) var(--space-4);
+}
+
+.retry {
+  align-self: flex-start;
+}
+
+/* What the last rating saved: soft, and with no room of its own while it says nothing. */
+.status {
+  margin: 0;
+  border-radius: var(--radius-md);
+  background: var(--color-highlight);
+  font-weight: var(--weight-strong);
+}
+
+.status:not(:empty) {
+  padding: var(--space-3) var(--space-4);
+}

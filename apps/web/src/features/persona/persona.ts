@@ -6,6 +6,7 @@ import {
   apiError,
   dropInvisible,
   hasSomethingToRead,
+  errorKind,
   isAuthFailure,
   isStillWanted,
   JOINER,
@@ -354,7 +355,7 @@ export function writeFailure(error: unknown): string | null {
   if (error === undefined || error === null || isAuthFailure(error)) return null;
   if (error instanceof ApiError && error.code === "traits_full") return texts.persona.traitsFullFailure;
   if (error instanceof ApiError && error.code === "style_samples_full") return texts.persona.samples.fullFailure;
-  return texts.failure;
+  return texts.errors[errorKind(error)];
 }
 
 export function addSampleMutation(api: ApiClient, queryClient: QueryClient) {
@@ -365,4 +366,65 @@ export function deleteSampleMutation(api: ApiClient, queryClient: QueryClient) {
   return personaWrite(queryClient, ["persona", "deleteSample"], (deletion: SampleDeletion) =>
     sendStyleSampleDeletion(api, deletion),
   );
+}
+
+// What the Ficha's tabs show, top to bottom (TWO-109). The traits and the samples come
+// first, since they matter most for the pet's voice; the tastes, folded, come after them.
+export type PanelBlock = TraitSection["id"] | "missing" | "samples" | "tastes";
+
+const PANELS: Record<PersonaTab["id"], readonly PanelBlock[]> = {
+  me: ["missing", "mine", "samples", "aboutMeByPartner", "tastes"],
+  partner: ["aboutPartnerByMe", "aboutPartnerByThem"],
+};
+
+/** The blocks of a tab in the order the Ficha shows them. */
+export function panelBlocks(tabId: PersonaTab["id"]): PanelBlock[] {
+  return [...PANELS[tabId]];
+}
+
+/**
+ * Where the focus goes once an item of a list is removed, so it never falls to `<body>`:
+ * the item after it, else the one before it, else null (the list's heading).
+ */
+export function removalFocus(ids: readonly string[], removedId: string): string | null {
+  const at = ids.indexOf(removedId);
+  if (at === -1) return null;
+  return ids[at + 1] ?? ids[at - 1] ?? null;
+}
+
+/**
+ * The tab the keyboard moves to, in the pattern of ARIA's tabs: the arrows move to the next
+ * or previous (wrapping around), Home and End to the first and the last. Null for any
+ * other key, or a tab that is not in the list.
+ */
+export function tabAfterKey<Id extends string>(ids: readonly Id[], current: Id, key: string): Id | null {
+  const at = ids.indexOf(current);
+  if (at === -1) return null;
+  const last = ids.length - 1;
+  switch (key) {
+    case "ArrowRight":
+      return ids[at === last ? 0 : at + 1] ?? null;
+    case "ArrowLeft":
+      return ids[at === 0 ? last : at - 1] ?? null;
+    case "Home":
+      return ids[0] ?? null;
+    case "End":
+      return ids[last] ?? null;
+    default:
+      return null;
+  }
+}
+
+export type SavedKind =
+  | "traitAdded"
+  | "traitEdited"
+  | "traitDeleted"
+  | "traitOn"
+  | "traitOff"
+  | "sampleAdded"
+  | "sampleDeleted";
+
+/** What the Ficha announces once a write is saved, with the text it was about. */
+export function savedNotice(kind: SavedKind, content: string): string {
+  return texts.persona.saved[kind](content);
 }

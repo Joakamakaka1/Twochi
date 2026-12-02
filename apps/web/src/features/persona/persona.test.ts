@@ -1,7 +1,7 @@
 import { MutationObserver, QueryClient } from "@tanstack/react-query";
 import { describe, expect, it } from "vitest";
 
-import { ApiError, AUTH_HEADER, createApi, texts } from "../../shared";
+import { ApiError, AUTH_HEADER, createApi, NetworkError, texts } from "../../shared";
 import type { Persona, PersonaTrait, StyleSample } from "../../shared";
 import {
   addSampleMutation,
@@ -658,6 +658,12 @@ describe("writeFailure", () => {
     expect(writeFailure(new Error("network"))).toBe(texts.failure);
     expect(writeFailure(new ApiError(401))).toBeNull();
     expect(writeFailure(undefined)).toBeNull();
+  });
+
+  it("tells a write the network never carried from one the API refused", () => {
+    expect(writeFailure(new NetworkError("offline"))).toBe(texts.errors.offline);
+    expect(writeFailure(new NetworkError("server"))).toBe(texts.errors.server);
+    expect(writeFailure(new ApiError(502))).toBe(texts.errors.server);
   });
 });
 
