@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { openingRoom, roomActions, ROOMS } from "./rooms";
+import { asRoom, openingRoom, roomActions, ROOMS } from "./rooms";
 import { opensTray } from "./tray";
 
 describe("ROOMS", () => {
@@ -59,5 +59,15 @@ describe("openingRoom", () => {
 
   it("is the bedroom for a pet that sleeps: the first thing is to wake it", () => {
     expect(openingRoom(true)).toBe("bedroom");
+  });
+});
+
+describe("asRoom", () => {
+  it("knows each of Casa's rooms by its name", () => {
+    for (const { room } of ROOMS) expect(asRoom(room)).toBe(room);
+  });
+
+  it("knows nothing else: a stored value nobody can vouch for is no room", () => {
+    for (const value of ["garage", "", "Kitchen", null, undefined, 3, {}]) expect(asRoom(value)).toBeNull();
   });
 });

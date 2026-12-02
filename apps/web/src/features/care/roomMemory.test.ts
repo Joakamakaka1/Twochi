@@ -50,3 +50,70 @@ describe("the room Casa remembers", () => {
     expect(await opens(queryClient, BRU, false)).toBe("kitchen");
   });
 });
+
+// TWO-131: the room outlives a reload, kept for the visit in the tab's own storage.
+const storageOf = (entries: Record<string, string> = {}) => {
+  const kept = new Map(Object.entries(entries));
+  return {
+    kept,
+    getItem: (key: string) => kept.get(key) ?? null,
+    setItem: (key: string, value: string) => {
+      kept.set(key, value);
+    },
+  };
+};
+
+describe("the room Casa keeps across a reload", () => {
+  it("opens in the room it was left in after the page is loaded again, with an empty cache", async () => {
+    const storage = storageOf();
+    rememberRoom(new QueryClient(), BRU, "living_room", storage);
+
+    const afterReload = new QueryClient();
+
+    expect(await afterReload.query(roomQuery(BRU, false, storage))).toBe("living_room");
+  });
+
+  it("keeps the room of each pet apart", async () => {
+    const storage = storageOf();
+    rememberRoom(new QueryClient(), BRU, "bathroom", storage);
+
+    expect(await new QueryClient().query(roomQuery(OTHER, false, storage))).toBe("kitchen");
+  });
+
+  it("opens in the bedroom for a pet that sleeps when nothing was kept", async () => {
+    expect(await new QueryClient().query(roomQuery(BRU, true, storageOf()))).toBe("bedroom");
+  });
+
+  it("opens in the kept room even if the pet sleeps now: it can be woken from any room", async () => {
+    const storage = storageOf();
+    rememberRoom(new QueryClient(), BRU, "living_room", storage);
+
+    expect(await new QueryClient().query(roomQuery(BRU, true, storage))).toBe("living_room");
+  });
+
+  it("ignores a kept value that is no room", async () => {
+    const storage = storageOf();
+    rememberRoom(new QueryClient(), BRU, "bathroom", storage);
+    for (const key of storage.kept.keys()) storage.kept.set(key, "garage");
+
+    expect(await new QueryClient().query(roomQuery(BRU, false, storage))).toBe("kitchen");
+  });
+
+  it("works with no storage at all, or one that refuses: the cache still remembers", async () => {
+    const refusing = {
+      getItem: () => {
+        throw new Error("denied");
+      },
+      setItem: () => {
+        throw new Error("denied");
+      },
+    };
+
+    for (const storage of [null, refusing]) {
+      const queryClient = new QueryClient();
+      rememberRoom(queryClient, BRU, "bathroom", storage);
+
+      expect(await queryClient.query(roomQuery(BRU, false, storage))).toBe("bathroom");
+    }
+  });
+});
