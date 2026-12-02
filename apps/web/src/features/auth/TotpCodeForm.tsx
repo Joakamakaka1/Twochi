@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 
-import { texts } from "../../shared";
+import { failureText, texts } from "../../shared";
 import styles from "./TotpCodeForm.module.css";
 import { CODE_LENGTH, normalizeCode } from "./totp";
 import { useTotpCode } from "./useAuth";
@@ -63,7 +63,7 @@ export function TotpCodeForm({ factorId, focusOnOpen = false }: TotpCodeFormProp
           {problem}
         </p>
       )}
-      {code.failed && <p role="alert">{texts.failure}</p>}
+      {code.failure !== null && <p role="alert">{code.failure}</p>}
     </form>
   );
 }

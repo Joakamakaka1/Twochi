@@ -1,10 +1,11 @@
+import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { KeyboardEvent } from "react";
 
-import { texts } from "../../shared";
+import { failureText, texts } from "../../shared";
 import type { CareAction, CareActionResult, Turn } from "../../shared";
 import { AnswerMarks } from "./AnswerMarks";
-import { draftOf } from "./chat";
+import { draftOf, messagesKey } from "./chat";
 import styles from "./ChatSheet.module.css";
 import { scrollTopAfter } from "./history";
 import type { Viewport } from "./history";
@@ -58,6 +59,9 @@ export function ChatSheet({ petId, petName, opener, onTurn, care, onCare, onClos
   const enlarged = tall || openNotes > 0;
   const box = useSheetBox(enlarged);
   const chat = useChat(petId, onTurn);
+  // Why the history could not be read, in words. useChat says only that it could not; the
+  // error is in the query, and this renders again whenever that changes.
+  const readFailure = failureText(useQueryClient().getQueryState(messagesKey(petId))?.error) ?? texts.failure;
   const max = chat.maxLength;
   const draft = max === null ? null : draftOf(text, max);
   const canSend = draft?.canSend === true && !chat.isPending;
@@ -205,7 +209,7 @@ export function ChatSheet({ petId, petName, opener, onTurn, care, onCare, onClos
         )}
         {chat.olderFailed && (
           <div className={styles.failure}>
-            <p role="alert">{texts.failure}</p>
+            <p role="alert">{readFailure}</p>
             <button type="button" className={styles.close} onClick={chat.loadOlder}>
               {texts.retry}
             </button>
@@ -218,7 +222,7 @@ export function ChatSheet({ petId, petName, opener, onTurn, care, onCare, onClos
         )}
         {chat.loadFailed && (
           <div className={styles.failure}>
-            <p role="alert">{texts.failure}</p>
+            <p role="alert">{readFailure}</p>
             <button type="button" className={styles.close} onClick={chat.reload}>
               {texts.retry}
             </button>

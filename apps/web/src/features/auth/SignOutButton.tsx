@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 
-import { texts } from "../../shared";
+import { failureText, texts } from "../../shared";
 import styles from "./SignOutButton.module.css";
 import { useSignOut } from "./useAuth";
 
@@ -8,6 +8,7 @@ import { useSignOut } from "./useAuth";
 // asks first. Focus goes to «Cancelar» (the safe answer) and, once answered, back to the button.
 export function SignOutButton() {
   const signOut = useSignOut();
+  const failure = signOut.isError ? failureText(signOut.error) : null;
   const [asking, setAsking] = useState(false);
   const opener = useRef<HTMLButtonElement>(null);
   const cancel = useRef<HTMLButtonElement>(null);
@@ -77,7 +78,7 @@ export function SignOutButton() {
           {texts.auth.signOut}
         </button>
       )}
-      {signOut.isError && <p role="alert">{texts.failure}</p>}
+      {failure !== null && <p role="alert">{failure}</p>}
     </div>
   );
 }

@@ -1,7 +1,7 @@
 import { Fragment } from "react";
 import type { ReactNode } from "react";
 
-import { texts } from "../../shared";
+import { errorKind, texts } from "../../shared";
 import type { AuthPort } from "./authPort";
 import { AuthScreen } from "./AuthScreen";
 import { EnrollTotpScreen } from "./EnrollTotpScreen";
@@ -30,7 +30,7 @@ export function AuthGate({ auth, children }: AuthGateProps) {
       }
       return (
         <AuthScreen signOut>
-          <p role="alert">{texts.failure}</p>
+          <p role="alert">{texts.errors[errorKind(gate.error)]}</p>
           <button type="button" onClick={() => void gate.refetch()}>
             {texts.retry}
           </button>

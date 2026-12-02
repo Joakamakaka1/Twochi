@@ -1,5 +1,5 @@
 export { ApiProvider, useApi } from "./ApiProvider";
-export { createApi, isStillWanted, LeftBehindError, retryApiRead, retryApiWrite } from "./client";
+export { createApi, deviceIsOnline, isStillWanted, LeftBehindError, retryApiRead, retryApiWrite } from "./client";
 export { ApiError, apiError, errorKind, isAuthFailure, NetworkError } from "./errors";
 export type { ErrorKind } from "./errors";
 export { useOnline } from "./useOnline";
