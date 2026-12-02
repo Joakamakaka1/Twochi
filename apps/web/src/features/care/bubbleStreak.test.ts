@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { ACTIVITIES, FOODS, phrases, texts } from "../../shared";
 import type { CareAction, CareActionResult, Home, Mood, Need, Pet } from "../../shared";
-import { BUBBLE_MS, bubbleId, bubbleSituation, chooseBubble, seeingStreak, spoken } from "./bubble";
+import { BUBBLE_MS, bubbleId, bubbleSituation, chooseBubble, seeingStreak, sayingDue, spoken } from "./bubble";
 import type { BubbleState, LastOutcome, StreakSaying, StreakTold } from "./bubble";
 import { NEEDS, needBars } from "./needBars";
 import { streakMemory } from "./streakMemory";
@@ -385,5 +385,28 @@ describe("a moment of the streak is said once, however many times Casa mounts", 
 
     expect(mount(memory, NOON, ended).saying?.kind).toBe("ended");
     expect(mount(memory, NOON + 1000, ended).saying?.kind).toBe("ended");
+  });
+});
+
+describe("when a moment of the streak counts as said", () => {
+  const saying: StreakSaying = { kind: "counted", days: 8, at: NOON + BUBBLE_MS, readAt: NOON + 500 };
+
+  it("is only while it is on screen: from when it begins for its 4 seconds", () => {
+    expect(sayingDue(saying, saying.at - 1, false)).toBe(false);
+    expect(sayingDue(saying, saying.at, false)).toBe(true);
+    expect(sayingDue(saying, saying.at + BUBBLE_MS - 1, false)).toBe(true);
+    expect(sayingDue(saying, saying.at + BUBBLE_MS, false)).toBe(false);
+  });
+
+  it("is not while the pet sleeps, since asleep it says nothing of it, so it is said when it is awake", () => {
+    expect(sayingDue(saying, saying.at, true)).toBe(false);
+  });
+
+  it("is the very rule of the bubble: it says it exactly when it is due", () => {
+    for (const now of [saying.at - 1, saying.at, saying.at + BUBBLE_MS - 1, saying.at + BUBBLE_MS]) {
+      const said = chooseBubble(stateOf({ saying, now }), null, FIRST).includes("contamos");
+
+      expect(said).toBe(sayingDue(saying, now, false));
+    }
   });
 });
