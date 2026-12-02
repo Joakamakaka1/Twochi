@@ -5,7 +5,7 @@ import type { Screen } from "../shared";
 import styles from "./BottomBar.module.css";
 
 // Decoration beside each name, the seam where SVG art replaces them.
-const ICONS: Readonly<Record<Screen, string>> = { home: "🏠", persona: "📝" };
+const ICONS: Readonly<Record<Screen, string>> = { home: "🏠", persona: "📝", memories: "💭" };
 
 /** The bar at the bottom: one tab per screen, the open one marked for everyone. */
 export function BottomBar({ screen, go }: { screen: Screen; go: (to: Screen) => void }) {
