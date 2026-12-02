@@ -187,7 +187,9 @@ describe("the bubble after a care action", () => {
 
     expect(chooseBubble(stateOf({ needs: { affection: 20 } }), enough, FIRST)).toBe(phrases.petLater[0]);
     expect(chooseBubble(stateOf({ needs: { affection: 29 } }), enough, LAST)).toBe(phrases.petLater.at(-1));
-    expect(chooseBubble(stateOf({ needs: { affection: 30 } }), enough, FIRST)).toBe(phrases.enough[0]);
+    // TWO-122: the same 60 as the hour's limit memory (SOFT_ASK_BELOW), not the 30 of the rings.
+    expect(chooseBubble(stateOf({ needs: { affection: 59 } }), enough, FIRST)).toBe(phrases.petLater[0]);
+    expect(chooseBubble(stateOf({ needs: { affection: 60 } }), enough, FIRST)).toBe(phrases.enough[0]);
   });
 
   it("says «luego más mimos» when sick and affection is what it lacks most, even from 30 up", () => {
@@ -195,7 +197,7 @@ describe("the bubble after a care action", () => {
     const sick = (needs: Partial<NeedValues>) => stateOf({ mood: "sick", needs });
 
     expect(chooseBubble(sick({ affection: 35, hunger: 60, energy: 60 }), enough, FIRST)).toBe(phrases.petLater[0]);
-    expect(chooseBubble(sick({ affection: 35, hunger: 20 }), enough, FIRST)).toBe(phrases.enough[0]);
+    expect(chooseBubble(sick({ affection: 65, hunger: 20 }), enough, FIRST)).toBe(phrases.enough[0]);
   });
 
   it("says «luego más mimos» when sick and affection is under 30, whatever else it lacks more", () => {
@@ -223,11 +225,11 @@ describe("the bubble after a care action", () => {
     const state = stateOf({});
     const fed = outcome("feed", {
       deltas: { hunger: 0, affection: 10 },
-      reaction: { item_key: "tortilla", affinity: 2 },
+      reaction: { item_key: "tortilla", affinity: 0 },
     });
     const played = outcome("play", {
       deltas: { fun: 0, energy: -8 },
-      reaction: { item_key: "dance", affinity: 2 },
+      reaction: { item_key: "dance", affinity: 0 },
     });
     const bathed = outcome("bathe", { deltas: { hygiene: 0 } });
 
@@ -239,7 +241,7 @@ describe("the bubble after a care action", () => {
   it("is full when the need rose by less than half a point: needs drift down, so «full» is never exactly 100", () => {
     const state = stateOf({});
     const rose = (hunger: number) =>
-      outcome("feed", { deltas: { hunger }, reaction: { item_key: "tortilla", affinity: 2 } });
+      outcome("feed", { deltas: { hunger }, reaction: { item_key: "tortilla", affinity: 0 } });
 
     expect(chooseBubble(state, rose(0.016_554), FIRST)).toBe(phrases.full.feed[0]);
     expect(chooseBubble(state, rose(0.49), FIRST)).toBe(phrases.full.feed[0]);
