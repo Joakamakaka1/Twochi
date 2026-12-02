@@ -21,7 +21,7 @@ def streak(person: frozenset[date], partner: frozenset[date]) -> int:
 
 def test_a_couple_that_never_cared_has_no_streak() -> None:
     assert couple_streak(frozenset(), frozenset(), today=TODAY) == Streak(
-        current=0, best=0, today=TodayState.BOTH_MISSING, ended=0
+        current=0, best=0, today=TodayState.BOTH_MISSING, ended=0, to_beat=0
     )
 
 
@@ -244,9 +244,7 @@ def test_the_record_to_beat_is_the_longest_of_the_earlier_streaks() -> None:
     assert to_beat(both, both) == 4
 
 
-def test_the_record_to_beat_stays_the_earlier_streak_once_the_current_one_passes_it() -> (
-    None
-):
+def test_the_record_to_beat_is_still_the_earlier_streak_once_passed() -> None:
     # The earlier run of three, and a current one of five that is already the best.
     both = days_back(0, 1, 2, 3, 4, 6, 7, 8)
 

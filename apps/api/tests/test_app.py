@@ -282,7 +282,13 @@ async def test_home_has_no_pet_until_both_people_arrive(
     assert response.status_code == 200
     assert response.json() == {
         "pet": None,
-        "streak": {"current": 0, "best": 0, "today": "both_missing", "ended": 0},
+        "streak": {
+            "current": 0,
+            "best": 0,
+            "today": "both_missing",
+            "ended": 0,
+            "to_beat": 0,
+        },
         "chat_available": False,
     }
 
@@ -333,7 +339,13 @@ async def test_home_never_shows_another_couples_pet(
     assert response.status_code == 200
     assert response.json() == {
         "pet": None,
-        "streak": {"current": 0, "best": 0, "today": "both_missing", "ended": 0},
+        "streak": {
+            "current": 0,
+            "best": 0,
+            "today": "both_missing",
+            "ended": 0,
+            "to_beat": 0,
+        },
         "chat_available": False,
     }
 
@@ -2239,6 +2251,21 @@ async def test_home_says_the_streak_that_broke_yesterday(
 
 
 @pytest.mark.anyio
+async def test_home_says_the_record_the_current_streak_has_to_beat(
+    couples: Couples, game: TestClient
+) -> None:
+    couple = await couples.create(updated_at=NOW)
+    # A run of five days, a gap on the fourth, then the current run of three.
+    for days_ago in (1, 2, 3, 5, 6, 7, 8, 9):
+        await cared(couples, couple, couple.bruno, days_ago)
+        await cared(couples, couple, couple.alice, days_ago)
+
+    for person in (couple.bruno, couple.alice):
+        streak = home(game, token_of(couple, person)).json()["streak"]
+        assert (streak["current"], streak["to_beat"]) == (3, 5)
+
+
+@pytest.mark.anyio
 async def test_each_person_sees_today_from_their_own_side(
     couples: Couples, game: TestClient
 ) -> None:
@@ -2306,6 +2333,7 @@ async def test_home_has_a_zero_streak_before_both_people_arrive(
         "best": 0,
         "today": "both_missing",
         "ended": 0,
+        "to_beat": 0,
     }
 
 

@@ -1962,6 +1962,10 @@
           "ended": {
             "type": "integer",
             "title": "Ended"
+          },
+          "to_beat": {
+            "type": "integer",
+            "title": "To Beat"
           }
         },
         "type": "object",
@@ -1969,10 +1973,11 @@
           "current",
           "best",
           "today",
-          "ended"
+          "ended",
+          "to_beat"
         ],
         "title": "StreakOut",
-        "description": "The couple's streak: the days in a row on which both people cared for their\npet. Today does not break it while it has not ended.\n\n`best` is the longest streak the couple ever had, and `today` says, from the side\nof the caller, whether today already counts or who still has to care. `ended` is\nthe length of the streak that broke yesterday (it ended the day before and\nyesterday did not count), 0 when none did."
+        "description": "The couple's streak: the days in a row on which both people cared for their\npet. Today does not break it while it has not ended.\n\n`best` is the longest streak the couple ever had, and `today` says, from the side\nof the caller, whether today already counts or who still has to care. `ended` is\nthe length of the streak that broke yesterday (it ended the day before and\nyesterday did not count), 0 when none did. `to_beat` is the record the current\nstreak has to pass: the longest of the streaks that ended before it, 0 when there\nis none."
       },
       "StyleSampleContent": {
         "type": "string",

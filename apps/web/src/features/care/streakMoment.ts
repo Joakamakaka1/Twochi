@@ -13,15 +13,17 @@ export type StreakMoment = "counted" | "record" | null;
  * The moment that Casa read again brings, from the streak seen before and the one seen
  * now. Today counts the moment the current streak grows with today counted, which is the
  * second care of the day (or the first one that finds the other already done). The record
- * is beaten when, with it, the best grows over one the couple already had, so every day
- * that a streak is its own record is a beaten one; the very first day of the first streak
- * has none to beat. With nothing seen before (the first read of Casa) or nothing that
- * moved, there is no moment.
+ * is beaten only the day the current streak passes `to_beat`, the longest streak that
+ * came before it: not while the streak is just its own best (the first streak of a couple
+ * has no record to beat, however long it grows), and once, not on the days after. With
+ * nothing seen before (the first read of Casa) or nothing that moved, there is no moment.
  */
 export function streakMoment(before: Streak | undefined, after: Streak): StreakMoment {
   if (before === undefined) return null;
   if (after.today !== "counted" || after.current <= before.current) return null;
-  return before.best > 0 && after.best > before.best ? "record" : "counted";
+  const passed =
+    after.to_beat > 0 && before.current <= after.to_beat && after.current > after.to_beat;
+  return passed ? "record" : "counted";
 }
 
 /** The streak last seen and the moment it made, with how many moments have come so far. */
@@ -32,7 +34,11 @@ export interface StreakSeen {
 }
 
 const same = (a: Streak, b: Streak) =>
-  a.current === b.current && a.best === b.best && a.today === b.today && a.ended === b.ended;
+  a.current === b.current &&
+  a.best === b.best &&
+  a.today === b.today &&
+  a.ended === b.ended &&
+  a.to_beat === b.to_beat;
 
 /**
  * What is seen now, given what was seen before and the streak just read: the very same

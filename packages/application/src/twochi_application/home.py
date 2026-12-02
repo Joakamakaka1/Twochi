@@ -37,7 +37,11 @@ class Home:
     )
     streak: Streak = field(
         default_factory=lambda: Streak(
-            current=0, best=0, today=TodayState.BOTH_MISSING, ended=0
+            current=0,
+            best=0,
+            today=TodayState.BOTH_MISSING,
+            ended=0,
+            to_beat=0,
         )
     )
 

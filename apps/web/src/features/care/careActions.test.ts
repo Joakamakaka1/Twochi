@@ -74,7 +74,7 @@ const problem = (status: number, code: string) => () =>
 // as the mutation says, without the wait.
 function careFor(api: ReturnType<typeof createApi>) {
   const queryClient = new QueryClient();
-  queryClient.setQueryData<Home>(HOME_KEY, { pet: { ...BRU, discovered: { sushi: 2 } }, streak: { current: 0, best: 0, today: "both_missing", ended: 0 }, chat_available: true });
+  queryClient.setQueryData<Home>(HOME_KEY, { pet: { ...BRU, discovered: { sushi: 2 } }, streak: { current: 0, best: 0, today: "both_missing", ended: 0, to_beat: 0 }, chat_available: true });
   const observer = new MutationObserver(queryClient, { ...careActionMutation(api, BRU.id, queryClient), retryDelay: 0 });
   return { queryClient, observer };
 }
@@ -123,7 +123,7 @@ describe("care actions", () => {
 
     await observer.mutate(careTap("feed"));
 
-    expect(queryClient.getQueryData(HOME_KEY)).toEqual({ pet: { ...FED, discovered: { sushi: 2, pizza: 0 } }, streak: { current: 0, best: 0, today: "both_missing", ended: 0 }, chat_available: true });
+    expect(queryClient.getQueryData(HOME_KEY)).toEqual({ pet: { ...FED, discovered: { sushi: 2, pizza: 0 } }, streak: { current: 0, best: 0, today: "both_missing", ended: 0, to_beat: 0 }, chat_available: true });
   });
 
   it("keeps the pet the response brings when the engine refuses", async () => {
@@ -135,7 +135,7 @@ describe("care actions", () => {
     await vi.waitFor(() => {
       expect(observer.getCurrentResult().isSuccess).toBe(true);
     });
-    expect(queryClient.getQueryData(HOME_KEY)).toEqual({ pet: { ...BRU, discovered: { sushi: 2 } }, streak: { current: 0, best: 0, today: "both_missing", ended: 0 }, chat_available: true });
+    expect(queryClient.getQueryData(HOME_KEY)).toEqual({ pet: { ...BRU, discovered: { sushi: 2 } }, streak: { current: 0, best: 0, today: "both_missing", ended: 0, to_beat: 0 }, chat_available: true });
     expect(observer.getCurrentResult().data).toEqual(tooTired);
   });
 
@@ -221,11 +221,11 @@ describe("a care action answered after the person left", () => {
     });
 
     queryClient.removeQueries();
-    queryClient.setQueryData<Home>(HOME_KEY, { pet: null, streak: { current: 0, best: 0, today: "both_missing", ended: 0 }, chat_available: false });
+    queryClient.setQueryData<Home>(HOME_KEY, { pet: null, streak: { current: 0, best: 0, today: "both_missing", ended: 0, to_beat: 0 }, chat_available: false });
     late.release(Response.json(applied));
     await tap;
 
-    expect(queryClient.getQueryData(HOME_KEY)).toEqual({ pet: null, streak: { current: 0, best: 0, today: "both_missing", ended: 0 }, chat_available: false });
+    expect(queryClient.getQueryData(HOME_KEY)).toEqual({ pet: null, streak: { current: 0, best: 0, today: "both_missing", ended: 0, to_beat: 0 }, chat_available: false });
   });
 
   it("is not sent again once the gate forgot the person's writes", async () => {
@@ -391,7 +391,7 @@ function careWithCasaOnScreen(api: ReturnType<typeof createApi>, streak: Home["s
 }
 
 describe("the streak badge after a care action", () => {
-  const youMissing = { current: 3, best: 5, today: "you_missing", ended: 0 } as const;
+  const youMissing = { current: 3, best: 5, today: "you_missing", ended: 0, to_beat: 0 } as const;
 
   it("says the partner is the one missing once my care was applied", async () => {
     const { api } = apiAnswering(
@@ -412,7 +412,7 @@ describe("the streak badge after a care action", () => {
   it("counts today and adds it to the streak when my care completes the day of the two", async () => {
     const { api } = apiAnswering(
       () => Response.json(applied),
-      () => Response.json(casa({ current: 4, best: 5, today: "counted", ended: 0 })),
+      () => Response.json(casa({ current: 4, best: 5, today: "counted", ended: 0, to_beat: 0 })),
     );
     const { queryClient, observer } = careWithCasaOnScreen(api, youMissing);
 

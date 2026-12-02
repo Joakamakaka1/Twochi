@@ -7,7 +7,7 @@ import { StreakBadge } from "./StreakBadge";
 type Streak = Home["streak"];
 
 const badge = (streak: Partial<Streak> = {}) =>
-  renderToStaticMarkup(<StreakBadge streak={{ current: 0, best: 0, today: "both_missing", ended: 0, ...streak }} />);
+  renderToStaticMarkup(<StreakBadge streak={{ current: 0, best: 0, today: "both_missing", ended: 0, to_beat: 0, ...streak }} />);
 
 describe("StreakBadge", () => {
   it("shows the days in a row the couple has cared", () => {
