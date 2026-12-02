@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 
-import { failureText, texts } from "../../shared";
+import { texts } from "../../shared";
 import styles from "./TotpCodeForm.module.css";
 import { CODE_LENGTH, normalizeCode } from "./totp";
 import { useTotpCode } from "./useAuth";
