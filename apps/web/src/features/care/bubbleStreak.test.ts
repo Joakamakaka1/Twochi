@@ -2,12 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { ACTIVITIES, FOODS, phrases, texts } from "../../shared";
 import type { CareAction, CareActionResult, Home, Mood, Need, Pet } from "../../shared";
-import {
-  BUBBLE_MS,
-  bubbleSituation,
-  chooseBubble,
-  seeingStreak,
-} from "./bubble";
+import { BUBBLE_MS, bubbleId, bubbleSituation, chooseBubble, seeingStreak, spoken } from "./bubble";
 import type { BubbleState, LastOutcome, StreakSaying, StreakTold } from "./bubble";
 import { NEEDS, needBars } from "./needBars";
 import { seeStreak } from "./streakMoment";
@@ -197,8 +192,46 @@ describe("the bubble while the pet says the streak", () => {
     const first = bubbleSituation(stateOf({ saying: counted }), null);
     const second = bubbleSituation(stateOf({ saying: { ...counted, at: NOON + 1 }, now: NOON + 2 }), null);
 
-    expect(first).toBe(`streak:${String(NOON)}`);
+    expect(first).toBe(`streak:counted:${String(NOON)}`);
     expect(second).not.toBe(first);
     expect(bubbleSituation(stateOf({ saying: counted, now: NOON + BUBBLE_MS }), null)).toBe("mood:normal");
+  });
+});
+
+describe("what the bubble is keyed and announced by", () => {
+  const counted: StreakSaying = { kind: "counted", days: 8, at: NOON + 300 };
+
+  it("keeps one key for the whole saying, even when the care it followed runs out first", () => {
+    const care = outcome("pet", NOON);
+    const during = (now: number) => bubbleId(stateOf({ saying: counted, now }), care);
+
+    expect(during(NOON + 400)).toBe(during(NOON + BUBBLE_MS + 100));
+    expect(during(NOON + 400)).toBe(`streak:${String(NOON + 300)}`);
+  });
+
+  it("is the care's, or the state's, when there is no saying", () => {
+    expect(bubbleId(stateOf({ now: NOON + 100 }), outcome("pet", NOON))).toBe(`outcome:${String(NOON)}`);
+    expect(bubbleId(stateOf({}), null)).toBe("state");
+    expect(bubbleId(stateOf({ saying: counted, now: NOON + 300 + BUBBLE_MS }), null)).toBe("state");
+  });
+
+  it("leaves the announcement of today counting and of the record to the badge, which has its own", () => {
+    const before = { situation: "outcome:1", text: "¡Me encantan las caricias!" };
+
+    expect(spoken(before, `streak:counted:${String(NOON)}`, "¡Hoy contamos los dos! 8 días seguidos")).toBe(before);
+    expect(spoken(before, `streak:record:${String(NOON)}`, "¡Récord! 9 días seguidos")).toBe(before);
+  });
+
+  it("announces what the badge does not: the loving word after a broken streak", () => {
+    const before = { situation: "mood:normal", text: "Aquí estoy." };
+    const text = phrases.streak.ended[0];
+
+    expect(spoken(before, `streak:ended:${String(NOON)}`, text)).toEqual({ situation: `streak:ended:${String(NOON)}`, text });
+  });
+});
+
+describe("the loving word after a broken streak", () => {
+  it("does not tell the person looking that they were missed or failed: either of the two may have broken it", () => {
+    for (const phrase of phrases.streak.ended) expect(phrase).not.toMatch(/te he echado|echado de menos|no viniste|faltaste|fallaste/i);
   });
 });
