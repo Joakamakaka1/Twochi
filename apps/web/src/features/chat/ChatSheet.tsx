@@ -2,12 +2,14 @@ import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from
 import type { KeyboardEvent } from "react";
 
 import { texts } from "../../shared";
-import type { Turn } from "../../shared";
+import type { CareAction, CareActionResult, Turn } from "../../shared";
 import { AnswerMarks } from "./AnswerMarks";
 import { draftOf } from "./chat";
 import styles from "./ChatSheet.module.css";
 import { scrollTopAfter } from "./history";
 import type { Viewport } from "./history";
+import { ProposalButtons } from "./ProposalButtons";
+import type { SendCare } from "./proposals";
 import { useChat } from "./useChat";
 import { useSheetBox } from "./useSheetBox";
 
@@ -18,6 +20,10 @@ export interface ChatSheetProps {
   opener: HTMLElement | null;
   /** Each turn of the pet, to play its clip on Casa's scene. */
   onTurn: (turn: Turn) => void;
+  /** The care route, for the buttons the pet's answer brings: a tap on one is a care action. */
+  care: SendCare;
+  /** Each care those buttons ran, applied or refused: Casa's pet reacts to it. */
+  onCare: (action: CareAction, result: CareActionResult) => void;
   onClose: () => void;
 }
 
@@ -32,7 +38,7 @@ export interface ChatSheetProps {
  * It closes with its button, Escape or the browser's back gesture, never with a tap
  * outside: what is outside is the pet, and a tap on it is not a wish to leave.
  */
-export function ChatSheet({ petId, petName, opener, onTurn, onClose }: ChatSheetProps) {
+export function ChatSheet({ petId, petName, opener, onTurn, care, onCare, onClose }: ChatSheetProps) {
   const dialog = useRef<HTMLDialogElement>(null);
   const log = useRef<HTMLOListElement>(null);
   const older = useRef<HTMLLIElement>(null);
@@ -189,6 +195,8 @@ export function ChatSheet({ petId, petName, opener, onTurn, onClose }: ChatSheet
             </li>
           ))}
         </ol>
+
+        {chat.asked !== null && <ProposalButtons key={chat.asked.turnKey} proposals={chat.asked.proposals} send={care} onCare={onCare} />}
 
         {chat.isPending && (
           <p className={styles.thinking} role="status">

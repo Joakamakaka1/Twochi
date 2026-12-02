@@ -1,5 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 500">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 500" preserveAspectRatio="xMidYMax meet">
   <!-- Placeholder kitchen: tiles, a fridge and a counter. The real art replaces this file in roomBackdrop.ts. -->
+  <!-- Wall and floor run far past the frame, and the furniture stays inside it: the picture is fitted whole, never cropped, and whatever the stage has left over is more wall and floor. -->
   <defs>
     <pattern id="tiles" width="32" height="32" patternUnits="userSpaceOnUse">
       <rect width="32" height="32" fill="#fff8ee"/>
@@ -11,10 +12,10 @@
       <rect x="30" y="30" width="30" height="30" fill="#fbe0c2"/>
     </pattern>
   </defs>
-  <rect width="600" height="310" fill="#fde7cf"/>
-  <rect y="150" width="600" height="160" fill="url(#tiles)"/>
-  <rect y="310" width="600" height="190" fill="url(#floor)"/>
-  <rect y="304" width="600" height="10" fill="#e9b88c"/>
+  <rect x="-2000" y="-2000" width="4600" height="2310" fill="#fde7cf"/>
+  <rect x="-2000" y="150" width="4600" height="160" fill="url(#tiles)"/>
+  <rect x="-2000" y="310" width="4600" height="1700" fill="url(#floor)"/>
+  <rect x="-2000" y="304" width="4600" height="10" fill="#e9b88c"/>
   <!-- Clock -->
   <circle cx="220" cy="70" r="30" fill="#fff8ee" stroke="#e9b88c" stroke-width="6"/>
   <path d="M220 52V70L232 78" fill="none" stroke="#a5795a" stroke-width="5" stroke-linecap="round"/>
@@ -25,6 +26,7 @@
   <rect x="134" y="196" width="10" height="70" rx="5" fill="#9bbcd1"/>
   <path d="M72 120c-8-10-24-2-16 10l16 14 16-14c8-12-8-20-16-10z" fill="#f7a8c0"/>
   <circle cx="98" cy="230" r="9" fill="#bfe8d4"/>
+  <g transform="translate(-30 0)">
   <!-- Counter and stove -->
   <rect x="420" y="232" width="190" height="112" rx="12" fill="#f6c6a3"/>
   <rect x="410" y="218" width="210" height="20" rx="10" fill="#fff3e4" stroke="#e9b88c" stroke-width="4"/>
@@ -35,4 +37,5 @@
   <rect x="450" y="176" width="80" height="44" rx="14" fill="#c9b6f5"/>
   <rect x="440" y="170" width="100" height="12" rx="6" fill="#ab95e3"/>
   <path d="M470 150c-6-10 6-14 0-24M492 148c-6-10 6-14 0-24M514 150c-6-10 6-14 0-24" fill="none" stroke="#ffffff" stroke-width="5" stroke-linecap="round" opacity="0.8"/>
+  </g>
 </svg>

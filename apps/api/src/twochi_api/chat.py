@@ -25,7 +25,8 @@ from twochi_domain.chat import ChatMode
 from twochi_domain.errors import TwochiError
 from twochi_domain.feedback import FEEDBACK_NOTE_MAX_LENGTH, Feedback, FeedbackVerdict
 from twochi_domain.ids import PetId
-from twochi_domain.turn import MESSAGE_MAX_LENGTH, Animation, Emotion
+from twochi_domain.proposals import care_action_of
+from twochi_domain.turn import MESSAGE_MAX_LENGTH, Animation, Emotion, ProposedAction
 
 # Trimmed, up to the domain's length, under the one rule for written text (text.py):
 # only the line break stays, since a message may have several lines.
@@ -61,7 +62,8 @@ class TurnIn(BaseModel):
 
 
 class ProposedActionOut(BaseModel):
-    """A button the caretaker may tap: the care action, ready for its route."""
+    """A button the caretaker may tap: the body of the care route without its key, which
+    the front gives each tap."""
 
     action: CareAction
     item_key: FoodKey | ActivityKey | None
@@ -74,7 +76,7 @@ class TurnOut(BaseModel):
     emotion: Emotion
     animation: Animation
     text: str
-    # Empty until the proposals become buttons (TWO-67).
+    # At most two buttons, each the engine would accept now (ADR 0016).
     proposed_actions: list[ProposedActionOut]
     mode: ChatMode
     fallback: bool
@@ -155,9 +157,15 @@ def turn_out(result: TurnResult) -> TurnOut:
         emotion=turn.emotion,
         animation=turn.animation,
         text=turn.text,
-        proposed_actions=[],
+        proposed_actions=[_proposed_action_out(a) for a in turn.proposed_actions],
         mode=result.mode,
         fallback=result.fallback is not None,
+    )
+
+
+def _proposed_action_out(proposal: ProposedAction) -> ProposedActionOut:
+    return ProposedActionOut(
+        action=care_action_of(proposal.kind), item_key=proposal.item
     )
 
 

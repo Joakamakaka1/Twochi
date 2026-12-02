@@ -1,0 +1,193 @@
+"""What the pet keeps as a memory (GLOSSARY.md, «Memoria»): the rules the code applies
+to what the model proposes, because the model proposes and the code decides. The filter
+that follows the extraction, the memories nearest to a candidate and the choices the
+model may make about them live here as pure functions; the prompts only ask."""
+
+import hashlib
+import math
+from collections.abc import Collection, Sequence
+from dataclasses import dataclass, replace
+from datetime import date, datetime, timedelta
+from enum import StrEnum
+
+from twochi_domain.chat import CONVERSATION_IDLE
+from twochi_domain.ids import MemoryId
+
+# One sentence of what a person told, and the summary of the episode (two to four).
+MEMORY_MAX_LENGTH = 500
+EPISODE_MAX_LENGTH = 1200
+# The memories the model sees next to each candidate to choose what to do with it.
+SIMILAR_LIMIT = 5
+# What `voyage-4-large` returns by default, and the column's size.
+EMBEDDING_DIMENSIONS = 1024
+IMPORTANCE_RANGE = (1, 10)
+# A conversation whose extraction failed this many sweeps is not taken again: what fails
+# every time would pay the models every time. The failures of one job, which the queue
+# delivers up to three times within a minute or two, count as one.
+MAX_EXTRACTION_FAILURES = 3
+FAILURE_WINDOW = timedelta(minutes=10)
+
+
+class MemoryKind(StrEnum):
+    """What a memory is: the `episode` is the summary of a whole conversation."""
+
+    FACT = "fact"
+    PREFERENCE = "preference"
+    EVENT = "event"
+    PLAN = "plan"
+    JOKE = "joke"
+    EPISODE = "episode"
+
+
+class Subject(StrEnum):
+    """Who a memory is about, from the point of view of who told it: themselves, the
+    person their pet represents or somebody else."""
+
+    SPEAKER = "speaker"
+    PARTNER = "partner"
+    OTHER = "other"
+
+
+@dataclass(frozen=True, slots=True)
+class MemoryCandidate:
+    """A memory as the model proposes it, before the code filters it."""
+
+    content: str
+    kind: MemoryKind
+    subject: Subject
+    occurred_on: date | None
+    importance: int
+    source_message_ids: tuple[int, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class StoredMemory:
+    """A memory already kept, with the vector its meaning is compared by."""
+
+    id: MemoryId
+    content: str
+    embedding: tuple[float, ...]
+    # Told by the person who is talking, and not shared by their partner: only these are
+    # theirs to replace or retire.
+    own: bool = True
+
+
+class MemoryAction(StrEnum):
+    """What to do with a candidate next to what is remembered: keep it as new, replace
+    a memory with it, drop a memory it contradicts, or nothing."""
+
+    ADD = "add"
+    UPDATE = "update"
+    DELETE = "delete"
+    NOTHING = "nothing"
+
+
+@dataclass(frozen=True, slots=True)
+class MemoryChoice:
+    """An action and, for an update or a delete, the memory it acts on."""
+
+    action: MemoryAction
+    target: MemoryId | None
+
+
+def conversation_closed(last_message_at: datetime, now: datetime) -> bool:
+    """Whether a conversation has been left alone longer than the chat keeps it open:
+    from then on it takes no more messages and its memories can be extracted."""
+    return last_message_at < now - CONVERSATION_IDLE
+
+
+def _normalized(content: str) -> str:
+    return " ".join(content.split())
+
+
+def content_hash(content: str) -> str:
+    """The SHA-256 that tells a sentence already kept: the same words in any case and
+    spacing are the same memory."""
+    return hashlib.sha256(_normalized(content).casefold().encode("utf-8")).hexdigest()
+
+
+def keep_candidates(
+    candidates: Sequence[MemoryCandidate],
+    *,
+    person_messages: Collection[int],
+    pet_messages: Collection[int],
+    known_hashes: Collection[str],
+) -> tuple[MemoryCandidate, ...]:
+    """The candidates that may become memories, with their sentence in one line.
+
+    Out go the empty and the too long, the episode (which is not proposed but written
+    from the conversation), those that no message of the person backs, so what only the
+    pet said is never remembered, and those whose hash is already kept or repeats an
+    earlier candidate's. The sources keep only the messages of the conversation.
+    """
+    kept: list[MemoryCandidate] = []
+    seen = set(known_hashes)
+    allowed = set(person_messages) | set(pet_messages)
+    for candidate in candidates:
+        content = _normalized(candidate.content)
+        sources = tuple(sorted(set(candidate.source_message_ids) & allowed))
+        digest = content_hash(content)
+        if (
+            not content
+            or len(content) > MEMORY_MAX_LENGTH
+            or candidate.kind is MemoryKind.EPISODE
+            or not set(sources) & set(person_messages)
+            or digest in seen
+        ):
+            continue
+        seen.add(digest)
+        low, high = IMPORTANCE_RANGE
+        kept.append(
+            replace(
+                candidate,
+                content=content,
+                importance=min(max(candidate.importance, low), high),
+                source_message_ids=sources,
+            )
+        )
+    return tuple(kept)
+
+
+def usable_episode(episode: str) -> str | None:
+    """The summary of the episode if it says something and is not too long."""
+    text = _normalized(episode)
+    if not text or len(text) > EPISODE_MAX_LENGTH:
+        return None
+    return text
+
+
+def _similarity(query: Sequence[float], other: Sequence[float]) -> float:
+    dot = sum(a * b for a, b in zip(query, other, strict=True))
+    norm = math.hypot(*query) * math.hypot(*other)
+    # A vector of zeros is near nothing: below every real cosine.
+    return dot / norm if norm else -1.0
+
+
+def nearest(
+    query: Sequence[float],
+    memories: Sequence[StoredMemory],
+    limit: int = SIMILAR_LIMIT,
+) -> tuple[StoredMemory, ...]:
+    """The `limit` memories with the highest cosine similarity to `query`, nearest
+    first; the earlier of two equally near comes first."""
+    ranked = sorted(
+        memories, key=lambda memory: _similarity(query, memory.embedding), reverse=True
+    )
+    return tuple(ranked[:limit])
+
+
+def settle(choice: MemoryChoice, shown: Collection[MemoryId]) -> MemoryChoice:
+    """The model's choice, kept to what it was shown: a memory it did not see is never
+    changed. An update of one it did not see adds the candidate; a delete of one does
+    nothing; adding or doing nothing names no memory."""
+    match choice.action:
+        case MemoryAction.UPDATE if choice.target in shown:
+            return choice
+        case MemoryAction.UPDATE:
+            return MemoryChoice(MemoryAction.ADD, None)
+        case MemoryAction.DELETE if choice.target in shown:
+            return choice
+        case MemoryAction.DELETE:
+            return MemoryChoice(MemoryAction.NOTHING, None)
+        case action:
+            return MemoryChoice(action, None)

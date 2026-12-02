@@ -4,6 +4,7 @@ answers with its voice. Three short transactions, and the voice outside all of t
 
 import asyncio
 import logging
+from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
 
@@ -26,6 +27,7 @@ from twochi_application.ports import (
     VoiceReply,
     VoiceRequest,
 )
+from twochi_domain.care import PETTING_WINDOW
 from twochi_domain.chat import (
     CONVERSATION_IDLE,
     ENQUEUE_TIMEOUT,
@@ -39,7 +41,14 @@ from twochi_domain.errors import TwochiError
 from twochi_domain.ids import PetId
 from twochi_domain.persona import PetPeople, render_persona
 from twochi_domain.pet import Pet, read_pet
-from twochi_domain.turn import Turn, TurnFault, turn_faults, turn_over_budget
+from twochi_domain.proposals import Vetted, vet_proposals
+from twochi_domain.turn import (
+    ProposedAction,
+    Turn,
+    TurnFault,
+    turn_faults,
+    turn_over_budget,
+)
 
 _log = logging.getLogger(__name__)
 
@@ -76,9 +85,10 @@ async def take_turn(
     The first transaction locks the pet, as care actions do (ADR 0009): a duplicate
     waits there and then finds the claim. The voice answers with no transaction open,
     and the third transaction stores its turn, or the fixed phrase, if the message still
-    waits. The turn never changes the pet, and its proposals are never applied (ADR
-    0016). Once an answer is stored, the slow work is enqueued for the worker; a queue
-    that fails never breaks the turn.
+    waits, with the proposals the engine would accept as buttons. The turn never
+    changes the pet, and its proposals are never applied (ADR 0016). Once an answer is
+    stored, the slow work is enqueued for the worker; a queue that fails never breaks
+    the turn.
     """
     user = cmd.actor.user_id
     async with db.transaction(cmd.actor) as tx:
@@ -159,10 +169,15 @@ async def take_turn(
                     answer.latency_ms,
                     answer.usage.cost_usd,
                 )
-            # Proposals become buttons with TWO-67, filtered by the engine; none yet.
-            turn = replace(answer.turn, proposed_actions=())
+            # Criterion 5: only what the engine would accept now is a button, and what
+            # it drops is kept on the message. Nothing is applied (ADR 0016).
+            at = clock.now()
+            vetted = await _vet(tx, cmd, answer.turn.proposed_actions, at=at)
+            turn = replace(answer.turn, proposed_actions=vetted.kept)
             kept = replace(answer, turn=turn)
-            if not await tx.chat.complete(claim, user, kept, version, at=clock.now()):
+            if not await tx.chat.complete(
+                claim, user, kept, version, at=at, dropped=vetted.dropped
+            ):
                 # Given up as lost while the voice answered: its retry got the fixed
                 # phrase.
                 return _fallback(FallbackReason.VOICE_FAILED)
@@ -177,6 +192,26 @@ async def take_turn(
     # The answer is committed: now the worker may read it.
     await _enqueue(queue, TurnRecorded(claim.conversation_id))
     return result
+
+
+async def _vet(
+    tx: Transaction, cmd: TakeTurn, proposals: Sequence[ProposedAction], *, at: datetime
+) -> Vetted:
+    # The pet is read again, with its lock, as the care route reads it: the state is the
+    # one of this moment, not the one the voice was asked about. Nothing is written.
+    if not proposals:
+        return Vetted(kept=(), dropped=())
+    pet = await tx.pets.lock(cmd.pet_id)
+    if pet is None:
+        return Vetted(kept=(), dropped=())
+    recent = await tx.events.effective_pets_since(pet.id, at - PETTING_WINDOW)
+    return vet_proposals(
+        pet,
+        proposals,
+        actor=cmd.actor.user_id,
+        now=at,
+        recent_effective_pets=recent,
+    )
 
 
 async def _replay(

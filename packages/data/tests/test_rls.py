@@ -25,6 +25,7 @@ TABLES = [
     "conversations",
     "messages",
     "feedback",
+    "memories",
 ]
 
 # Local Supabase's superuser (fixed local credentials, never a deployed database).
@@ -86,6 +87,37 @@ async def add_event(couples: Couples, couple: TestCouple) -> None:
     await add_chat(couples, couple)
     # A style sample is read by its author alone: Bruno's own, on his pet.
     await add_sample(couples, couple, by_alice=False)
+    # A memory is read by who told it: Bruno's, on the pet he cares for.
+    await add_memory(
+        couples, couple, speaker=couple.bruno, content="Bruno tiene un perro."
+    )
+
+
+async def add_memory(
+    couples: Couples,
+    couple: TestCouple,
+    *,
+    speaker: UUID,
+    content: str,
+    visibility: str = "speaker",
+) -> UUID:
+    """A memory on the pet the speaker cares for (Alice's pet is Bruno's to care for and
+    the other way round), with a vector of equal parts."""
+    pet = couple.pet_of_alice.id if speaker == couple.bruno else couple.pet_of_bruno.id
+    rows = await couples.admin.fetch(
+        "insert into app.memories (couple_id, pet_id, speaker_user_id, visibility, "
+        "kind, content, content_hash, importance, embedding, embedding_model, "
+        "extraction_version) "
+        "values ($1, $2, $3, $4, 'fact', $5, md5($5), 5, "
+        "array_fill(0.1::real, array[1024])::extensions.vector, 'test-model', 'test') "
+        "returning id",
+        couple.id,
+        pet,
+        speaker,
+        visibility,
+        content,
+    )
+    return uuid_at(rows[0], "id")
 
 
 async def add_chat(couples: Couples, couple: TestCouple) -> UUID:
@@ -418,6 +450,9 @@ GRANTS = {
     "conversations": {"SELECT", "INSERT", "UPDATE"},
     "messages": {"SELECT", "INSERT", "UPDATE"},
     "feedback": {"SELECT", "INSERT", "UPDATE"},
+    # What a person told the pet is read, never written, from a token: the worker writes
+    # it (TWO-72) and the Recuerdos screen will share and forget it (TWO-76).
+    "memories": {"SELECT"},
 }
 
 PRIVILEGES = ["SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE"]
@@ -1569,3 +1604,104 @@ async def test_a_note_has_something_to_read_and_a_limit(
             "chat",
             note,
         )
+
+
+# The memories (TWO-72). What a person told the pet is private to them (`speaker_read`),
+# unless it was shared with the couple; no token writes one.
+
+MEMORY_COUNT = "select count(*) as value from app.memories where id = any($1::uuid[])"
+
+
+async def test_a_person_never_reads_what_the_other_told_in_private(
+    couples: Couples,
+) -> None:
+    couple = await couples.create()
+    brunos = await add_memory(couples, couple, speaker=couple.bruno, content="Perro.")
+    alices = await add_memory(couples, couple, speaker=couple.alice, content="Gato.")
+    both = [brunos, alices]
+
+    for url in (ADMIN_URL, API_URL):
+        assert (
+            await as_authenticated(
+                couple.actor(couple.bruno).claims, MEMORY_COUNT, both, url=url
+            )
+            == 1
+        )
+        assert (
+            await as_authenticated(
+                couple.actor(couple.alice).claims, MEMORY_COUNT, [brunos], url=url
+            )
+            == 0
+        )
+        assert (
+            await as_authenticated(
+                couple.actor(couple.alice).claims, MEMORY_COUNT, [alices], url=url
+            )
+            == 1
+        )
+
+
+async def test_a_memory_shared_with_the_couple_is_read_by_both(
+    couples: Couples,
+) -> None:
+    couple = await couples.create()
+    shared = await add_memory(
+        couples, couple, speaker=couple.bruno, content="Plan.", visibility="couple"
+    )
+
+    for person in (couple.alice, couple.bruno):
+        assert (
+            await as_authenticated(couple.actor(person).claims, MEMORY_COUNT, [shared])
+            == 1
+        )
+
+
+async def test_a_second_couple_reads_none_of_the_memories_of_the_first(
+    couples: Couples,
+) -> None:
+    ours, theirs = await couples.create(), await couples.create()
+    private = await add_memory(couples, theirs, speaker=theirs.bruno, content="A.")
+    shared = await add_memory(
+        couples, theirs, speaker=theirs.alice, content="B.", visibility="couple"
+    )
+
+    for person in (ours.alice, ours.bruno):
+        for url in (ADMIN_URL, API_URL):
+            assert (
+                await as_authenticated(
+                    ours.actor(person).claims, MEMORY_COUNT, [private, shared], url=url
+                )
+                == 0
+            )
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        "insert into app.memories (couple_id, pet_id, speaker_user_id, kind, content, "
+        "content_hash, importance, embedding, embedding_model, extraction_version) "
+        "select couple_id, pet_id, speaker_user_id, kind, content || 'x', "
+        "md5(content || 'x'), importance, embedding, embedding_model, "
+        "extraction_version from app.memories where id = $1",
+        "update app.memories set visibility = 'couple' where id = $1",
+        "update app.memories set deleted_at = now() where id = $1",
+        "update app.memories set content = 'otro' where id = $1",
+        "delete from app.memories where id = $1",
+    ],
+)
+async def test_no_token_writes_a_memory(couples: Couples, statement: str) -> None:
+    couple = await couples.create()
+    memory = await add_memory(couples, couple, speaker=couple.bruno, content="Perro.")
+
+    connection = await connect(ADMIN_URL)
+    try:
+        async with connection.transaction():
+            await connection.execute("set local role authenticated")
+            await connection.execute(
+                "select set_config('request.jwt.claims', $1, true)",
+                json.dumps(dict(couple.actor(couple.bruno).claims)),
+            )
+            with pytest.raises(Exception, match="permission denied"):
+                await connection.execute(statement, memory)
+    finally:
+        await connection.close()

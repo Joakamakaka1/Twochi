@@ -605,7 +605,8 @@ export interface components {
         };
         /**
          * ProposedActionOut
-         * @description A button the caretaker may tap: the care action, ready for its route.
+         * @description A button the caretaker may tap: the body of the care route without its key, which
+         *     the front gives each tap.
          */
         ProposedActionOut: {
             action: components["schemas"]["CareAction"];

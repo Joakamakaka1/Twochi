@@ -6,7 +6,9 @@ RLS keeps each person to their own conversations and messages (migration
 """
 
 import json
+from collections.abc import Sequence
 from datetime import datetime
+from typing import cast
 
 from twochi_application.ports import (
     ChatMessage,
@@ -29,15 +31,25 @@ from twochi_data.sql import (
     text_at,
     uuid_at,
 )
+from twochi_domain.catalog import item_key
 from twochi_domain.chat import ChatMode
+from twochi_domain.errors import TwochiError
 from twochi_domain.ids import ConversationId, PersonaVersionId, PetId, UserId
 from twochi_domain.persona import RenderedPersona
-from twochi_domain.turn import Animation, Emotion, Turn
+from twochi_domain.proposals import DroppedProposal
+from twochi_domain.turn import (
+    ActionKind,
+    Animation,
+    Emotion,
+    ProposedAction,
+    Turn,
+)
 
 # The key is per person; the conversation says to which pet it was said.
 _CLAIM_OF = """
 select m.id, m.conversation_id, c.pet_id, m.content, m.status, m.created_at,
-       r.content as reply_text, r.emotion, r.animation
+       r.content as reply_text, r.emotion, r.animation,
+       r.proposed_actions::text as proposed_actions
 from app.messages m
 join app.conversations c on c.id = m.conversation_id
 left join app.messages r on r.reply_to = m.id
@@ -134,15 +146,15 @@ _ANSWER = """
 with answered as (
   insert into app.messages
     (couple_id, conversation_id, user_id, role, content, reply_to, emotion,
-     animation, proposed_actions, persona_version_id, prompt_version, model,
-     input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost_usd,
-     latency_ms, stop_reason, trace_id, created_at)
-  select c.couple_id, c.id, $2, 'pet', $3, $4, $5, $6, $7::jsonb, $8, $9, $10, $11,
-         $12, $13, $14, $15, $16, $17, $18, $19
+     animation, proposed_actions, dropped_actions, persona_version_id, prompt_version,
+     model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
+     cost_usd, latency_ms, stop_reason, trace_id, created_at)
+  select c.couple_id, c.id, $2, 'pet', $3, $4, $5, $6, $7::jsonb, $8::jsonb, $9, $10,
+         $11, $12, $13, $14, $15, $16, $17, $18, $19, $20
   from app.conversations c
   where c.id = $1
 )
-update app.conversations set last_message_at = $19 where id = $1
+update app.conversations set last_message_at = $20 where id = $1
 """
 
 # Only a message that still waits and has no answer: one that landed while the claim
@@ -263,13 +275,23 @@ class PostgresChatRepository:
         persona_version: PersonaVersionId,
         *,
         at: datetime,
+        dropped: Sequence[DroppedProposal] = (),
     ) -> bool:
-        """Mark a pending message done and store the pet's answer to it; False, and
-        nothing stored, if it no longer waits."""
+        """Mark a pending message done and store the pet's answer to it, with the
+        proposals the engine dropped from it; False, and nothing stored, if it no
+        longer waits."""
         status = await self._connection.execute(_DONE, claim.message_id)
         if status == "UPDATE 0":
             return False
-        await self._answer(claim, user, reply.turn, persona_version, at=at, reply=reply)
+        await self._answer(
+            claim,
+            user,
+            reply.turn,
+            persona_version,
+            at=at,
+            reply=reply,
+            dropped=dropped,
+        )
         return True
 
     async def _answer(
@@ -281,6 +303,7 @@ class PostgresChatRepository:
         *,
         at: datetime,
         reply: VoiceReply | None = None,
+        dropped: Sequence[DroppedProposal] = (),
     ) -> None:
         usage = None if reply is None else reply.usage
         await self._connection.execute(
@@ -292,6 +315,7 @@ class PostgresChatRepository:
             turn.emotion.value,
             turn.animation.value,
             _actions_json(turn),
+            _dropped_json(dropped),
             persona_version,
             None if reply is None else reply.prompt_version,
             None if reply is None else reply.model,
@@ -345,12 +369,53 @@ class PostgresPersonaVersionRepository:
 
 
 def _actions_json(turn: Turn) -> str:
+    return json.dumps([_action_json(a) for a in turn.proposed_actions])
+
+
+def _dropped_json(dropped: Sequence[DroppedProposal]) -> str:
     return json.dumps(
         [
-            {"kind": a.kind.value, "item": None if a.item is None else a.item.value}
-            for a in turn.proposed_actions
+            {
+                **_action_json(d.proposal),
+                "reason": d.reason.value,
+                "rejection": None if d.rejection is None else d.rejection.value,
+            }
+            for d in dropped
         ]
     )
+
+
+def _action_json(action: ProposedAction) -> dict[str, str | None]:
+    return {
+        "kind": action.kind.value,
+        "item": None if action.item is None else action.item.value,
+    }
+
+
+def _buttons(raw: str) -> tuple[ProposedAction, ...]:
+    # The buttons stored with an answer. One that no longer reads (an item the
+    # catalogue lost, a kind the engine dropped) is not offered: a button must be ready
+    # for the care route.
+    stored: object = json.loads(raw)
+    if not isinstance(stored, list):
+        raise UnexpectedProposalsError
+    buttons: list[ProposedAction] = []
+    for entry in cast(list[object], stored):
+        if not isinstance(entry, dict):
+            raise UnexpectedProposalsError
+        fields = cast(dict[str, object], entry)
+        kind, item = fields.get("kind"), fields.get("item")
+        known = item_key(item) if isinstance(item, str) else None
+        if not isinstance(kind, str) or kind not in ActionKind:
+            continue
+        if item is not None and known is None:
+            continue
+        buttons.append(ProposedAction(ActionKind(kind), known))
+    return tuple(buttons)
+
+
+class UnexpectedProposalsError(TwochiError):
+    """Stored proposals that are not a list of objects: a schema drift."""
 
 
 def _to_claim(row: Row) -> StoredClaim:
@@ -361,7 +426,7 @@ def _to_claim(row: Row) -> StoredClaim:
             emotion=Emotion(text_at(row, "emotion")),
             animation=Animation(text_at(row, "animation")),
             text=reply_text,
-            # No proposal is kept until they become buttons (TWO-67).
+            proposed_actions=_buttons(text_at(row, "proposed_actions")),
         )
     return StoredClaim(
         message_id=int_at(row, "id"),

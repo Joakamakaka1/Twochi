@@ -13,7 +13,7 @@ import pytest
 from conftest import ADMIN_URL, API_URL, Couples, TestCouple
 
 from twochi_application.chat import TakeTurn, TurnResult, take_turn
-from twochi_application.jobs import TurnRecorded
+from twochi_application.jobs import Job, TurnRecorded
 from twochi_application.ports import JobQueueError, VoiceFailure
 from twochi_application.testing import FakeJobQueue, FakePetVoice, FixedClock
 from twochi_data.database import PostgresDatabase
@@ -75,7 +75,7 @@ class CommittedQueue(FakeJobQueue):
         self._admin = admin
         self.visible: list[int] = []
 
-    async def enqueue(self, job: TurnRecorded) -> None:
+    async def enqueue(self, job: Job) -> None:
         rows = await self._admin.fetch(
             "select count(*) as n from app.messages where conversation_id = $1",
             job.conversation_id,

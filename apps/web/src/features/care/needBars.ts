@@ -14,11 +14,16 @@ const ASKS_BELOW = 30;
 
 export const NEEDS: readonly Need[] = ["hunger", "energy", "hygiene", "fun", "affection"];
 
-/** The five needs as Casa shows them at `now`, interpolated from the last API read. */
+/**
+ * The five needs as Casa shows them at `now`, interpolated from the last API read. A need
+ * that is rising does not ask, whatever its value: asleep, that is the energy, and sleeping
+ * is what it needs.
+ */
 export function needBars(pet: Pet, now: Date): NeedBar[] {
   return NEEDS.map((need) => {
-    const value = needValueAt(pet.needs[need], now);
-    return { need, value, asks: value < ASKS_BELOW };
+    const reading = pet.needs[need];
+    const value = needValueAt(reading, now);
+    return { need, value, asks: value < ASKS_BELOW && reading.rate_per_hour <= 0 };
   });
 }
 

@@ -25,7 +25,7 @@
   display: flex;
   flex: 1;
   flex-direction: column;
-  gap: var(--space-3);
+  gap: var(--stack-gap);
 }
 
 /* Read by a screen reader, not seen: the shapes say it for everyone else. */
@@ -47,37 +47,42 @@
   }
 }
 
-/* The name above the chips: two rows of them, as the column's width always makes it. */
+/* The header: the name with the chips, then the streak, as PetHome draws them. */
 .skeletonStatus {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
 }
 
 .skeletonName {
   composes: block;
-  width: 45%;
-  height: calc(var(--text-xl) * var(--leading-tight));
+  width: 60%;
+  height: calc(var(--text-lg) * var(--leading-tight));
   border-radius: var(--radius-pill);
 }
 
 .skeletonChips {
   display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
+  gap: var(--space-1);
 }
 
 .skeletonChip {
   composes: block;
-  width: 30%;
-  height: calc(var(--text-sm) * var(--leading-body) + var(--space-2));
+  width: var(--text-2xl);
+  height: calc(var(--text-xs) * var(--leading-tight) + var(--space-2));
   border-radius: var(--radius-pill);
+}
+
+.skeletonChip:last-child {
+  width: var(--text-hero);
 }
 
 .skeletonBadge {
   composes: block;
-  width: 60%;
-  height: calc(var(--text-sm) * var(--leading-body) * 2 + var(--space-2));
+  grid-column: 1 / -1;
+  width: 70%;
+  height: calc(var(--text-sm) * var(--leading-tight) * 2 + var(--space-2));
   border-radius: var(--radius-pill);
 }
 
@@ -85,7 +90,7 @@
   display: grid;
   grid-template-columns: repeat(5, 1fr);
   gap: var(--space-1);
-  padding: var(--space-4) var(--space-2) var(--space-2);
+  padding: var(--space-3) var(--space-1) var(--space-1);
   border-radius: var(--radius-lg);
   background: var(--color-surface);
   box-shadow: var(--shadow-card);
@@ -100,43 +105,43 @@
 
 .skeletonRing {
   composes: block;
-  width: var(--tap-size);
-  height: var(--tap-size);
+  width: var(--ring-size);
+  height: var(--ring-size);
   border-radius: var(--radius-pill);
 }
 
 .skeletonNeedName {
   composes: block;
   width: 70%;
-  height: calc(var(--text-sm) * var(--leading-body));
+  height: calc(var(--text-xs) * var(--leading-tight));
   border-radius: var(--radius-pill);
 }
 
 .skeletonStage {
   composes: block;
   flex: 1;
-  min-height: 40dvh;
+  min-height: 24dvh;
   border-radius: var(--radius-lg);
 }
 
 .skeletonCare {
   display: flex;
-  gap: var(--space-3);
+  gap: var(--space-2);
 }
 
 .skeletonAction {
   composes: block;
   flex: 1;
-  min-height: var(--tap-size);
+  min-height: var(--care-size);
   margin-bottom: var(--press-depth);
   border-radius: var(--radius-pill);
 }
 
 .skeletonRooms {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: var(--space-2);
-  padding: var(--space-2);
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--space-1);
+  padding: var(--space-1);
   border-radius: var(--radius-lg);
   background: var(--color-surface);
   box-shadow: var(--shadow-card);
@@ -144,9 +149,7 @@
 
 .skeletonRoom {
   composes: block;
-  height: calc(
-    var(--text-xl) + var(--text-sm) * var(--leading-tight) + var(--space-1) + var(--space-4) + var(--border-width) * 2
-  );
+  height: calc(var(--room-icon) + var(--text-xs) * var(--leading-tight) + var(--space-2) + var(--border-width) * 2);
   margin-bottom: var(--press-depth);
   border-radius: var(--radius-md);
 }

@@ -3,7 +3,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
-import { ApiError, createApi, texts } from "../../shared";
+import { ApiError, createApi, NetworkError, texts } from "../../shared";
 import type { CareActionResult, Home, Pet } from "../../shared";
 import {
   careActionMutation,
@@ -171,6 +171,16 @@ describe("careFailureText", () => {
 
   it("says nothing when no tap failed", () => {
     expect(careFailureText(null)).toBeNull();
+  });
+
+  it("says there is no connection when the device is offline", () => {
+    expect(careFailureText(new NetworkError("offline"))).toBe(texts.errors.offline);
+  });
+
+  it("says the server may be down or slow when it cannot be reached or took too long", () => {
+    expect(careFailureText(new NetworkError("server"))).toBe(texts.errors.server);
+    expect(careFailureText(new NetworkError("server", true))).toBe(texts.errors.server);
+    expect(careFailureText(new ApiError(502))).toBe(texts.errors.server);
   });
 });
 

@@ -1898,7 +1898,7 @@
           "item_key"
         ],
         "title": "ProposedActionOut",
-        "description": "A button the caretaker may tap: the care action, ready for its route."
+        "description": "A button the caretaker may tap: the body of the care route without its key, which\nthe front gives each tap."
       },
       "ReactionOut": {
         "properties": {

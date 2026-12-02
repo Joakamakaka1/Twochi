@@ -85,9 +85,9 @@ describe("the bubble at rest", () => {
   });
 
   it("asks for the most urgent need under 30, before its mood", () => {
-    const state = stateOf({ mood: "sad", needs: { hunger: 25, energy: 15 } });
+    const state = stateOf({ mood: "sad", needs: { hunger: 25, hygiene: 15 } });
 
-    expect(chooseBubble(state, null, FIRST)).toBe(phrases.asks.energy[0]);
+    expect(chooseBubble(state, null, FIRST)).toBe(phrases.asks.hygiene[0]);
   });
 
   it("asks for nothing at 30 or more", () => {
