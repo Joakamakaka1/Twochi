@@ -394,3 +394,17 @@ async def test_a_refusal_is_given_up_at_once() -> None:
     assert failed is not None
     assert failed.reason is VoiceFailure.REFUSED
     assert len(api.bodies) == 1
+
+
+async def test_leaving_the_stream_half_way_ends_the_call_without_an_error() -> None:
+    hold = asyncio.Event()
+    api = FakeAnthropic(streamed(hold=hold, hold_before=3))
+    stream = voice_on(api).stream(request(), deadline=DEADLINE)
+
+    async for part in stream:
+        if isinstance(part, VoiceText):
+            break
+    # The use case stops at a topic it will not show: the call is over, quietly.
+    await stream.aclose()
+
+    assert len(api.bodies) == 1

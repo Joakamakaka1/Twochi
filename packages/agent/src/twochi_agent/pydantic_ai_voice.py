@@ -24,7 +24,7 @@ from contextlib import AsyncExitStack
 from datetime import datetime, timedelta
 from decimal import Decimal
 from time import perf_counter
-from typing import NoReturn
+from typing import NoReturn, cast
 
 import httpx2
 from anthropic import AsyncAnthropic
@@ -398,7 +398,7 @@ def partial_turn(raw: str) -> tuple[VoiceMood | None, str]:
         return None, ""
     if not isinstance(value, dict):
         return None, ""
-    fields = {str(k): v for k, v in value.items()}  # pyright: ignore[reportUnknownVariableType, reportUnknownArgumentType]
+    fields = {str(k): v for k, v in cast(dict[object, object], value).items()}
     text = fields.get("text")
     return _mood_of(fields), text if isinstance(text, str) else ""
 

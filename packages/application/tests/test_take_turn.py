@@ -10,7 +10,7 @@ reaches the voice only as a topic the pet avoids.
 import asyncio
 import json
 import logging
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterator
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from uuid import uuid4
@@ -37,6 +37,7 @@ from twochi_application.ports import (
     MessageRole,
     PetVoice,
     VoiceFailure,
+    VoicePart,
     VoiceReply,
     VoiceRequest,
     VoiceUsage,
@@ -661,6 +662,12 @@ class BrokenPetVoice:
     """A voice whose adapter has a bug: it raises what nobody expected."""
 
     async def reply(self, request: VoiceRequest, *, deadline: datetime) -> VoiceReply:
+        del request, deadline
+        raise RuntimeError("a bug in the adapter")
+
+    def stream(
+        self, request: VoiceRequest, *, deadline: datetime
+    ) -> AsyncGenerator[VoicePart]:
         del request, deadline
         raise RuntimeError("a bug in the adapter")
 

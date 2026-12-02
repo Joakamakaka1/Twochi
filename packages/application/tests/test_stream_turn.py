@@ -8,7 +8,7 @@ an avoided topic is never shown at all.
 """
 
 import asyncio
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterator
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
@@ -385,7 +385,7 @@ class BrokenStreamVoice:
 
     async def stream(
         self, request: VoiceRequest, *, deadline: datetime
-    ) -> AsyncIterator[VoicePart]:
+    ) -> AsyncGenerator[VoicePart]:
         del request, deadline
         yield VoiceMood(Emotion.HAPPY, Animation.HAPPY)
         raise RuntimeError("a bug in the adapter")
