@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 
 import type { CareAction, CareActionResult } from "../../shared";
-import { heard, sameOutcome, tickled } from "./bubble";
+import { givenCare, heard, sameOutcome, tickled } from "./bubble";
 import type { LastOutcome } from "./bubble";
 import { startRestRounds } from "./restRounds";
 
@@ -9,6 +9,8 @@ interface Said {
   last: LastOutcome | null;
   luck: number;
   round: number;
+  /** A care has been applied since Casa opened: the first visit's introduction is over. */
+  cared: boolean;
 }
 
 // What the bubble holds once `last` is the last outcome: a new outcome draws a new luck and
@@ -16,7 +18,7 @@ interface Said {
 // pettings spent, learned during a fit of tickles) leaves the words it was saying.
 function changed(before: Said, last: LastOutcome): Said {
   if (last === before.last) return before;
-  return sameOutcome(before.last, last) ? { ...before, last } : { last, luck: Math.random(), round: 0 };
+  return sameOutcome(before.last, last) ? { ...before, last } : { ...before, last, luck: Math.random(), round: 0 };
 }
 
 /**
@@ -30,11 +32,15 @@ export function usePetBubble() {
     last: null,
     luck: Math.random(),
     round: 0,
+    cared: false,
   }));
   // Stable, so Casa's care taps (and their lock) live as long as Casa. An answer that
   // adds nothing to a giggle in course leaves it on screen.
   const hear = useCallback((action: CareAction, result: CareActionResult) => {
-    setSaid((before) => changed(before, heard(before.last, action, result, Date.now())));
+    setSaid((before) => {
+      const next = changed(before, heard(before.last, action, result, Date.now()));
+      return { ...next, cared: givenCare(next.cared, result) };
+    });
   }, []);
   // A fit of tickles keeps its giggle (and its luck) while it goes on.
   const hearTickle = useCallback(() => {
@@ -49,5 +55,5 @@ export function usePetBubble() {
       }, Math.random),
     [said.luck],
   );
-  return { last: said.last, luck: said.luck, round: said.round, hear, hearTickle };
+  return { last: said.last, luck: said.luck, round: said.round, cared: said.cared, hear, hearTickle };
 }

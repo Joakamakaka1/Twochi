@@ -91,6 +91,46 @@ export const phrases = {
     play: ["¡Ya me lo he pasado genial! Luego más.", "¡Uf, por ahora ya he jugado de sobra!", "¡Ya me he divertido un montón!"],
     bathe: ["¡Si ya me he bañado!", "¡Ya huelo de maravilla! Luego más burbujas.", "¡Que ya me he bañado, de verdad!"],
   } satisfies Record<string, Phrases>,
+  // The same, when what it was given has a taste that is not neutral: it says what it thinks
+  // of it as well, so the taste is not found out in silence (the hated one, comically).
+  fullTaste: {
+    food: {
+      2: [
+        (item) => `¡${item}! ¡Me encanta! Pero ya no me cabe nada más.`,
+        (item) => `${item}, ¡qué ricura! Qué pena que mi tripa no dé más de sí.`,
+      ],
+      1: [
+        (item) => `${item}, ¡qué rico! Pero ya he comido de sobra.`,
+        (item) => `¡Ñam, ${item}! Luego más, que ahora no me cabe.`,
+      ],
+      [-1]: [
+        (item) => `${item}… no es lo mío. Y encima ya he comido de sobra.`,
+        (item) => `Mmm… ${item}. Ni con hambre, y encima no me cabe.`,
+      ],
+      [-2]: [
+        (item) => `¿${item}? ¡Puaj! Y encima ya he comido de sobra.`,
+        (item) => `¡Agh, ${item}! ¡Qué asco, y encima no me cabe nada!`,
+      ],
+    } satisfies Record<number, ItemPhrases>,
+    activity: {
+      2: [
+        (item) => `¡${item}! ¡Me encanta! Pero ya he jugado de sobra.`,
+        (item) => `¡${item}, qué ganas! Luego más, que ahora ya me he divertido un montón.`,
+      ],
+      1: [
+        (item) => `${item}, ¡qué bien! Pero ya he jugado de sobra.`,
+        (item) => `¡${item}! Luego más, que ya me he divertido un montón.`,
+      ],
+      [-1]: [
+        (item) => `${item}… no es lo mío. Y encima ya he jugado de sobra.`,
+        (item) => `Mmm… ${item}. Mejor luego, que ya he jugado un montón.`,
+      ],
+      [-2]: [
+        (item) => `¿${item}? ¡Puaj! Y encima ya he jugado de sobra.`,
+        (item) => `¡Agh, ${item}! ¡Qué rollo, y encima ya me he divertido de sobra!`,
+      ],
+    } satisfies Record<number, ItemPhrases>,
+  },
   // After an action applied without an item.
   applied: {
     feed: ["¡Ñam!", "¡Qué rico!"],
@@ -137,6 +177,17 @@ export const phrases = {
       "Zzz… a gusto… zzz…",
     ],
   } satisfies ByDayPart<Resting>,
+  // The couple's first visit, before any care: it presents the house in its own voice, what
+  // is done in each room, what «sin probar» is and what the streak is. It never says what it
+  // likes (ADR 0015).
+  intro: [
+    "¡Hola! Esta es mi casa. Fíjate en las habitaciones de abajo.",
+    "En la cocina me das de comer, y en el salón jugamos juntos.",
+    "En el baño me das un baño, y en el dormitorio me acuestas cuando tengo sueño.",
+    "Lo que pone «sin probar» aún no lo conozco: ¡dámelo y descubrimos qué tal me sienta!",
+    "Cuando me falte algo, te lo pediré aquí y se marcará su anillo.",
+    "Si tú y tu pareja me cuidáis cada día, ¡empezamos una racha de días seguidos!",
+  ],
   // Awake late at night with nothing urgent: it sometimes asks, softly, to go to bed.
   bedtime: [
     "Mmm… ya es tarde, ¿nos vamos a la cama?",

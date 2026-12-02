@@ -49,7 +49,10 @@ function stateOf(options: {
   };
 }
 
-function outcome(action: CareAction, result: Partial<CareActionResult>): LastOutcome {
+function outcome(
+  action: CareAction,
+  result: Partial<CareActionResult>,
+): Extract<LastOutcome, { result: CareActionResult }> {
   const applied: CareActionResult = {
     applied: true,
     rejection: null,
@@ -128,16 +131,16 @@ describe("the first visit", () => {
   const pet = { discovered: {} };
 
   it("is when nothing was given yet and the couple never had a streak", () => {
-    expect(isFirstVisit(pet, { current: 0, best: 0, today: "both_missing" })).toBe(true);
+    expect(isFirstVisit(pet, { best: 0 })).toBe(true);
   });
 
   it("is over once a taste is discovered", () => {
-    expect(isFirstVisit({ discovered: { pizza: 0 } }, { current: 0, best: 0, today: "both_missing" })).toBe(false);
+    expect(isFirstVisit({ discovered: { pizza: 0 } }, { best: 0 })).toBe(false);
   });
 
   it("is over once the couple has had a streak, current or record", () => {
-    expect(isFirstVisit(pet, { current: 0, best: 1, today: "both_missing" })).toBe(false);
-    expect(isFirstVisit(pet, { current: 2, best: 2, today: "counted" })).toBe(false);
+    expect(isFirstVisit(pet, { best: 1 })).toBe(false);
+    expect(isFirstVisit(pet, { best: 2 })).toBe(false);
   });
 
   it("introduces the house in the pet's voice while nothing is urgent, rotating its phrases", () => {
@@ -147,7 +150,7 @@ describe("the first visit", () => {
       for (let round = 0; round < 12; round += 1) said.add(chooseBubble({ ...state, round }, null, () => luck));
     }
 
-    expect([...said].every((phrase) => phrases.intro.includes(phrase))).toBe(true);
+    expect([...said].every((phrase) => (phrases.intro as readonly string[]).includes(phrase))).toBe(true);
     expect(said.size).toBe(phrases.intro.length);
     expect(phrases.intro.length).toBeGreaterThanOrEqual(4);
     expect(phrases.intro.length).toBeLessThanOrEqual(6);
@@ -193,19 +196,19 @@ describe("the first visit", () => {
 
 describe("the first care ends the introduction", () => {
   it("remembers a care the engine applied", () => {
-    expect(givenCare(false, outcome("pet", {}).result as CareActionResult)).toBe(true);
+    expect(givenCare(false, outcome("pet", {}).result)).toBe(true);
   });
 
   it("does not take a refusal for a care", () => {
-    const refused = outcome("feed", { applied: false, rejection: "asleep" }).result as CareActionResult;
+    const refused = outcome("feed", { applied: false, rejection: "asleep" });
 
-    expect(givenCare(false, refused)).toBe(false);
+    expect(givenCare(false, refused.result)).toBe(false);
   });
 
   it("never forgets one", () => {
-    const refused = outcome("feed", { applied: false, rejection: "asleep" }).result as CareActionResult;
+    const refused = outcome("feed", { applied: false, rejection: "asleep" });
 
-    expect(givenCare(true, refused)).toBe(true);
+    expect(givenCare(true, refused.result)).toBe(true);
   });
 });
 

@@ -225,11 +225,11 @@ describe("the bubble after a care action", () => {
     const state = stateOf({});
     const fed = outcome("feed", {
       deltas: { hunger: 0, affection: 10 },
-      reaction: { item_key: "tortilla", affinity: 2 },
+      reaction: { item_key: "tortilla", affinity: 0 },
     });
     const played = outcome("play", {
       deltas: { fun: 0, energy: -8 },
-      reaction: { item_key: "dance", affinity: 2 },
+      reaction: { item_key: "dance", affinity: 0 },
     });
     const bathed = outcome("bathe", { deltas: { hygiene: 0 } });
 
@@ -241,7 +241,7 @@ describe("the bubble after a care action", () => {
   it("is full when the need rose by less than half a point: needs drift down, so «full» is never exactly 100", () => {
     const state = stateOf({});
     const rose = (hunger: number) =>
-      outcome("feed", { deltas: { hunger }, reaction: { item_key: "tortilla", affinity: 2 } });
+      outcome("feed", { deltas: { hunger }, reaction: { item_key: "tortilla", affinity: 0 } });
 
     expect(chooseBubble(state, rose(0.016_554), FIRST)).toBe(phrases.full.feed[0]);
     expect(chooseBubble(state, rose(0.49), FIRST)).toBe(phrases.full.feed[0]);

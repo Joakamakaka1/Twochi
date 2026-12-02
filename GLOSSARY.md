@@ -110,7 +110,13 @@ Lo que hace la mascota con una comida o una actividad que odia (afinidad −2): 
 _Evitar_: rechazo cómico
 
 **Petición** (`asks`):
-Cuando una necesidad baja de 30, la mascota la pide en Casa. Ocurre dentro de la app; no es un aviso. Si pide varias, la **más urgente** (`mostUrgent`) es la más baja, y a igualdad la primera en el orden de las necesidades; Casa la destaca.
+Cuando una necesidad baja de 30, la mascota la pide en Casa. Ocurre dentro de la app; no es un aviso. Si pide varias, la **más urgente** (`mostUrgent`) es la más baja, y a igualdad la primera en el orden de las necesidades; Casa la destaca. Una necesidad que sube no pide, sea cual sea su valor: dormida, la energía sube y no pide. Antes que la cama (la energía) piden la comida, el baño y los mimos, el que más falte primero.
+
+**Petición suave** (`soft`):
+Lo que dice la mascota, a ratos, cuando no está feliz y ninguna necesidad pide: la más baja por debajo de 60. Solo la dice el bocadillo; no marca el anillo (la petición lo marca desde 30).
+
+**Algo que le encante** (`loved`):
+Lo que pide la mascota cuando solo le falta cariño y ya ha gastado las caricias de la hora: algo que le guste mucho, sin decir qué (el gusto se descubre cuidando, [ADR 0015](docs/adr/0015-tastes-hidden-by-the-api-not-by-rls.md)).
 
 **Evento** (`PetEvent`):
 El registro inmutable de algo que ocurrió a una mascota, del que salen el diario, las rachas y el álbum.
