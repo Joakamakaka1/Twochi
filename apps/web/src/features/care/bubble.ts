@@ -121,9 +121,9 @@ export function seeingStreak(
 }
 
 /**
- * `told` once `outcome` has come: a saying still to be said, or being said, waits for the
- * words of that care and then has its 4 seconds whole (and gives them up to the care while
- * it waits: `readAt` moves to the care). One that was said already is not said again.
+ * `told` once `outcome` (a care's, or tickles) has come: a saying still to be said, or being
+ * said, waits for its words and then has its 4 seconds whole (and gives the bubble up to it
+ * meanwhile: `readAt` moves to the outcome). One whose time is over is not said again.
  */
 export function waitingFor(told: StreakTold, outcome: LastOutcome): StreakTold {
   const { saying } = told;
@@ -143,20 +143,23 @@ export function sayingDue(saying: StreakSaying, now: number, asleep: boolean): b
   return !asleep && now >= saying.at && now < saying.at + BUBBLE_MS;
 }
 
-/**
- * Whether the pet holds the bubble with the streak's `saying` at `now`, given the care in
- * course (`currentOutcome`): when it is due, and it gives way to a care that came after it
- * was read. It is the moment a saying counts as said, so one that is never shown (asleep, a
- * care in the way, or left before it began) is said another time.
- */
-export function sayingShown(saying: StreakSaying, outcome: LastOutcome | null, now: number, asleep: boolean): boolean {
-  return sayingDue(saying, now, asleep) && (outcome === null || saying.readAt >= outcome.at);
-}
-
-// The streak's saying while the pet holds the bubble with it.
+// The streak's saying while the pet holds the bubble with it: when it is due, and it gives
+// way to a care that came after it was read.
 function currentSaying(state: BubbleState, outcome: LastOutcome | null): StreakSaying | null {
   const { saying, now } = state;
-  return saying !== undefined && sayingShown(saying, outcome, now, state.pet.asleep) ? saying : null;
+  if (saying === undefined || !sayingDue(saying, now, state.pet.asleep)) return null;
+  return outcome === null || saying.readAt >= outcome.at ? saying : null;
+}
+
+/**
+ * The streak's saying that the bubble is showing at `state.now`, as `chooseBubble` decides
+ * it, or null. It is the moment a saying counts as said, so one that never reaches the
+ * bubble (the pet asleep, a failed care's error in the way, a care that came after it, or
+ * left before it began) is said another time.
+ */
+export function streakShown(state: BubbleState, last: LastOutcome | null): StreakSaying | null {
+  if (state.careFailed && !state.pet.asleep) return null;
+  return currentSaying(state, currentOutcome(last, state.now));
 }
 
 /**
