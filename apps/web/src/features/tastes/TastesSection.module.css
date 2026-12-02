@@ -127,8 +127,11 @@
   align-self: flex-start;
 }
 
-/* What the last rating saved: soft, and with no room of its own while it says nothing. */
+/* What the last rating saved: it follows the scroll, under the header, and has no room of
+   its own while it says nothing. */
 .status {
+  position: sticky;
+  top: calc(var(--space-7) + var(--space-2));
   margin: 0;
   border-radius: var(--radius-md);
   background: var(--color-highlight);
@@ -136,5 +139,6 @@
 }
 
 .status:not(:empty) {
+  box-shadow: var(--shadow-card);
   padding: var(--space-3) var(--space-4);
 }

@@ -187,8 +187,11 @@
   padding-left: var(--space-5);
 }
 
-/* What the last write saved: soft, and with no room of its own while it says nothing. */
+/* What the last write saved: it follows the scroll, under the header, so it is seen where
+   the person is, and has no room of its own while it says nothing. */
 .status {
+  position: sticky;
+  top: calc(var(--space-7) + var(--space-2));
   margin: 0;
   border-radius: var(--radius-md);
   background: var(--color-highlight);
@@ -196,6 +199,7 @@
 }
 
 .status:not(:empty) {
+  box-shadow: var(--shadow-card);
   padding: var(--space-3) var(--space-4);
 }
 
