@@ -1,6 +1,6 @@
 """Ports: what the use cases need across a network, money or chance boundary."""
 
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import AsyncGenerator, Collection, Mapping, Sequence
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -388,12 +388,44 @@ class VoiceReply:
     trace_id: str | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class VoiceMood:
+    """The pet's emotion and clip, known before its text: it reacts before it speaks."""
+
+    emotion: Emotion
+    animation: Animation
+
+
+@dataclass(frozen=True, slots=True)
+class VoiceText:
+    """The pet's text as written so far: everything, not what is new."""
+
+    text: str
+
+
+# What a voice gives by parts: the mood, the text growing, and last, the whole turn.
+type VoicePart = VoiceMood | VoiceText | VoiceReply
+
+
 class PetVoice(Protocol):
     """Generates the pet's turn: across the network, it costs money and it varies."""
 
     async def reply(self, request: VoiceRequest, *, deadline: datetime) -> VoiceReply:
         """The pet's turn before `deadline`, in two calls at most; PetVoiceError if
         none came."""
+        ...
+
+    def stream(
+        self, request: VoiceRequest, *, deadline: datetime
+    ) -> AsyncGenerator[VoicePart]:
+        """The same turn by parts, as it is written: its mood, its text growing and,
+        last, the whole turn (`VoiceReply`). Nothing it gives is final until then.
+
+        PetVoiceError if the turn does not come out, even after parts were given: what
+        was given is then the use case's to replace. The second call of the turn is
+        only made while nothing of the text was given. The caller closes the generator
+        (`aclosing`): the call to the model ends with it.
+        """
         ...
 
 

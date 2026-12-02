@@ -138,6 +138,37 @@ def turn_faults(
     return tuple(found)
 
 
+def shown_text(partial: str) -> str:
+    """The part of a half-written text that may reach the caretaker: whole words only.
+
+    The last word may still grow (the topic it is the start of included), so it waits
+    for what follows it. What is shown only grows as the text does.
+    """
+    last = max((i for i, c in enumerate(partial) if c.isspace()), default=0)
+    return partial[:last].rstrip()
+
+
+def partial_faults(
+    text: str,
+    *,
+    avoided: Sequence[str],
+    heard: Sequence[str],
+    samples: Sequence[str] = (),
+    phrases: Sequence[str] = (),
+) -> tuple[TurnFault, ...]:
+    """The faults of a half-written text, which is checked before it is shown: what the
+    caretaker must never read, an avoided topic or a style sample said whole (ADR 0022),
+    cannot wait for the end of the answer. A text not written yet is no fault."""
+    faults = turn_faults(
+        Turn(Emotion.CALM, Animation.IDLE, text),
+        avoided=avoided,
+        heard=heard,
+        samples=samples,
+        phrases=phrases,
+    )
+    return tuple(fault for fault in faults if fault is not TurnFault.EMPTY)
+
+
 def turn_over_budget(latency_ms: int, cost_usd: Decimal) -> bool:
     """Whether a kept turn took longer or cost more than it should (criterion 6)."""
     return latency_ms > TURN_LATENCY_BUDGET_MS or cost_usd > TURN_COST_BUDGET_USD

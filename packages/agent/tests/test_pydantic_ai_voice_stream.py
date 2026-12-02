@@ -9,34 +9,107 @@ what Anthropic receives.
 import asyncio
 import json
 from collections.abc import AsyncIterator
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from itertools import pairwise
 from typing import Any
+from uuid import UUID
 
 import httpx2
 import pytest
-from test_pydantic_ai_voice import (
-    DEADLINE,
-    GOOD,
-    PROMPT_VERSION,
-    FakeAnthropic,
-    error,
-    request,
-    voice_on,
-)
 
-from twochi_agent.pydantic_ai_voice import PydanticAiPetVoice, partial_turn
+from twochi_agent.pydantic_ai_voice import (
+    PROMPT_VERSION,
+    PydanticAiPetVoice,
+    partial_turn,
+)
 from twochi_application.ports import (
+    ChatSetting,
+    HistoryLine,
+    MessageRole,
     PetVoiceError,
     VoiceFailure,
     VoiceMood,
     VoicePart,
     VoiceReply,
+    VoiceRequest,
     VoiceText,
 )
+from twochi_application.testing import FixedClock
+from twochi_domain.ids import CoupleId, PetId, UserId
+from twochi_domain.needs import Need, NeedState
+from twochi_domain.persona import render_persona
+from twochi_domain.pet import Pet, read_pet
 from twochi_domain.turn import Animation, Emotion
 
 pytestmark = pytest.mark.anyio
+
+T0 = datetime(2026, 11, 29, 20, 30, tzinfo=UTC)
+DEADLINE = T0 + timedelta(seconds=25)
+ALICE = UserId(UUID(int=3))
+BRUNO = UserId(UUID(int=4))
+PET = Pet(
+    id=PetId(UUID(int=1)),
+    couple_id=CoupleId(UUID(int=2)),
+    represents_user_id=ALICE,
+    caretaker_user_id=BRUNO,
+    name="Ali",
+    model_key="placeholder",
+    needs={need: NeedState(value=80.0, updated_at=T0) for need in Need},
+    asleep=False,
+    sick_since=None,
+)
+GOOD = {
+    "emotion": "happy",
+    "animation": "happy",
+    "text": "¡Hola! ¿Me haces una tortilla?",
+    "proposed_actions": [{"kind": "ask_food", "item": "tortilla"}],
+}
+
+
+def request(message: str = "¿Qué tal el día?") -> VoiceRequest:
+    return VoiceRequest(
+        pet=read_pet(PET, now=T0),
+        persona=render_persona((), {}),
+        history=(
+            HistoryLine(MessageRole.USER, "Hola"),
+            HistoryLine(MessageRole.PET, "¡Hola, Bruno!"),
+        ),
+        message=message,
+        now=T0,
+        setting=ChatSetting("Europe/Madrid", "Alice", "Bruno"),
+    )
+
+
+def error(status: int, kind: str) -> httpx2.Response:
+    return httpx2.Response(
+        status, json={"type": "error", "error": {"type": kind, "message": "nope"}}
+    )
+
+
+class FakeAnthropic:
+    """Answers each request with the next reply in line, the last one again when the
+    line runs out, and keeps every request body it got."""
+
+    def __init__(self, *replies: httpx2.Response) -> None:
+        self.replies = list(replies)
+        self.bodies: list[dict[str, Any]] = []
+
+    async def handle(self, request: httpx2.Request) -> httpx2.Response:
+        self.bodies.append(json.loads(request.content))
+        return self.replies.pop(0) if len(self.replies) > 1 else self.replies[0]
+
+
+def voice_on(
+    api: FakeAnthropic, *, call_timeout: timedelta = timedelta(seconds=12)
+) -> PydanticAiPetVoice:
+    client = httpx2.AsyncClient(transport=httpx2.MockTransport(api.handle))
+    return PydanticAiPetVoice(
+        "test-key",
+        clock=FixedClock(T0),
+        call_timeout=call_timeout,
+        http_client=client,
+    )
+
 
 WHOLE = json.dumps(GOOD, ensure_ascii=False)
 # The answer in pieces, cut where a model might: inside a value, inside the text.
@@ -65,6 +138,7 @@ def streamed(
     hold: asyncio.Event | None = None,
     hold_before: int = 2,
     fail_with: str | None = None,
+    pause: float = 0,
 ) -> httpx2.Response:
     """An Anthropic streamed answer. With `hold`, it waits before piece `hold_before`
     until the event is set; with `stop` None the stream just ends, as a cut connection
@@ -106,6 +180,8 @@ def streamed(
                     "delta": {"type": "text_delta", "text": piece},
                 },
             )
+        # What came is read before the end does: a stream is not read all at once.
+        await asyncio.sleep(pause)
         if fail_with is not None:
             yield frame(
                 "error",
@@ -268,7 +344,9 @@ async def test_a_busy_api_is_tried_again_while_nothing_was_shown() -> None:
 
 
 async def test_an_error_in_the_middle_of_the_stream_is_a_failure_not_a_retry() -> None:
-    api = FakeAnthropic(streamed(PIECES[:3], fail_with="overloaded_error"), streamed())
+    api = FakeAnthropic(
+        streamed(PIECES[:3], fail_with="overloaded_error", pause=0.2), streamed()
+    )
 
     parts, failed = await parts_of(voice_on(api))
 
@@ -279,7 +357,7 @@ async def test_an_error_in_the_middle_of_the_stream_is_a_failure_not_a_retry() -
 
 
 async def test_a_connection_cut_in_the_middle_is_the_voices_failure() -> None:
-    api = FakeAnthropic(streamed(PIECES[:3], stop=None), streamed())
+    api = FakeAnthropic(streamed(PIECES[:3], stop=None, pause=0.2), streamed())
 
     parts, failed = await parts_of(voice_on(api))
 

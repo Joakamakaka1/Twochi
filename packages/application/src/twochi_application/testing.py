@@ -7,7 +7,7 @@ import asyncio
 import hashlib
 import math
 import re
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from decimal import Decimal
@@ -26,8 +26,11 @@ from twochi_application.ports import (
     SummaryReply,
     SummaryRequest,
     VoiceFailure,
+    VoiceMood,
+    VoicePart,
     VoiceReply,
     VoiceRequest,
+    VoiceText,
     VoiceUsage,
 )
 from twochi_domain.memory import (
@@ -54,7 +57,11 @@ class FixedClock:
 class FakePetVoice:
     """A voice that answers a fixed turn, or fails with `error`, and keeps every request
     it heard. With a `gate`, it waits inside the call until `release()`: the test sees
-    it in flight through `entered`."""
+    it in flight through `entered`.
+
+    By parts, it gives the mood, then the text `chunk_words` words at a time, and last
+    the whole turn. With `break_after`, it fails with `break_with` once it has given
+    that many parts of the text."""
 
     turn: Turn
     error: VoiceFailure | None = None
@@ -63,6 +70,9 @@ class FakePetVoice:
     prompt_version: str = "fake"
     latency_ms: int = 0
     stop_reason: str | None = None
+    chunk_words: int = 2
+    break_after: int | None = None
+    break_with: VoiceFailure = VoiceFailure.FAILED
     gate: asyncio.Event | None = None
     requests: list[VoiceRequest] = field(default_factory=list[VoiceRequest])
     deadlines: list[datetime] = field(default_factory=list[datetime])
@@ -77,6 +87,35 @@ class FakePetVoice:
             await self.gate.wait()
         if self.error is not None:
             raise PetVoiceError(self.error)
+        return self._reply()
+
+    async def stream(
+        self, request: VoiceRequest, *, deadline: datetime
+    ) -> AsyncGenerator[VoicePart]:
+        """The mood, the text growing and the whole turn; PetVoiceError if set to fail,
+        at once or after `break_after` parts of the text."""
+        self.requests.append(request)
+        self.deadlines.append(deadline)
+        self.entered.set()
+        if self.gate is not None:
+            await self.gate.wait()
+        if self.error is not None:
+            raise PetVoiceError(self.error)
+        yield VoiceMood(self.turn.emotion, self.turn.animation)
+        words = self.turn.text.split(" ")
+        texts = [
+            " ".join(words[:end])
+            for end in range(self.chunk_words, len(words), self.chunk_words)
+        ]
+        for number, text in enumerate([*texts, self.turn.text]):
+            if number == self.break_after:
+                raise PetVoiceError(self.break_with)
+            yield VoiceText(text)
+        if self.break_after is not None:
+            raise PetVoiceError(self.break_with)
+        yield self._reply()
+
+    def _reply(self) -> VoiceReply:
         return VoiceReply(
             turn=self.turn,
             model=self.model,

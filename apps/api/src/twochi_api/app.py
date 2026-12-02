@@ -3,7 +3,8 @@
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import Depends, FastAPI, Header, Path, Query, Response
+from fastapi import Depends, FastAPI, Header, Path, Query, Request, Response
+from fastapi.sse import EventSourceResponse
 from pydantic import BaseModel, Field
 
 from twochi_api import problems
@@ -41,6 +42,7 @@ from twochi_api.persona import (
     trait_out,
 )
 from twochi_api.problems import documented_problem
+from twochi_api.sse import serve_events
 from twochi_api.tastes import (
     TasteIn,
     TasteOut,
@@ -51,7 +53,7 @@ from twochi_api.tastes import (
 )
 from twochi_application.actors import UserActor
 from twochi_application.care import apply_care_action
-from twochi_application.chat import take_turn
+from twochi_application.chat import stream_turn, take_turn
 from twochi_application.history import (
     get_message,
     give_feedback,
@@ -73,6 +75,10 @@ from twochi_application.ports import Clock, Database, JobQueue, PetVoice
 from twochi_application.tastes import get_my_tastes, rate_taste
 from twochi_domain.catalog import ActivityKey, FoodKey
 from twochi_domain.ids import PetId, StyleSampleId, TraitId, UserId
+
+# How often a turn that is streaming says it is still there while the pet thinks: well
+# under what a proxy or a gateway waits before it takes a connection for dead.
+STREAM_HEARTBEAT_SECONDS = 10.0
 
 
 class NoJobQueue:
@@ -103,11 +109,13 @@ def create_app(
     clock: Clock,
     voice: PetVoice | None = None,
     queue: JobQueue | None = None,
+    stream_heartbeat: float = STREAM_HEARTBEAT_SECONDS,
 ) -> FastAPI:
     """Build the API around a configured token verifier and the adapters it needs.
 
     Without a voice, the chat answers 503 and every other route still works. Without a
     queue, the slow work a turn leaves behind is dropped: no worker is wired yet.
+    `stream_heartbeat` is the seconds between the heartbeats of a streamed turn.
     """
     jobs: JobQueue = queue if queue is not None else NoJobQueue()
     app = FastAPI(
@@ -243,17 +251,42 @@ def create_app(
         await delete_style_sample(command, db=db, clock=clock)
         return Response(status_code=204)
 
-    # One turn of the chat, in JSON (the SSE comes with TWO-71). A retry with the key
-    # gets the stored turn, or a 409 while the first is still in flight.
-    @app.post("/api/pets/{pet_id}/turns")
+    # One turn of the chat: in JSON, or by events when the caller accepts
+    # `text/event-stream` (TWO-71). A retry with the key gets the stored turn, or a 409
+    # while the first is still in flight; what refuses the message is a problem in both,
+    # as it is raised before the first event.
+    @app.post(
+        "/api/pets/{pet_id}/turns",
+        response_model=TurnOut,
+        responses={
+            200: {
+                "description": "The turn in JSON, or with `Accept: text/event-stream` "
+                "a stream of events: `estado` (emotion and clip, before the text), "
+                "`texto` (the text so far, whole words), then `fin` (the turn, with "
+                "its buttons) or `reemplazo` (the fixed phrase in place of what was "
+                "shown). Both carry the JSON turn. Comments are the open connection "
+                "and a heartbeat every 10 s.",
+                "content": {"text/event-stream": {"schema": {"type": "string"}}},
+            }
+        },
+    )
     async def turn(  # pyright: ignore[reportUnusedFunction]
         pet_id: UUID,
         body: TurnIn,
         who: Annotated[Principal, Depends(principal)],
-    ) -> TurnOut:
+        request: Request,
+    ) -> Response | TurnOut:
         if voice is None:
             raise ChatUnavailableError
         command = turn_command(_actor(who), pet_id, body)
+        if accepts_stream(request):
+            events = await stream_turn(
+                command, db=db, voice=voice, queue=jobs, clock=clock
+            )
+            return EventSourceResponse(
+                serve_events(events, heartbeat=stream_heartbeat),
+                headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+            )
         return turn_out(
             await take_turn(command, db=db, voice=voice, queue=jobs, clock=clock)
         )
@@ -312,6 +345,15 @@ def create_app(
         )
 
     return app
+
+
+def accepts_stream(request: Request) -> bool:
+    """Whether the caller asked for the turn as a stream of events."""
+    accepted = request.headers.get("accept", "")
+    return any(
+        kind.split(";")[0].strip().lower() == "text/event-stream"
+        for kind in accepted.split(",")
+    )
 
 
 def _actor(who: Principal) -> UserActor:

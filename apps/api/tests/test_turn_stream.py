@@ -8,21 +8,17 @@ pet is still answering, and a client that goes away half-way.
 
 import asyncio
 import json
+import uuid
 from collections.abc import AsyncIterator, Callable, MutableMapping
+from datetime import UTC, datetime, timedelta
 from itertools import pairwise
 from typing import Any
 
+import jwt
 import pytest
-from conftest import API_URL, Couples
-from test_app import (
-    AUDIENCE,
-    HELLO,
-    ISSUER,
-    NOW,
-    public_jwk,
-    say,
-    token_of,
-)
+from conftest import API_URL, Couples, TestCouple
+from cryptography.hazmat.primitives.asymmetric import ec
+from jwt.algorithms import ECAlgorithm
 
 from twochi_agent.dev_voice import DevPetVoice
 from twochi_api.app import create_app
@@ -30,10 +26,43 @@ from twochi_api.auth import TokenVerifier
 from twochi_application.ports import PetVoice
 from twochi_application.testing import FakePetVoice, FixedClock
 from twochi_data.database import PostgresDatabase
+from twochi_domain.turn import Animation, Emotion, Turn
 
 pytestmark = pytest.mark.anyio
 
 type Message = MutableMapping[str, Any]
+
+ISSUER = "https://example-project.supabase.co/auth/v1"
+AUDIENCE = "authenticated"
+KID = "test-key"
+SIGNING_KEY = ec.generate_private_key(ec.SECP256R1())
+NOW = datetime(2026, 11, 22, 12, 0, tzinfo=UTC)
+HELLO = Turn(Emotion.HAPPY, Animation.HAPPY, "¡Hola! ¿Me has traído tortilla?")
+
+
+def public_jwk() -> jwt.PyJWK:
+    jwk = json.loads(ECAlgorithm.to_jwk(SIGNING_KEY.public_key()))
+    jwk.update(kid=KID, alg="ES256", use="sig")
+    return jwt.PyJWK(jwk)
+
+
+def token_of(couple: TestCouple, user: uuid.UUID) -> str:
+    now = datetime.now(UTC)
+    claims: dict[str, Any] = {
+        "sub": str(user),
+        "couple_id": str(couple.id),
+        "iss": ISSUER,
+        "aud": AUDIENCE,
+        "iat": now,
+        "exp": now + timedelta(minutes=5),
+        "aal": "aal2",
+        "role": "authenticated",
+    }
+    return jwt.encode(claims, SIGNING_KEY, algorithm="ES256", headers={"kid": KID})
+
+
+def say(key: str = "m-1") -> dict[str, str]:
+    return {"client_message_id": key, "text": "Hola, ¿qué tal?"}
 
 
 class Call:
@@ -118,7 +147,7 @@ def app_for(voice: PetVoice | None, *, heartbeat: float = 10.0) -> Any:
 
 
 def talk(app: Any, auth: str, pet_id: object, key: str = "m-1", **kw: str) -> Call:
-    body = json.dumps(say(key=key)).encode()
+    body = json.dumps(say(key)).encode()
     return Call(app, scope_of(f"/api/pets/{pet_id}/turns", auth, **kw), body)
 
 
