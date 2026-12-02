@@ -37,7 +37,11 @@ AUDIENCE = "authenticated"
 KID = "test-key"
 SIGNING_KEY = ec.generate_private_key(ec.SECP256R1())
 NOW = datetime(2026, 11, 22, 12, 0, tzinfo=UTC)
-HELLO = Turn(Emotion.HAPPY, Animation.HAPPY, "¡Hola! ¿Me has traído tortilla?")
+HELLO = Turn(
+    Emotion.HAPPY,
+    Animation.HAPPY,
+    "¡Hola! ¿Me has traído tortilla? Llevo todo el día esperándote con mucha hambre",
+)
 
 
 def public_jwk() -> jwt.PyJWK:
@@ -249,7 +253,7 @@ async def test_a_failure_half_way_is_a_replacement_event_not_a_server_error(
     couples: Couples,
 ) -> None:
     couple = await couples.create()
-    app = app_for(FakePetVoice(HELLO, break_after=1))
+    app = app_for(FakePetVoice(HELLO, break_after=4))
     call = talk(app, token_of(couple, couple.bruno), couple.pet_of_alice.id)
 
     start = await call.start()
@@ -261,6 +265,18 @@ async def test_a_failure_half_way_is_a_replacement_event_not_a_server_error(
     assert replaced["fallback"] is True
     assert replaced["proposed_actions"] == []
     assert replaced["text"] not in HELLO.text
+    # Not kept as good: the message it answers is a failed one, and the pet's own is
+    # the fixed phrase, not what was half said.
+    kept = await couples.admin.fetch(
+        "select role, status, content from app.messages where couple_id = $1 "
+        "order by id",
+        couple.id,
+    )
+    assert [(row["role"], row["status"]) for row in kept] == [
+        ("user", "failed"),
+        ("pet", None),
+    ]
+    assert kept[-1]["content"] == replaced["text"]
 
 
 async def test_a_turn_that_was_left_by_its_client_is_still_kept(

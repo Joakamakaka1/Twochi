@@ -224,7 +224,7 @@ async function withDeadline<T>(timeoutMs: number, run: (signal: AbortSignal) => 
 
 /** What a caller of `sendTurn` may listen to or tune; its defaults are the app's. */
 export interface TurnListen {
-  /** Each event of the pet's turn as it arrives: its mood, its text, and how it ends. */
+  /** Each event of the pet's turn as it arrives: its emotion and clip, its text, and how it ends. */
   onEvent?: (event: TurnEvent) => void;
   /** How long the stream may stay silent before it is taken as cut. */
   idleMs?: number;
@@ -372,7 +372,7 @@ export function turnMutation(
   // Each event of the turn as it arrives, and null when an attempt starts: nothing is shown yet.
   onStream: (event: TurnEvent | null) => void = () => undefined,
 ) {
-  // The clip already played for this attempt's turn: the pet reacts with its mood, before its
+  // The clip already played for this attempt's turn: the pet reacts with its emotion and clip, before its
   // sentence is over, and the turn that ends it does not play the same clip again.
   let played: Animation | null = null;
   return mutationOptions({
@@ -389,7 +389,7 @@ export function turnMutation(
           onStream(event);
           if (event.kind === "state") {
             played = event.animation;
-            onTurn(moodTurn(event));
+            onTurn(stateTurn(event));
           } else if (event.kind === "replace") {
             played = event.turn.animation;
             onTurn(event.turn);
@@ -410,8 +410,8 @@ export function turnMutation(
   });
 }
 
-// The turn the pet plays before its sentence is over: only its mood counts to Casa's scene.
-function moodTurn(event: Extract<TurnEvent, { kind: "state" }>): Turn {
+// The turn the pet plays before its sentence is over: only its emotion and clip counts to Casa's scene.
+function stateTurn(event: Extract<TurnEvent, { kind: "state" }>): Turn {
   return {
     emotion: event.emotion,
     animation: event.animation,

@@ -54,10 +54,10 @@ from twochi_application.ports import (
     MessageRole,
     PetVoiceError,
     VoiceFailure,
-    VoiceMood,
     VoicePart,
     VoiceReply,
     VoiceRequest,
+    VoiceState,
     VoiceText,
     VoiceUsage,
 )
@@ -297,7 +297,7 @@ class PydanticAiPetVoice:
             prompt = build_prompt(request, retry=retry_note)
             limit = loop.time() + min(left, self._call_timeout).total_seconds()
             given = ""
-            mood: VoiceMood | None = None
+            mood: VoiceState | None = None
             try:
                 async with AsyncExitStack() as stack:
                     async with asyncio.timeout_at(limit):
@@ -384,7 +384,7 @@ async def _refused(run: StreamedRunResult[None, TurnOut]) -> NoReturn:
     raise PetVoiceError(VoiceFailure.REFUSED)
 
 
-def partial_turn(raw: str) -> tuple[VoiceMood | None, str]:
+def partial_turn(raw: str) -> tuple[VoiceState | None, str]:
     """The pet's mood and text as far as the answer has been written, from its raw JSON.
 
     The mood is known once both of its values are whole: the emotions and the clips are
@@ -403,12 +403,12 @@ def partial_turn(raw: str) -> tuple[VoiceMood | None, str]:
     return _mood_of(fields), text if isinstance(text, str) else ""
 
 
-def _mood_of(fields: dict[str, object]) -> VoiceMood | None:
+def _mood_of(fields: dict[str, object]) -> VoiceState | None:
     emotion, animation = fields.get("emotion"), fields.get("animation")
     if not (isinstance(emotion, str) and isinstance(animation, str)):
         return None
     try:
-        return VoiceMood(Emotion(emotion.lower()), Animation(animation.lower()))
+        return VoiceState(Emotion(emotion.lower()), Animation(animation.lower()))
     except ValueError:
         return None
 

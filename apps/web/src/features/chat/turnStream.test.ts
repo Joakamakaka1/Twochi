@@ -55,7 +55,7 @@ const play = (...events: TurnEvent[]) => events.reduce(reduceMessage, thinking);
 
 describe("the message while it is being written", () => {
   it("starts thinking, with nothing to show", () => {
-    expect(thinking).toEqual({ phase: "thinking", mood: null, text: "", turn: null, replaced: false });
+    expect(thinking).toEqual({ phase: "thinking", state: null, text: "", turn: null, replaced: false });
   });
 
   it("takes the mood first, then the text as it grows", () => {
@@ -63,13 +63,13 @@ describe("the message while it is being written", () => {
     const speaking = reduceMessage(moody, { kind: "text", text: "¡Hola!" });
     const more = reduceMessage(speaking, { kind: "text", text: "¡Hola! ¿Me has" });
 
-    expect(moody).toMatchObject({ phase: "speaking", mood: { emotion: "happy", animation: "happy" }, text: "" });
+    expect(moody).toMatchObject({ phase: "speaking", state: { emotion: "happy", animation: "happy" }, text: "" });
     expect(speaking.text).toBe("¡Hola!");
     expect(more).toMatchObject({ phase: "speaking", text: "¡Hola! ¿Me has", turn: null });
   });
 
-  it("speaks even if its mood never came", () => {
-    expect(play({ kind: "text", text: "Hola" })).toMatchObject({ phase: "speaking", mood: null, text: "Hola" });
+  it("speaks even if its emotion and clip never came", () => {
+    expect(play({ kind: "text", text: "Hola" })).toMatchObject({ phase: "speaking", state: null, text: "Hola" });
   });
 
   it("never goes back: a shorter or different text than what is shown is ignored", () => {
@@ -103,7 +103,7 @@ describe("the message while it is being written", () => {
       text: fixed.text,
       turn: fixed,
       replaced: true,
-      mood: { emotion: "surprised", animation: "surprised" },
+      state: { emotion: "surprised", animation: "surprised" },
     });
   });
 

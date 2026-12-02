@@ -13,8 +13,8 @@ from twochi_application.ports import (
     ChatSetting,
     HistoryLine,
     MessageRole,
-    VoiceMood,
     VoiceRequest,
+    VoiceState,
     VoiceText,
 )
 from twochi_domain.ids import CoupleId, PetId, UserId
@@ -60,7 +60,7 @@ async def test_it_gives_the_mood_then_the_text_growing_then_the_same_turn() -> N
     ]
 
     mood, *texts, last = parts
-    assert mood == VoiceMood(whole.turn.emotion, whole.turn.animation)
+    assert mood == VoiceState(whole.turn.emotion, whole.turn.animation)
     assert len(texts) > 1
     grown = [part.text for part in texts if isinstance(part, VoiceText)]
     assert len(grown) == len(texts)

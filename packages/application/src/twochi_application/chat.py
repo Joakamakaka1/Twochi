@@ -31,9 +31,9 @@ from twochi_application.ports import (
     StoredClaim,
     Transaction,
     VoiceFailure,
-    VoiceMood,
     VoiceReply,
     VoiceRequest,
+    VoiceState,
     VoiceText,
 )
 from twochi_domain.care import PETTING_WINDOW
@@ -61,6 +61,7 @@ from twochi_domain.turn import (
     shown_text,
     turn_faults,
     turn_over_budget,
+    whole_words,
 )
 
 _log = logging.getLogger(__name__)
@@ -87,7 +88,7 @@ class TurnResult:
 
 
 @dataclass(frozen=True, slots=True)
-class TurnMood:
+class TurnState:
     """The pet's emotion and clip: it reacts before it has finished its sentence."""
 
     emotion: Emotion
@@ -117,7 +118,7 @@ class TurnReplacement:
     result: TurnResult
 
 
-type TurnEvent = TurnMood | TurnText | TurnEnd | TurnReplacement
+type TurnEvent = TurnState | TurnText | TurnEnd | TurnReplacement
 
 
 class TurnInProgressError(TwochiError):
@@ -326,7 +327,7 @@ async def _answering(
     limit = asyncio.get_running_loop().time() + left
     answer: VoiceReply | FallbackReason = FallbackReason.VOICE_FAILED
     shown = ""
-    mood: VoiceMood | None = None
+    mood: VoiceState | None = None
     try:
         async with aclosing(
             voice.stream(opened.request, deadline=opened.deadline)
@@ -338,14 +339,13 @@ async def _answering(
                 except StopAsyncIteration:
                     # It ended without giving the whole turn.
                     break
-                if isinstance(part, VoiceMood):
+                if isinstance(part, VoiceState):
                     if part != mood:
                         mood = part
-                        yield TurnMood(part.emotion, part.animation)
+                        yield TurnState(part.emotion, part.animation)
                 elif isinstance(part, VoiceText):
-                    text = shown_text(part.text)
                     faults = partial_faults(
-                        text,
+                        whole_words(part.text),
                         avoided=persona.avoided,
                         phrases=persona.phrases,
                         samples=persona.samples,
@@ -359,6 +359,7 @@ async def _answering(
                             else FallbackReason.VOICE_FAILED
                         )
                         break
+                    text = shown_text(part.text)
                     if len(text) > len(shown) and text.startswith(shown):
                         shown = text
                         yield TurnText(text)

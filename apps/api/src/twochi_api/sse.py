@@ -24,8 +24,8 @@ from twochi_api.chat import TurnStateOut, TurnTextOut, turn_out
 from twochi_application.chat import (
     TurnEnd,
     TurnEvent,
-    TurnMood,
     TurnReplacement,
+    TurnState,
     TurnText,
 )
 
@@ -42,7 +42,7 @@ _running: set[asyncio.Task[None]] = set()
 def event_frame(event: TurnEvent) -> bytes:
     """One turn event as the bytes of its SSE frame. The names are the contract's."""
     match event:
-        case TurnMood(emotion=emotion, animation=animation):
+        case TurnState(emotion=emotion, animation=animation):
             return _frame("estado", TurnStateOut(emotion=emotion, animation=animation))
         case TurnText(text=text):
             return _frame("texto", TurnTextOut(text=text))
@@ -56,11 +56,14 @@ def _frame(name: str, data: BaseModel) -> bytes:
     return format_sse_event(data_str=data.model_dump_json(), event=name)
 
 
-async def serve_events(
+def serve_events(
     events: AsyncIterator[TurnEvent], *, heartbeat: float
 ) -> AsyncIterator[bytes]:
     """The body of the response: the open comment, each event as it happens and, while
-    nothing happens, a heartbeat every `heartbeat` seconds, until the turn ends."""
+    nothing happens, a heartbeat every `heartbeat` seconds, until the turn ends.
+
+    The turn starts here, not when the body is first read: a client that leaves before
+    that leaves it running all the same."""
     frames: asyncio.Queue[bytes | None] = asyncio.Queue()
 
     async def run() -> None:
@@ -78,13 +81,16 @@ async def serve_events(
     _running.add(task)
     task.add_done_callback(_running.discard)
 
-    yield OPEN
-    while True:
-        try:
-            frame = await asyncio.wait_for(frames.get(), timeout=heartbeat)
-        except TimeoutError:
-            yield HEARTBEAT
-            continue
-        if frame is None:
-            return
-        yield frame
+    async def body() -> AsyncIterator[bytes]:
+        yield OPEN
+        while True:
+            try:
+                frame = await asyncio.wait_for(frames.get(), timeout=heartbeat)
+            except TimeoutError:
+                yield HEARTBEAT
+                continue
+            if frame is None:
+                return
+            yield frame
+
+    return body()

@@ -28,10 +28,10 @@ from twochi_application.ports import (
     MessageRole,
     PetVoiceError,
     VoiceFailure,
-    VoiceMood,
     VoicePart,
     VoiceReply,
     VoiceRequest,
+    VoiceState,
     VoiceText,
 )
 from twochi_application.testing import FixedClock
@@ -231,12 +231,12 @@ def test_the_mood_is_read_once_both_its_values_are_whole() -> None:
     assert partial_turn('{"emotion": "ha') == (None, "")
     assert partial_turn('{"emotion": "happy", "animation": "ha') == (None, "")
     assert partial_turn('{"emotion": "happy", "animation": "happy", "te') == (
-        VoiceMood(Emotion.HAPPY, Animation.HAPPY),
+        VoiceState(Emotion.HAPPY, Animation.HAPPY),
         "",
     )
     assert partial_turn(
         '{"emotion": "SAD", "animation": "Sad", "text": "Uy, qué pe'
-    ) == (VoiceMood(Emotion.SAD, Animation.SAD), "Uy, qué pe")
+    ) == (VoiceState(Emotion.SAD, Animation.SAD), "Uy, qué pe")
 
 
 def test_what_is_not_the_turn_yet_is_read_as_nothing() -> None:
@@ -260,8 +260,8 @@ async def test_the_mood_and_the_text_come_while_the_answer_is_still_being_writte
             break
     # The last two pieces have not been sent: the turn is not whole, and the pet
     # already has its mood and the start of its sentence.
-    assert isinstance(seen[0], VoiceMood)
-    assert seen[0] == VoiceMood(Emotion.HAPPY, Animation.HAPPY)
+    assert isinstance(seen[0], VoiceState)
+    assert seen[0] == VoiceState(Emotion.HAPPY, Animation.HAPPY)
     assert not any(isinstance(p, VoiceReply) for p in seen)
     hold.set()
     async for part in stream:

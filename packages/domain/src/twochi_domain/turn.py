@@ -138,14 +138,35 @@ def turn_faults(
     return tuple(found)
 
 
-def shown_text(partial: str) -> str:
-    """The part of a half-written text that may reach the caretaker: whole words only.
+# What is shown lags this many words behind what is checked: a style sample said word
+# for word trips the guard at its sixth word, so only the first can have been read, and
+# a topic spelled out in letters is cut before its last five.
+HELD_WORDS = 5
+
+
+def whole_words(partial: str) -> str:
+    """The part of a half-written text that can be checked: whole words only.
 
     The last word may still grow (the topic it is the start of included), so it waits
-    for what follows it. What is shown only grows as the text does.
+    for what follows it. What is checked only grows as the text does.
     """
     last = max((i for i, c in enumerate(partial) if c.isspace()), default=0)
     return partial[:last].rstrip()
+
+
+def shown_text(partial: str) -> str:
+    """The part of a half-written text that may reach the caretaker: the checked words
+    but the last `HELD_WORDS`, which wait to be checked together with what follows.
+    What is shown only grows as the text does."""
+    words = list(re.finditer(r"\S+", whole_words(partial)))
+    if len(words) <= HELD_WORDS:
+        return ""
+    return partial[: words[-HELD_WORDS - 1].end()]
+
+
+# Not faults of an answer half written: it is empty until it starts, and it reads as
+# English until the Spanish around a borrowed phrase arrives.
+_ONLY_WHOLE = frozenset({TurnFault.EMPTY, TurnFault.NOT_SPANISH})
 
 
 def partial_faults(
@@ -158,7 +179,8 @@ def partial_faults(
 ) -> tuple[TurnFault, ...]:
     """The faults of a half-written text, which is checked before it is shown: what the
     caretaker must never read, an avoided topic or a style sample said whole (ADR 0022),
-    cannot wait for the end of the answer. A text not written yet is no fault."""
+    cannot wait for the end of the answer. A text not written yet is no fault, and a
+    language is read on the whole answer only: its beginning can pass for English."""
     faults = turn_faults(
         Turn(Emotion.CALM, Animation.IDLE, text),
         avoided=avoided,
@@ -166,7 +188,7 @@ def partial_faults(
         samples=samples,
         phrases=phrases,
     )
-    return tuple(fault for fault in faults if fault is not TurnFault.EMPTY)
+    return tuple(fault for fault in faults if fault not in _ONLY_WHOLE)
 
 
 def turn_over_budget(latency_ms: int, cost_usd: Decimal) -> bool:

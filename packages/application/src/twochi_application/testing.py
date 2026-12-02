@@ -26,10 +26,10 @@ from twochi_application.ports import (
     SummaryReply,
     SummaryRequest,
     VoiceFailure,
-    VoiceMood,
     VoicePart,
     VoiceReply,
     VoiceRequest,
+    VoiceState,
     VoiceText,
     VoiceUsage,
 )
@@ -101,7 +101,7 @@ class FakePetVoice:
             await self.gate.wait()
         if self.error is not None:
             raise PetVoiceError(self.error)
-        yield VoiceMood(self.turn.emotion, self.turn.animation)
+        yield VoiceState(self.turn.emotion, self.turn.animation)
         words = self.turn.text.split(" ")
         texts = [
             " ".join(words[:end])

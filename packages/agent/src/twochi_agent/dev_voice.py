@@ -17,10 +17,10 @@ from datetime import datetime
 from typing import Literal
 
 from twochi_application.ports import (
-    VoiceMood,
     VoicePart,
     VoiceReply,
     VoiceRequest,
+    VoiceState,
     VoiceText,
     VoiceUsage,
 )
@@ -76,7 +76,7 @@ class DevPetVoice:
         reply = await self.reply(request, deadline=deadline)
         turn = reply.turn
         await asyncio.sleep(self._delay)
-        yield VoiceMood(turn.emotion, turn.animation)
+        yield VoiceState(turn.emotion, turn.animation)
         words = turn.text.split(" ")
         for end in range(_CHUNK_WORDS, len(words), _CHUNK_WORDS):
             await asyncio.sleep(self._delay)

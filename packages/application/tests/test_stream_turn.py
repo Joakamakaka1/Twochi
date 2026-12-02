@@ -22,9 +22,9 @@ from twochi_application.chat import (
     TurnEnd,
     TurnEvent,
     TurnInProgressError,
-    TurnMood,
     TurnReplacement,
     TurnResult,
+    TurnState,
     TurnText,
     stream_turn,
 )
@@ -33,10 +33,10 @@ from twochi_application.jobs import TurnRecorded
 from twochi_application.ports import (
     PetVoice,
     VoiceFailure,
-    VoiceMood,
     VoicePart,
     VoiceReply,
     VoiceRequest,
+    VoiceState,
 )
 from twochi_application.testing import FakeJobQueue, FakePetVoice, FixedClock
 from twochi_data.database import PostgresDatabase
@@ -56,7 +56,11 @@ from twochi_domain.turn import (
 pytestmark = pytest.mark.anyio
 
 T0 = datetime(2026, 11, 28, 12, 0, tzinfo=UTC)
-HELLO = Turn(Emotion.HAPPY, Animation.HAPPY, "¡Hola! ¿Me has traído tortilla?")
+HELLO = Turn(
+    Emotion.HAPPY,
+    Animation.HAPPY,
+    "¡Hola! ¿Me has traído tortilla? Llevo todo el día esperándote con mucha hambre",
+)
 
 
 @pytest.fixture
@@ -142,10 +146,12 @@ async def test_the_pet_reacts_first_and_its_text_grows_whole_words_at_a_time(
     events = await events_of(db, cmd, FakePetVoice(HELLO))
 
     assert events == [
-        TurnMood(Emotion.HAPPY, Animation.HAPPY),
-        TurnText("¡Hola!"),
-        TurnText("¡Hola! ¿Me has"),
+        TurnState(Emotion.HAPPY, Animation.HAPPY),
+        # The voice writes two words at a time; five of those it has written wait.
+        TurnText("¡Hola! ¿Me"),
         TurnText("¡Hola! ¿Me has traído"),
+        TurnText("¡Hola! ¿Me has traído tortilla? Llevo"),
+        TurnText("¡Hola! ¿Me has traído tortilla? Llevo todo"),
         TurnEnd(TurnResult(turn=HELLO, mode=ChatMode.NORMAL, fallback=None)),
     ]
     kept = await messages_of(couples, couple)
@@ -194,7 +200,7 @@ async def test_the_buttons_come_with_the_end_only_and_are_the_ones_the_engine_ac
     )
 
     *before, end = events
-    assert all(isinstance(event, TurnMood | TurnText) for event in before)
+    assert all(isinstance(event, TurnState | TurnText) for event in before)
     assert isinstance(end, TurnEnd)
     assert end.result.turn.proposed_actions == (ask,)
 
@@ -204,7 +210,7 @@ async def test_a_failure_half_way_is_the_fixed_phrase_and_the_turn_is_not_kept(
 ) -> None:
     couple = await couples.create()
     queue = FakeJobQueue()
-    voice = FakePetVoice(HELLO, break_after=1)
+    voice = FakePetVoice(HELLO, break_after=4)
 
     events = await events_of(
         db,
@@ -215,8 +221,8 @@ async def test_a_failure_half_way_is_the_fixed_phrase_and_the_turn_is_not_kept(
 
     fixed = fallback_turn(FallbackReason.VOICE_FAILED)
     assert events == [
-        TurnMood(Emotion.HAPPY, Animation.HAPPY),
-        TurnText("¡Hola!"),
+        TurnState(Emotion.HAPPY, Animation.HAPPY),
+        TurnText("¡Hola! ¿Me"),
         TurnReplacement(
             TurnResult(
                 turn=fixed, mode=ChatMode.NORMAL, fallback=FallbackReason.VOICE_FAILED
@@ -274,7 +280,11 @@ async def test_an_avoided_topic_is_never_shown_even_half_written(
 ) -> None:
     couple = await couples.create()
     await add_sensitive(couples, couple, "Su despido")
-    leaky = Turn(Emotion.SAD, Animation.SAD, "Ay, lo de su despido fue duro…")
+    leaky = Turn(
+        Emotion.SAD,
+        Animation.SAD,
+        "Ay, qué día tan largo ha sido hoy, y además lo de su despido fue duro…",
+    )
 
     events = await events_of(
         db,
@@ -387,7 +397,7 @@ class BrokenStreamVoice:
         self, request: VoiceRequest, *, deadline: datetime
     ) -> AsyncGenerator[VoicePart]:
         del request, deadline
-        yield VoiceMood(Emotion.HAPPY, Animation.HAPPY)
+        yield VoiceState(Emotion.HAPPY, Animation.HAPPY)
         raise RuntimeError("a bug in the adapter")
 
 

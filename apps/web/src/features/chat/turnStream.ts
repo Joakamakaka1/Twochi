@@ -4,7 +4,7 @@
 import type { Animation, ChatMessage, Emotion, Turn } from "../../shared";
 import type { SseEvent } from "./sse";
 
-/** What the stream says, read: the pet's mood, its text so far, and the two ways it ends. */
+/** What the stream says, read: the pet's emotion and clip, its text so far, and the two ways it ends. */
 export type TurnEvent =
   | { kind: "state"; emotion: Emotion; animation: Animation }
   | { kind: "text"; text: string }
@@ -94,19 +94,19 @@ export function readTurnEvent(sse: SseEvent): TurnEvent | null {
 
 /**
  * The message of the pet while it is written. `thinking` until anything comes, `speaking` while
- * its mood and text arrive, `done` once the end (or the replacement) says what the turn was: only
+ * its emotion and clip and text arrive, `done` once the end (or the replacement) says what the turn was: only
  * then is anything final.
  */
 export interface Streaming {
   phase: "thinking" | "speaking" | "done";
-  mood: { emotion: Emotion; animation: Animation } | null;
+  state: { emotion: Emotion; animation: Animation } | null;
   text: string;
   turn: Turn | null;
   /** The fixed phrase took the place of what was shown. */
   replaced: boolean;
 }
 
-export const thinking: Streaming = { phase: "thinking", mood: null, text: "", turn: null, replaced: false };
+export const thinking: Streaming = { phase: "thinking", state: null, text: "", turn: null, replaced: false };
 
 /**
  * The message after one more event. The text only ever grows (what does not extend what is shown
@@ -116,7 +116,7 @@ export function reduceMessage(state: Streaming, event: TurnEvent): Streaming {
   if (state.phase === "done") return state;
   switch (event.kind) {
     case "state":
-      return { ...state, phase: "speaking", mood: { emotion: event.emotion, animation: event.animation } };
+      return { ...state, phase: "speaking", state: { emotion: event.emotion, animation: event.animation } };
     case "text":
       if (event.text.length <= state.text.length || !event.text.startsWith(state.text)) return state;
       return { ...state, phase: "speaking", text: event.text };
@@ -125,7 +125,7 @@ export function reduceMessage(state: Streaming, event: TurnEvent): Streaming {
     case "replace":
       return {
         phase: "done",
-        mood: { emotion: event.turn.emotion, animation: event.turn.animation },
+        state: { emotion: event.turn.emotion, animation: event.turn.animation },
         text: event.turn.text,
         turn: event.turn,
         replaced: true,

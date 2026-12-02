@@ -12,7 +12,7 @@ import type { TurnEvent } from "./turnStream";
 /**
  * The chat with the pet the caller cares for: the whole history as lines, the API's
  * limits, how to send, how to read the older lines and how to mark an answer. `onTurn`
- * hears the pet's turn to play its clip: first its mood, as soon as the pet starts to answer,
+ * hears the pet's turn to play its clip: first its emotion and clip, as soon as the pet starts to answer,
  * and the turn itself if that is another clip.
  *
  * The answer comes by parts: while it does, its line grows with what the pet has said so far, and

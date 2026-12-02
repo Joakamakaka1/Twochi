@@ -389,7 +389,7 @@ class VoiceReply:
 
 
 @dataclass(frozen=True, slots=True)
-class VoiceMood:
+class VoiceState:
     """The pet's emotion and clip, known before its text: it reacts before it speaks."""
 
     emotion: Emotion
@@ -404,7 +404,7 @@ class VoiceText:
 
 
 # What a voice gives by parts: the mood, the text growing, and last, the whole turn.
-type VoicePart = VoiceMood | VoiceText | VoiceReply
+type VoicePart = VoiceState | VoiceText | VoiceReply
 
 
 class PetVoice(Protocol):
