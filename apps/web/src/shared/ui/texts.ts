@@ -170,8 +170,8 @@ export const texts = {
     },
     // The pet's reaction to what was said, in the sheet when the sheet covers the pet: an icon
     // for the eye and the emotion in words for a screen reader.
-    reaction: (petName: string, emotion: string) => `Reacción de ${petName}: ${emotion}`,
-    reactions: {
+    feels: (petName: string, emotion: string) => `Reacción de ${petName}: ${emotion}`,
+    emotions: {
       happy: { icon: "😊", words: "alegría" },
       sad: { icon: "😢", words: "tristeza" },
       angry: { icon: "😠", words: "enfado" },

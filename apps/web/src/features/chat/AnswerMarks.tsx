@@ -16,8 +16,8 @@ export interface AnswerMarksProps {
   onMark: (mark: Mark) => Promise<unknown>;
   /** Tells the sheet a note is being written (true) or is done with (false), so it can make room. */
   onWriting: (writing: boolean) => void;
-  /** Tells the sheet the note is done with, saved or not, so it keeps these marks in sight as it shrinks. */
-  onSaved: (marks: HTMLElement | null) => void;
+  /** Tells the sheet the note is closed, saved or not, so it keeps these marks in sight as it shrinks. */
+  onNoteClosed: (marks: HTMLElement | null) => void;
 }
 
 const VERDICTS = ["not_me", "love_it"] as const;
@@ -34,7 +34,7 @@ export function AnswerMarks({
   noteMaxLength,
   onMark,
   onWriting,
-  onSaved,
+  onNoteClosed,
 }: AnswerMarksProps) {
   const [verdict, setVerdict] = useState<Verdict | null>(null);
   const [note, setNote] = useState("");
@@ -58,10 +58,12 @@ export function AnswerMarks({
     }
     // The note was saved or cancelled with the focus inside it: it would fall to the page's body.
     if (closed.current === null) return;
-    buttons.current[closed.current]?.focus({ preventScroll: true });
+    // Only if the focus fell to the page's body: a person who moved on to the message box keeps it.
+    const lost = document.activeElement === document.body || marks.current?.contains(document.activeElement) === true;
+    if (lost) buttons.current[closed.current]?.focus({ preventScroll: true });
     closed.current = null;
-    onSaved(marks.current);
-  }, [verdict, onSaved]);
+    onNoteClosed(marks.current);
+  }, [verdict, onNoteClosed]);
 
   // The sheet grows while the note is open, and goes back when it closes or the line goes.
   const writing = verdict !== null;

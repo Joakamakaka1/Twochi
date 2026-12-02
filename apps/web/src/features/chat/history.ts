@@ -28,8 +28,8 @@ export interface LastLine {
 }
 
 /**
- * Whether the list has a height to measure. The sheet is a dialog: until it is open its list
- * has none, and anything measured then says nothing about the lines.
+ * Whether an element of the sheet has a height to measure. The sheet is a dialog: until it is open
+ * nothing in it has one, and anything measured then says nothing about the lines.
  */
 export function isLaidOut(list: { clientHeight: number }): boolean {
   return list.clientHeight > 0;

@@ -71,9 +71,9 @@ export function ChatSheet({ petId, petName, opener, onTurn, care, onCare, onClos
   );
   const chat = useChat(petId, heard);
   // What a saved note asks to keep in sight, once the sheet has shrunk back to its size.
-  const reveal = useRef<HTMLElement | null>(null);
-  const onSaved = useCallback((marks: HTMLElement | null) => {
-    reveal.current = marks;
+  const reveal = useRef<{ marks: HTMLElement; renders: number } | null>(null);
+  const onNoteClosed = useCallback((marks: HTMLElement | null) => {
+    reveal.current = marks === null ? null : { marks, renders: 0 };
   }, []);
   const readFailure = useHistoryFailure(petId);
   const max = chat.maxLength;
@@ -122,11 +122,13 @@ export function ChatSheet({ petId, petName, opener, onTurn, care, onCare, onClos
     const top = scrollTopAfter(before ?? { firstKey: null, lastKey: null, scrollTop: 0, scrollHeight: 0 }, after);
     if (top !== null) list.scrollTop = top;
     // A note just saved or cancelled stays in sight: the sheet shrinks back as it closes, and
-    // its answer would fall out of the list. Once the note is gone and the sheet is its size.
-    const marks = reveal.current;
-    if (marks !== null) {
-      marks.scrollIntoView({ block: "nearest" });
-      if (openNotes === 0) reveal.current = null;
+    // its answer would fall out of the list.
+    // Two renders: the one that removes the note and the one that shrinks the sheet after it.
+    const kept = reveal.current;
+    if (kept !== null) {
+      kept.marks.scrollIntoView({ block: "nearest" });
+      kept.renders += 1;
+      if (kept.renders >= 2) reveal.current = null;
     }
   });
 
@@ -205,9 +207,9 @@ export function ChatSheet({ petId, petName, opener, onTurn, care, onCare, onClos
             <span
               className={styles.reaction}
               role="img"
-              aria-label={texts.chat.reaction(petName, texts.chat.reactions[reaction].words)}
+              aria-label={texts.chat.feels(petName, texts.chat.emotions[reaction].words)}
             >
-              {texts.chat.reactions[reaction].icon}
+              {texts.chat.emotions[reaction].icon}
             </span>
           )}
           <button type="button" className={styles.close} onClick={close}>
@@ -239,7 +241,7 @@ export function ChatSheet({ petId, petName, opener, onTurn, care, onCare, onClos
                   noteMaxLength={chat.noteMaxLength}
                   onMark={chat.mark}
                   onWriting={onWriting}
-                  onSaved={onSaved}
+                  onNoteClosed={onNoteClosed}
                 />
               )}
             </li>
