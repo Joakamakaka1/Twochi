@@ -515,7 +515,10 @@ export interface components {
         /**
          * MessageOut
          * @description A message of the history. `status` comes on the caller's messages; `emotion`,
-         *     `animation` and `feedback` (their own mark) on the pet's answers.
+         *     `animation` and `feedback` (their own mark) on the pet's answers. `proposed_actions`
+         *     are the buttons of the pet's last answer, only on the newest page and only when that
+         *     answer is the newest message: those the engine would still accept and those already
+         *     done. Every other message has none (TWO-125).
          */
         MessageOut: {
             /** Id */
@@ -527,6 +530,8 @@ export interface components {
             emotion: components["schemas"]["Emotion"] | null;
             animation: components["schemas"]["Animation"] | null;
             feedback: components["schemas"]["MessageFeedbackOut"] | null;
+            /** Proposed Actions */
+            proposed_actions: components["schemas"]["OfferedActionOut"][];
             /**
              * Created At
              * Format: date-time
@@ -597,6 +602,18 @@ export interface components {
             affection: components["schemas"]["NeedOut"];
         };
         NoteText: string;
+        /**
+         * OfferedActionOut
+         * @description A button the chat shows when it is read again: `done` when the caretaker already
+         *     gave that care, so it reads «hecho» and is not offered again.
+         */
+        OfferedActionOut: {
+            action: components["schemas"]["CareAction"];
+            /** Item Key */
+            item_key: components["schemas"]["FoodKey"] | components["schemas"]["ActivityKey"] | null;
+            /** Done */
+            done: boolean;
+        };
         /**
          * PersonaOut
          * @description The Ficha's two tabs: «Cómo soy yo» (`about_me`) and «Cómo te veo»

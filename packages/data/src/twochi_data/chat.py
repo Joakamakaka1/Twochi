@@ -392,7 +392,7 @@ def _action_json(action: ProposedAction) -> dict[str, str | None]:
     }
 
 
-def _buttons(raw: str) -> tuple[ProposedAction, ...]:
+def stored_buttons(raw: str) -> tuple[ProposedAction, ...]:
     # The buttons stored with an answer. One that no longer reads (an item the
     # catalogue lost, a kind the engine dropped) is not offered: a button must be ready
     # for the care route.
@@ -426,7 +426,7 @@ def _to_claim(row: Row) -> StoredClaim:
             emotion=Emotion(text_at(row, "emotion")),
             animation=Animation(text_at(row, "animation")),
             text=reply_text,
-            proposed_actions=_buttons(text_at(row, "proposed_actions")),
+            proposed_actions=stored_buttons(text_at(row, "proposed_actions")),
         )
     return StoredClaim(
         message_id=int_at(row, "id"),

@@ -141,8 +141,8 @@ export interface ChatExchange {
 
 /**
  * The turn the pet gave, as the API keeps it for the key of a message: null while the pet has not
- * answered. It is what the history holds, so it has no buttons: they only come with the turn
- * itself (the history does not keep them).
+ * answered. It brings no buttons: the sheet reads the history again when the turn ends, and the
+ * buttons of the last answer come with it (TWO-125).
  */
 export function turnFromExchange(exchange: ChatExchange): Turn | null {
   const { message, reply } = exchange;

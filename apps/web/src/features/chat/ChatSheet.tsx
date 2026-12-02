@@ -123,6 +123,13 @@ export function ChatSheet({ petId, petName, opener, onTurn, care, onCare, onClos
     dialog.current?.close();
   };
 
+  // A care the buttons gave is also what the history says of them from now on.
+  const { reread } = chat;
+  const cared = (action: CareAction, result: CareActionResult) => {
+    onCare(action, result);
+    if (result.applied) reread();
+  };
+
   const send = () => {
     if (!canSend) return;
     chat.send(text, () => {
@@ -198,7 +205,7 @@ export function ChatSheet({ petId, petName, opener, onTurn, care, onCare, onClos
           ))}
         </ol>
 
-        {chat.asked !== null && <ProposalButtons key={chat.asked.turnKey} proposals={chat.asked.proposals} send={care} onCare={onCare} />}
+        {chat.asked !== null && <ProposalButtons key={chat.asked.turnKey} proposals={chat.asked.proposals} send={care} onCare={cared} />}
 
         {chat.thinking && (
           <p className={styles.thinking} role="status">

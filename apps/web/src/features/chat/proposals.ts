@@ -1,8 +1,29 @@
 import { texts } from "../../shared";
-import type { CareAction, CareActionResult, ItemKey, Turn } from "../../shared";
+import type { CareAction, CareActionResult, ChatMessage, ItemKey, Turn } from "../../shared";
 
 /** What the pet asks for in a turn: the care route's body, without the key of the tap. */
 export type Proposal = Turn["proposed_actions"][number];
+
+/** A button as the chat shows it: `done` when the caretaker already gave that care. */
+export type Offer = Proposal & { done?: boolean };
+
+/** The buttons under the pet's last answer, and which answer they are for. */
+export interface Asked {
+  /** Names that answer, so a button tapped for one is never shown tapped for another. */
+  turnKey: string;
+  proposals: readonly Offer[];
+}
+
+/**
+ * The buttons the chat shows, from the history: only those of the pet's answer when it is the
+ * newest message (the API judges them against the pet as it is now, and marks the ones already
+ * used), and none from an earlier answer, nor once the person has written after it.
+ */
+export function askedAfterHistory(messages: readonly ChatMessage[]): Asked | null {
+  const last = messages.at(-1);
+  if (last?.role !== "pet" || last.proposed_actions.length === 0) return null;
+  return { turnKey: String(last.id), proposals: last.proposed_actions };
+}
 
 /** One tap on a proposed action, as the care route takes it. */
 export interface ProposalTap {

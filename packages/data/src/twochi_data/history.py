@@ -3,6 +3,7 @@ types. RLS keeps each person to their own conversations and marks (migrations
 20261128000300 and 20261201150100); the filters here only narrow the rows to ask for."""
 
 from twochi_application.ports import HistoryMessage, MessageRole, MessageStatus
+from twochi_data.chat import stored_buttons
 from twochi_data.sql import (
     Connection,
     Row,
@@ -14,11 +15,12 @@ from twochi_data.sql import (
 from twochi_domain.chat import ChatMode
 from twochi_domain.feedback import Feedback, FeedbackVerdict
 from twochi_domain.ids import PetId, UserId
+from twochi_domain.proposals import OfferedAction
 from twochi_domain.turn import Animation, Emotion
 
 _COLUMNS = """
 m.id, m.role, m.content, m.status, m.emotion, m.animation, m.created_at,
-f.verdict, f.note
+m.proposed_actions::text as proposed_actions, f.verdict, f.note
 """
 
 # The mark is the person's own twice over: RLS and the join on their id.
@@ -96,4 +98,8 @@ def _to_message(row: Row) -> HistoryMessage:
         feedback=None
         if verdict is None
         else Feedback(FeedbackVerdict(verdict), optional_text_at(row, "note")),
+        offered=tuple(
+            OfferedAction(button)
+            for button in stored_buttons(text_at(row, "proposed_actions"))
+        ),
     )
