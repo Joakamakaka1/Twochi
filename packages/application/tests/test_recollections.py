@@ -8,14 +8,14 @@ from uuid import UUID
 
 import pytest
 from conftest import API_URL, Couples, TestCouple
+
+from twochi_application.actors import UserActor
 from twochi_application.recollections import (
     ChangeMemoryVisibility,
     MemoryNotFoundError,
     change_memory_visibility,
     list_recollections,
 )
-
-from twochi_application.actors import UserActor
 from twochi_data.database import PostgresDatabase
 from twochi_domain.ids import MemoryId, UserId
 from twochi_domain.memory import Visibility

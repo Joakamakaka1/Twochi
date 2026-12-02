@@ -26,6 +26,14 @@ from twochi_api.chat import (
     turn_out,
 )
 from twochi_api.home import HomeOut, home_out
+from twochi_api.memories import (
+    MemoriesOut,
+    MemoryOut,
+    VisibilityIn,
+    memories_out,
+    memory_out,
+    visibility_command,
+)
 from twochi_api.persona import (
     PersonaOut,
     StyleSampleIn,
@@ -70,6 +78,10 @@ from twochi_application.persona import (
     get_persona,
 )
 from twochi_application.ports import Clock, Database, JobQueue, PetVoice
+from twochi_application.recollections import (
+    change_memory_visibility,
+    list_recollections,
+)
 from twochi_application.tastes import get_my_tastes, rate_taste
 from twochi_domain.catalog import ActivityKey, FoodKey
 from twochi_domain.ids import PetId, StyleSampleId, TraitId, UserId
@@ -310,6 +322,35 @@ def create_app(
         return feedback_out(
             message_id, await give_feedback(command, db=db, clock=clock)
         )
+
+    # Recuerdos: what the caller told the pet they care for, and apart from it, in
+    # read only, what their partner shared with their own pet. Never the partner's
+    # private ones.
+    @app.get("/api/memories")
+    async def memories(  # pyright: ignore[reportUnusedFunction]
+        who: Annotated[Principal, Depends(principal)],
+    ) -> MemoriesOut:
+        return memories_out(await list_recollections(_actor(who), db=db))
+
+    # Share a memory with the couple or take it back: only who told it, while it is
+    # active. Setting what it already is changes nothing.
+    @app.patch(
+        "/api/memories/{memory_id}",
+        responses={
+            404: documented_problem(
+                "No such memory of the caller's to change: unknown, retired, told by "
+                "their partner or of another couple.",
+                "not_found",
+            )
+        },
+    )
+    async def share_memory(  # pyright: ignore[reportUnusedFunction]
+        memory_id: UUID,
+        body: VisibilityIn,
+        who: Annotated[Principal, Depends(principal)],
+    ) -> MemoryOut:
+        command = visibility_command(_actor(who), memory_id, body)
+        return memory_out(await change_memory_visibility(command, db=db))
 
     return app
 
