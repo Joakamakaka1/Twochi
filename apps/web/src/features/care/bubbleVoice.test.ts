@@ -129,18 +129,40 @@ describe("the taste that comes out with the need full", () => {
 
 describe("the first visit", () => {
   const pet = { discovered: {} };
+  const NOBODY_YET = { best: 0, today: "both_missing" } as const;
 
   it("is when nothing was given yet and the couple never had a streak", () => {
-    expect(isFirstVisit(pet, { best: 0 })).toBe(true);
+    expect(isFirstVisit(pet, NOBODY_YET)).toBe(true);
   });
 
   it("is over once a taste is discovered", () => {
-    expect(isFirstVisit({ discovered: { pizza: 0 } }, { best: 0 })).toBe(false);
+    expect(isFirstVisit({ discovered: { pizza: 0 } }, NOBODY_YET)).toBe(false);
   });
 
   it("is over once the couple has had a streak, current or record", () => {
-    expect(isFirstVisit(pet, { best: 1 })).toBe(false);
-    expect(isFirstVisit(pet, { best: 2 })).toBe(false);
+    expect(isFirstVisit(pet, { ...NOBODY_YET, best: 1 })).toBe(false);
+    expect(isFirstVisit(pet, { ...NOBODY_YET, best: 2 })).toBe(false);
+  });
+
+  it("is over once somebody cared today, even if it left no taste and no streak (a petting, a bath)", () => {
+    for (const today of ["counted", "you_missing", "partner_missing"] as const) {
+      expect(isFirstVisit(pet, { ...NOBODY_YET, today })).toBe(false);
+    }
+  });
+
+  it("lets a need under 30 ask first: the pet does not introduce the house while its ring is marked", () => {
+    const state = stateOf({ firstVisit: true, needs: { hunger: 20 } });
+
+    expect(chooseBubble(state, null, FIRST)).toBe(phrases.asks.hunger[0]);
+    expect(bubbleSituation(state, null)).toBe("asks:hunger");
+  });
+
+  it("is a different situation for a screen reader with each phrase, as each says something new", () => {
+    const situations = new Set(
+      Array.from({ length: phrases.intro.length }, (_, round) => bubbleSituation({ ...stateOf({ firstVisit: true }), round }, null)),
+    );
+
+    expect(situations.size).toBe(phrases.intro.length);
   });
 
   it("introduces the house in the pet's voice while nothing is urgent, rotating its phrases", () => {
@@ -169,7 +191,7 @@ describe("the first visit", () => {
   });
 
   it("is about this situation for a screen reader, not the mood's", () => {
-    expect(bubbleSituation(stateOf({ firstVisit: true }), null)).toBe("intro");
+    expect(bubbleSituation(stateOf({ firstVisit: true }), null)).toBe("intro:0");
     expect(bubbleSituation(stateOf({ firstVisit: false }), null)).toBe("mood:normal");
   });
 
@@ -233,5 +255,34 @@ describe("the header has no word with gender", () => {
     expect(texts.care.asleep).toBe("Durmiendo");
     expect(texts.care.awake).toBe("Con los ojos abiertos");
     expect(texts.care.moods.sick).toBe("Con malestar");
+  });
+});
+
+describe("the pet's phrases carry no gender", () => {
+  const everyPhrase = (): string[] => {
+    const found: string[] = [];
+    const visit = (value: unknown): void => {
+      if (typeof value === "string") found.push(value);
+      else if (typeof value === "function") found.push((value as (item: string) => string)("Item"));
+      else if (value !== null && typeof value === "object") Object.values(value).forEach(visit);
+    };
+    visit(phrases);
+    return found;
+  };
+
+  it("never says «juntos» or «juntas»: the pet is whoever it caricatures", () => {
+    expect(everyPhrase().filter((phrase) => /\bjunt[oa]s?\b/i.test(phrase))).toEqual([]);
+  });
+});
+
+describe("the taste phrases start with the item's name, as the reactions do", () => {
+  it("has the item first, so its capital letter is never in the middle of a sentence", () => {
+    for (const kind of ["food", "activity"] as const) {
+      for (const affinity of AFFINITIES) {
+        for (const phrase of phrases.fullTaste[kind][affinity]) {
+          expect(phrase("Item")).toMatch(/^[¡¿]?Item/);
+        }
+      }
+    }
   });
 });
