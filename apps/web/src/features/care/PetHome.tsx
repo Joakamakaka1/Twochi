@@ -4,7 +4,7 @@ import type { MouseEvent, ReactNode } from "react";
 
 import { texts } from "../../shared";
 import type { CareAction, CareActionResult, Home, Turn } from "../../shared";
-import { bubbleKey, bubbleSituation, celebrating, chooseBubble, hintedNeed } from "./bubble";
+import { bubbleId, bubbleSituation, celebrating, chooseBubble, hintedNeed } from "./bubble";
 import { CareDeltas } from "./CareDeltas";
 import type { CareFeedback } from "./CareDeltas";
 import { Celebration } from "./Celebration";
@@ -155,7 +155,7 @@ export function PetHome({
         </div>
         {/* While the chat is open, its answers take the bubble's place, except for what a care
             from its buttons just gave. */}
-        {(talking === null || bubbleKey(last, now.getTime()) !== "state") && <PetBubble text={bubble} id={bubbleKey(last, now.getTime())} situation={bubbleSituation(bubbleState, last)} />}
+        {(talking === null || bubbleId(bubbleState, last) !== "state") && <PetBubble text={bubble} id={bubbleId(bubbleState, last)} situation={bubbleSituation(bubbleState, last)} />}
         {/* At the foot of the stage, over the room: a failed tap's text and the way into the chat
             take no room from the rest of Casa, so nothing moves when they come or go. */}
         <div className={styles.dock}>

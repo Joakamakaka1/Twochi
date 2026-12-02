@@ -3,7 +3,7 @@ import type { CareAction, CareActionResult, Home, Mood, Need, Pet } from "../../
 import { lowestNeed, mostUrgent } from "./needBars";
 import type { NeedBar } from "./needBars";
 import { seeStreak } from "./streakMoment";
-import type { StreakSeen } from "./streakMoment";
+import type { StreakMoment, StreakSeen } from "./streakMoment";
 import { trayFor } from "./tray";
 import { quietDuringTickles } from "./touch";
 
@@ -54,7 +54,7 @@ export interface BubbleState {
  * record was just beaten, or the streak ended yesterday (with the days it lasted).
  */
 export interface StreakSaying {
-  kind: "counted" | "ended" | "record";
+  kind: NonNullable<StreakMoment> | "ended";
   days: number;
   at: number;
 }
@@ -418,7 +418,8 @@ export function hintedNeed(state: BubbleState, last: LastOutcome | null): Need |
 /**
  * What the pet says (GLOSSARY.md, «Bocadillo»), in order: something neutral while a care
  * action has failed (unless it sleeps), the last outcome (tickles included) for a few
- * seconds (a moment of the streak, read after the care that made it, goes before it), asleep (with its own words when it has malestar), sick with a hint of what it
+ * seconds (a moment of the streak, read after the care that made it, goes before it),
+ * asleep (with its own words when it has malestar), sick with a hint of what it
  * lacks most, the most urgent request under 30 (the bed last but after fun, and no mimos
  * once the hour's pettings are spent), on the first visit an introduction of the house, in
  * order, and its mood, with a soft request first when it is not happy and among its phrases
@@ -451,7 +452,7 @@ export function bubbleSituation(state: BubbleState, last: LastOutcome | null): s
   if (state.careFailed && !pet.asleep) return "failure";
   const outcome = currentOutcome(last, state.now);
   const saying = currentSaying(state, outcome);
-  if (saying !== null) return `streak:${String(saying.at)}`;
+  if (saying !== null) return `streak:${saying.kind}:${String(saying.at)}`;
   if (outcome !== null) return `outcome:${String(outcome.at)}`;
   if (pet.asleep) return pet.mood === "sick" ? `asleep:${feelsBetter(bars) ? "better" : "unwell"}` : "asleep";
   const spent = pettingsSpent(last, state.now);
@@ -468,11 +469,26 @@ export interface Spoken {
   text: string;
 }
 
+// The streak's moments the badge already announces from its own status region (today
+// counts, the record): telling them from the bubble as well would say each one twice.
+const TOLD_BY_THE_BADGE = /^streak:(counted|record):/;
+
 /**
  * What a screen reader is told after `before`: the phrase when it is about something new,
  * what it was told when only the phrase moved on by itself (the rounds), which would be
- * chatter nobody asked for.
+ * chatter nobody asked for, or when the badge tells it already.
  */
 export function spoken(before: Spoken | null, situation: string, text: string): Spoken {
-  return before?.situation === situation ? before : { situation, text };
+  if (before?.situation === situation) return before;
+  return before !== null && TOLD_BY_THE_BADGE.test(situation) ? before : { situation, text };
+}
+
+/**
+ * What the bubble is keyed by (`bubbleKey`), except that a moment of the streak is one key
+ * for as long as the pet says it, however the care it came after runs out meanwhile, so it
+ * pops in once, and the chat's sheet does not hide it as it hides the state's.
+ */
+export function bubbleId(state: BubbleState, last: LastOutcome | null): string {
+  const saying = currentSaying(state, currentOutcome(last, state.now));
+  return saying === null ? bubbleKey(last, state.now) : `streak:${String(saying.at)}`;
 }

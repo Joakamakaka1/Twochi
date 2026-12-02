@@ -91,10 +91,10 @@ export const phrases = {
     ],
     ended: [
       "Ayer no pudo ser, pero no pasa nada. ¡Hoy empezamos de nuevo!",
-      "Te he echado de menos ayer… Hoy volvemos a empezar, ¿vale?",
+      "A veces se pasa un día… Hoy volvemos a empezar, ¿vale?",
       "No importa lo de ayer: estoy aquí y me tienes. ¡Vamos otra vez!",
     ],
-  },
+  } satisfies { counted: ItemPhrases; record: ItemPhrases; ended: Phrases },
   // Many touches in a row (GLOSSARY.md, «Cosquillas»).
   tickles: ["¡Jajaja! ¡Cosquillas no!", "¡Ji, ji, ji! ¡Para, para!", "¡Jajaja! ¡Que me haces cosquillas!"],
   // A petting that raised no affection: enough for now.
