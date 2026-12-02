@@ -7,7 +7,8 @@ import { startRestRounds } from "./restRounds";
 import { streakMemory } from "./streakMemory";
 import type { StreakMemory } from "./streakMemory";
 
-interface Said {
+/** What the bubble lives on besides the pet: the last outcome, its luck and round, and what Casa knows of the streak. */
+export interface Said {
   last: LastOutcome | null;
   luck: number;
   round: number;
@@ -19,20 +20,28 @@ interface Said {
   read: Home["streak"] | null;
 }
 
-// What the bubble holds once Casa has read `streak` at `at`: nothing new for a read that
-// brings no moment, or one the pet said already (`memory`); with a new one, the pet says it
-// when the care in course has had its say, and with a new luck and the rounds from the
-// start, as with an outcome, unless that care is still talking, whose words keep their luck.
-function streakRead(before: Said, streak: Home["streak"], at: number, memory: StreakMemory): Said {
+/** What the bubble lives on when Casa opens: no outcome, no streak read yet. */
+export function newSaid(): Said {
+  return { last: null, luck: Math.random(), round: 0, careGiven: false, told: { seen: null, saying: null }, read: null };
+}
+
+/**
+ * What the bubble holds once Casa has read `streak` at `at`: nothing new for a read that
+ * brings no moment, or one the pet said already (`memory`); with a new one, the pet says it
+ * when the care in course has had its say, and with a new luck and the rounds from the
+ * start, as with an outcome, unless that care is still talking, whose words keep their luck.
+ */
+export function streakRead(before: Said, streak: Home["streak"], at: number, memory: StreakMemory): Said {
   const outcome = currentOutcome(before.last, at);
   const after = outcome === null ? undefined : outcome.at + BUBBLE_MS;
   const told = seeingStreak(before.told, streak, at, {
     after,
     alreadySaid: (kind) => memory.has(kind, at),
   });
-  if (told === before.told) return before;
-  if (told.saying === before.told.saying || after !== undefined) return { ...before, told };
-  return { ...before, told, luck: Math.random(), round: 0 };
+  const read = { ...before, read: streak };
+  if (told === before.told) return read;
+  if (told.saying === before.told.saying || after !== undefined) return { ...read, told };
+  return { ...read, told, luck: Math.random(), round: 0 };
 }
 
 // What the bubble holds once `last` is the last outcome: a new outcome draws a new luck and
@@ -41,6 +50,29 @@ function streakRead(before: Said, streak: Home["streak"], at: number, memory: St
 function changed(before: Said, last: LastOutcome): Said {
   if (last === before.last) return before;
   return sameOutcome(before.last, last) ? { ...before, last } : { ...before, last, luck: Math.random(), round: 0 };
+}
+
+/** What the bubble holds once the engine answered `action` at `at`: the outcome, and whether a care has been given. */
+export function hearing(before: Said, action: CareAction, result: CareActionResult, at: number): Said {
+  const next = changed(before, heard(before.last, action, result, at));
+  const careGiven = givenCare(next.careGiven, result);
+  return careGiven === next.careGiven ? next : { ...next, careGiven };
+}
+
+/** What the bubble holds once the pet was tickled at `at`: a fit of tickles keeps its giggle (and its luck) while it goes on. */
+export function tickling(before: Said, at: number): Said {
+  return changed(before, tickled(before.last, at));
+}
+
+/**
+ * The streak's saying that Casa has to remember as said at `now`: the one the pet is
+ * saying, if any. What the pet says of the streak is remembered once it is said, not when
+ * it is read: one that is not due while Casa is open (the pet asleep, or left before it
+ * began) is said when it is again.
+ */
+export function shownSaying(said: Said, now: number, asleep: boolean): StreakSaying | null {
+  const { saying } = said.told;
+  return saying !== null && sayingDue(saying, now, asleep) ? saying : null;
 }
 
 /**
@@ -58,39 +90,25 @@ export function usePetBubble(
   now: number,
 ) {
   const memory = useMemo(() => streakMemory(pet.id), [pet.id]);
-  const [said, setSaid] = useState<Said>(() => ({
-    last: null,
-    luck: Math.random(),
-    round: 0,
-    careGiven: false,
-    told: { seen: null, saying: null },
-    read: null,
-  }));
+  const [said, setSaid] = useState<Said>(newSaid);
   // Each read of Casa that moves the streak may bring a moment the pet says once; the badge
   // finds the same ones with the same function (seeStreak), so each counts once in both.
   // Done while rendering, as the badge does (useStreakMoment), so the bubble never shows a
   // frame without the moment.
-  if (said.read !== streak) setSaid((before) => streakRead({ ...before, read: streak }, streak, Date.now(), memory));
-  // What the pet says of the streak is remembered once it is said, not when it is read:
-  // one that is not due while Casa is open (the pet asleep, or left before it began) is
-  // said when it is again.
-  const saying: StreakSaying | undefined = said.told.saying ?? undefined;
-  const sayingNow = saying !== undefined && sayingDue(saying, now, pet.asleep);
+  if (said.read !== streak) setSaid((before) => streakRead(before, streak, Date.now(), memory));
+  const shown = shownSaying(said, now, pet.asleep);
   useEffect(() => {
-    if (saying !== undefined && sayingNow) memory.add(saying.kind, saying.readAt);
-  }, [memory, saying, sayingNow]);
+    if (shown !== null) memory.add(shown.kind, shown.readAt);
+  }, [memory, shown]);
+  const saying: StreakSaying | undefined = said.told.saying ?? undefined;
   // Stable, so Casa's care taps (and their lock) live as long as Casa. An answer that
   // adds nothing to a giggle in course leaves it on screen.
   const hear = useCallback((action: CareAction, result: CareActionResult) => {
-    setSaid((before) => {
-      const next = changed(before, heard(before.last, action, result, Date.now()));
-      const careGiven = givenCare(next.careGiven, result);
-      return careGiven === next.careGiven ? next : { ...next, careGiven };
-    });
+    setSaid((before) => hearing(before, action, result, Date.now()));
   }, []);
   // A fit of tickles keeps its giggle (and its luck) while it goes on.
   const hearTickle = useCallback(() => {
-    setSaid((before) => changed(before, tickled(before.last, Date.now())));
+    setSaid((before) => tickling(before, Date.now()));
   }, []);
   // The introduction of the house lasts until the first care, whether Casa learns it from
   // its own read (`isFirstVisit`) or from the care it has just seen.
