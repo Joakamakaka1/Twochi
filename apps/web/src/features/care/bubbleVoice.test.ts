@@ -259,7 +259,6 @@ describe("a petting that raised nothing with the affection low but not under 30"
 describe("the header has no word with gender", () => {
   it("says the pet's state and sickness without an adjective that agrees with it", () => {
     expect(texts.care.asleep).toBe("Durmiendo");
-    expect(texts.care.awake).toBe("Con los ojos abiertos");
     expect(texts.care.moods.sick).toBe("Con malestar");
   });
 });
