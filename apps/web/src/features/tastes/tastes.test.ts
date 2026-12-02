@@ -8,6 +8,7 @@ import {
   rateTasteMutation,
   readTastes,
   TASTES_KEY,
+  tasteSaved,
   tasteSections,
   tastesNotice,
   tastesQuery,
@@ -315,5 +316,13 @@ describe("rating a taste", () => {
     await observer.mutate({ item_key: "pizza", affinity: 2 });
 
     expect(queryClient.getQueryData(TASTES_KEY)).toBeUndefined();
+  });
+});
+
+describe("tasteSaved", () => {
+  it("says which item was rated and how, in the face's own words", () => {
+    expect(tasteSaved({ item_key: "pizza", affinity: 2 })).toBe("Guardado: Pizza, me encanta");
+    expect(tasteSaved({ item_key: "ball", affinity: -2 })).toBe("Guardado: Pelota, lo odio");
+    expect(tasteSaved({ item_key: "pizza", affinity: 0 })).toBe("Guardado: Pizza, me da igual");
   });
 });

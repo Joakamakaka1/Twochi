@@ -144,10 +144,16 @@ describe("the first visit", () => {
     expect(isFirstVisit(pet, { ...NOBODY_YET, best: 2 })).toBe(false);
   });
 
-  it("is over once somebody cared today, even if it left no taste and no streak (a petting, a bath)", () => {
-    for (const today of ["counted", "you_missing", "partner_missing"] as const) {
+  it("is over once this person cared today, or both did, even if it left no taste and no streak (a petting, a bath)", () => {
+    for (const today of ["counted", "partner_missing"] as const) {
       expect(isFirstVisit(pet, { ...NOBODY_YET, today })).toBe(false);
     }
+  });
+
+  it("is also this person's first visit when only the partner cared, if it left no taste and no streak (TWO-128)", () => {
+    expect(isFirstVisit(pet, { ...NOBODY_YET, today: "you_missing" })).toBe(true);
+    expect(isFirstVisit({ discovered: { pizza: 0 } }, { ...NOBODY_YET, today: "you_missing" })).toBe(false);
+    expect(isFirstVisit(pet, { best: 1, today: "you_missing" })).toBe(false);
   });
 
   it("lets a need under 30 ask first: the pet does not introduce the house while its ring is marked", () => {
@@ -237,14 +243,14 @@ describe("the first care ends the introduction", () => {
 describe("a petting that raised nothing with the affection low but not under 30", () => {
   const enough = outcome("pet", { deltas: { affection: 0 } });
 
-  it("says «luego más» from 30 up to 60, as the hour's limit is remembered", () => {
-    for (const affection of [30, 45, 59]) {
+  it("says «luego más» from 30 up to 70, as the hour's limit is remembered", () => {
+    for (const affection of [30, 45, 69]) {
       expect(chooseBubble(stateOf({ needs: { affection } }), enough, FIRST)).toBe(phrases.petLater[0]);
     }
   });
 
-  it("says «ya está bien de mimos» from 60 up", () => {
-    for (const affection of [60, 80, 99.9]) {
+  it("says «ya está bien de mimos» from 70 up", () => {
+    for (const affection of [70, 80, 99.9]) {
       expect(chooseBubble(stateOf({ needs: { affection } }), enough, FIRST)).toBe(phrases.enough[0]);
     }
   });
@@ -284,5 +290,78 @@ describe("the taste phrases start with the item's name, as the reactions do", ()
         }
       }
     }
+  });
+});
+
+// TWO-128: each person gets the introduction, in order; asleep and unwell has its own words.
+describe("the introduction for each person (TWO-128)", () => {
+  it("goes in order, the first phrase first, whatever the luck", () => {
+    const n = phrases.intro.length;
+
+    for (const luck of LUCKS) {
+      for (let round = 0; round < n * 2; round += 1) {
+        expect(chooseBubble({ ...stateOf({ firstVisit: true }), round }, null, () => luck)).toBe(
+          phrases.intro[round % n],
+        );
+      }
+    }
+  });
+
+  it("starts with the greeting", () => {
+    expect(chooseBubble(stateOf({ firstVisit: true }), null, () => 0.999_999)).toBe(phrases.intro[0]);
+    expect(phrases.intro[0]).toContain("¡Hola!");
+  });
+
+  it("comes before a soft request: the house is presented first", () => {
+    const state = stateOf({ firstVisit: true, needs: { hunger: 45 } });
+
+    expect(chooseBubble(state, null, FIRST)).toBe(phrases.intro[0]);
+  });
+});
+
+describe("asleep and not feeling well (TWO-128)", () => {
+  const unwell = (needs: Partial<NeedValues> = {}, round = 0) =>
+    ({ ...stateOf({ asleep: true, mood: "sick", needs }), round }) satisfies BubbleState;
+
+  it("says it feels better asleep when every need is 30 or more", () => {
+    for (const luck of LUCKS) {
+      for (let round = 0; round < 12; round += 1) {
+        expect(phrases.asleepSick.better).toContain(chooseBubble(unwell({ hunger: 30 }, round), null, () => luck));
+      }
+    }
+  });
+
+  it("says it does not feel well when any need is under 30", () => {
+    for (const luck of LUCKS) {
+      for (let round = 0; round < 12; round += 1) {
+        expect(phrases.asleepSick.unwell).toContain(chooseBubble(unwell({ hunger: 29.9 }, round), null, () => luck));
+      }
+    }
+  });
+
+  it("is a different situation for a screen reader once it feels better", () => {
+    expect(bubbleSituation(unwell({ hunger: 10 }), null)).toBe("asleep:unwell");
+    expect(bubbleSituation(unwell(), null)).toBe("asleep:better");
+    expect(bubbleSituation(stateOf({ asleep: true }), null)).toBe("asleep");
+  });
+
+  it("keeps the cheerful dreams for a healthy pet asleep", () => {
+    for (const luck of LUCKS) {
+      expect(phrases.asleep.afternoon).toContain(chooseBubble(stateOf({ asleep: true }), null, () => luck));
+    }
+  });
+
+  it("has several phrases of each, all asleep, none gendered, and the good news never says it is unwell", () => {
+    for (const list of [phrases.asleepSick.better, phrases.asleepSick.unwell]) {
+      expect(list.length).toBeGreaterThanOrEqual(6);
+      for (const phrase of list) expect(phrase).toMatch(/^(Zzz|Mmm)/);
+    }
+    for (const phrase of phrases.asleepSick.better) expect(phrase).not.toMatch(/no me encuentro|mal/i);
+  });
+
+  it("is still beaten by what just happened", () => {
+    const petted = outcome("pet", { deltas: { affection: 10 } });
+
+    expect(phrases.asleepSick.unwell).not.toContain(chooseBubble(unwell({ hunger: 10 }), petted, FIRST));
   });
 });

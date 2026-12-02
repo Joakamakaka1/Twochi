@@ -838,6 +838,48 @@ async def test_the_model_cannot_change_a_memory_it_was_not_shown(
     assert delete not in contents  # a delete of nothing shown is nothing
 
 
+async def test_a_memory_the_speaker_shared_is_shown_but_the_worker_never_retires_it(
+    couples: Couples, worker: PostgresDatabase
+) -> None:
+    # Sharing a memory (TWO-76) takes it out of what the worker may retire
+    # (`worker_retire` only retires private ones), so whatever the model chooses about
+    # it changes nothing of it.
+    couple = await couples.create()
+    chat = await talk(couples, couple, "Mi perro se llama Rex")
+    shared = await remember(
+        couples, couple, "Bruno tiene un perro llamado Rex.", visibility="couple"
+    )
+    update, delete = "Bruno tiene un perro, Rex.", "Bruno ya no tiene perro."
+    extractor = FakeMemoryExtractor(
+        candidates=[
+            memory_candidate(update, chat.said),
+            memory_candidate(delete, chat.said),
+        ],
+        choices={
+            update: MemoryChoice(MemoryAction.UPDATE, shared),
+            delete: MemoryChoice(MemoryAction.DELETE, shared),
+        },
+    )
+
+    await run(worker, chat.id, extractor)
+
+    # It is shown to the model as context.
+    (request,) = extractor.reconcile_requests
+    assert shared in {m.id for case in request.cases for m in case.similar}
+    # An update leaves the new memory private beside it, a delete does nothing, and the
+    # shared memory is as it was: the person unshares or forgets it (TWO-124).
+    untouched = await couples.admin.fetch(
+        "select superseded_by, deleted_at, visibility from app.memories where id = $1",
+        shared,
+    )
+    assert untouched[0]["superseded_by"] is None
+    assert untouched[0]["deleted_at"] is None
+    assert untouched[0]["visibility"] == "couple"
+    contents = {text_at(r, "content") for r in await kept(couples, chat.id)}
+    assert update in contents
+    assert delete not in contents
+
+
 # What the extractor reads.
 
 

@@ -22,6 +22,7 @@ from twochi_data.history import PostgresMessageHistoryRepository
 from twochi_data.memories import PostgresMemoryRepository
 from twochi_data.persona import PostgresPersonaTraitRepository
 from twochi_data.pets import PostgresPetRepository
+from twochi_data.recollections import PostgresRecollectionRepository
 from twochi_data.sessions import PostgresSessionRepository
 from twochi_data.sql import (
     CONNECT_ERRORS,
@@ -50,6 +51,7 @@ class PostgresTransaction:
         self._history = PostgresMessageHistoryRepository(connection)
         self._memories = PostgresMemoryRepository(connection)
         self._feedback = PostgresFeedbackRepository(connection)
+        self._recollections = PostgresRecollectionRepository(connection)
 
     @property
     def pets(self) -> PostgresPetRepository:
@@ -94,6 +96,10 @@ class PostgresTransaction:
     @property
     def feedback(self) -> PostgresFeedbackRepository:
         return self._feedback
+
+    @property
+    def recollections(self) -> PostgresRecollectionRepository:
+        return self._recollections
 
 
 class PostgresDatabase:

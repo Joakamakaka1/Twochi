@@ -25,7 +25,13 @@ from twochi_domain.ids import (
     TraitId,
     UserId,
 )
-from twochi_domain.memory import MemoryCandidate, MemoryChoice, StoredMemory
+from twochi_domain.memory import (
+    KeptMemory,
+    MemoryCandidate,
+    MemoryChoice,
+    StoredMemory,
+    Visibility,
+)
 from twochi_domain.needs import Need
 from twochi_domain.persona import (
     PersonaTrait,
@@ -715,6 +721,28 @@ class MemoryRepository(Protocol):
         ...
 
 
+class RecollectionRepository(Protocol):
+    """The memories as the person of the transaction may read them (the Recuerdos
+    screen): what they told the pet and what their partner shared, never what the
+    partner kept private. The vector and the sources stay out."""
+
+    async def active_on(self, pet_ids: Sequence[PetId]) -> Sequence[KeptMemory]:
+        """The active memories of these pets that the person may read, in no order: the
+        domain sorts them."""
+        ...
+
+    async def get(self, memory_id: MemoryId) -> KeptMemory | None:
+        """A memory the person may read, retired or not; None if unknown or hidden."""
+        ...
+
+    async def set_visibility(
+        self, memory_id: MemoryId, speaker: UserId, visibility: Visibility
+    ) -> KeptMemory | None:
+        """Change who reads a memory that `speaker` told and that is still active, and
+        return it as stored; None, and nothing changed, if there is no such memory."""
+        ...
+
+
 class JobQueueError(TwochiError):
     """A job could not be enqueued. Its adapter translates the provider's errors."""
 
@@ -904,6 +932,9 @@ class Transaction(Protocol):
 
     @property
     def memories(self) -> MemoryRepository: ...
+
+    @property
+    def recollections(self) -> RecollectionRepository: ...
 
     @property
     def history(self) -> MessageHistoryRepository: ...

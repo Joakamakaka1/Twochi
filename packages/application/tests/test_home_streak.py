@@ -80,6 +80,39 @@ async def test_a_new_day_of_the_couples_zone_does_not_break_the_streak(
     assert await streak_at(db, couple, datetime(2026, 11, 24, 8, 0, tzinfo=UTC)) == 0
 
 
+async def test_the_streak_that_ended_the_day_before_yesterday_is_in_the_home(
+    couples: Couples, db: PostgresDatabase
+) -> None:
+    couple = await couples.create(updated_at=datetime(2026, 11, 17, tzinfo=UTC))
+    # Both cared on the 18th, 19th and 20th; nobody on the 21st, which broke it.
+    for day in (18, 19, 20):
+        await pets(db, couple, couple.alice, datetime(2026, 11, day, 10, 0, tzinfo=UTC))
+        await pets(db, couple, couple.bruno, datetime(2026, 11, day, 11, 0, tzinfo=UTC))
+
+    day_after = FixedClock(datetime(2026, 11, 22, 12, 0, tzinfo=UTC))
+    later = FixedClock(datetime(2026, 11, 23, 12, 0, tzinfo=UTC))
+    broke_yesterday = await get_home(couple.actor(couple.bruno), db=db, clock=day_after)
+    broke_before = await get_home(couple.actor(couple.bruno), db=db, clock=later)
+
+    assert broke_yesterday.streak.ended == 3
+    assert broke_before.streak.ended == 0
+
+
+async def test_the_record_to_beat_is_the_longest_streak_before_the_current_one(
+    couples: Couples, db: PostgresDatabase
+) -> None:
+    couple = await couples.create(updated_at=datetime(2026, 11, 10, tzinfo=UTC))
+    # Both cared on the 12th to the 15th, nobody on the 16th; then the 17th to the 21st.
+    for day in (12, 13, 14, 15, 17, 18, 19, 20, 21):
+        await pets(db, couple, couple.alice, datetime(2026, 11, day, 10, 0, tzinfo=UTC))
+        await pets(db, couple, couple.bruno, datetime(2026, 11, day, 11, 0, tzinfo=UTC))
+    now = FixedClock(datetime(2026, 11, 22, 12, 0, tzinfo=UTC))
+
+    home = await get_home(couple.actor(couple.bruno), db=db, clock=now)
+
+    assert (home.streak.current, home.streak.best, home.streak.to_beat) == (5, 5, 4)
+
+
 async def test_today_and_the_best_streak_are_said_from_the_callers_side(
     couples: Couples, db: PostgresDatabase
 ) -> None:
@@ -94,5 +127,9 @@ async def test_today_and_the_best_streak_are_said_from_the_callers_side(
     bruno = await get_home(couple.actor(couple.bruno), db=db, clock=now)
     alice = await get_home(couple.actor(couple.alice), db=db, clock=now)
 
-    assert bruno.streak == Streak(current=2, best=2, today=TodayState.YOU_MISSING)
-    assert alice.streak == Streak(current=2, best=2, today=TodayState.PARTNER_MISSING)
+    assert bruno.streak == Streak(
+        current=2, best=2, today=TodayState.YOU_MISSING, ended=0, to_beat=0
+    )
+    assert alice.streak == Streak(
+        current=2, best=2, today=TodayState.PARTNER_MISSING, ended=0, to_beat=0
+    )

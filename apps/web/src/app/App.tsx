@@ -2,7 +2,16 @@ import { QueryClientProvider, useMutation, useQueryClient } from "@tanstack/reac
 import { Component, Suspense, useRef } from "react";
 import type { ReactNode } from "react";
 
-import { AuthGate, careActionMutation, ChatSheet, HomeScreen, PersonaScreen, SignOutButton, TastesSection } from "../features";
+import {
+  AuthGate,
+  careActionMutation,
+  ChatSheet,
+  HomeScreen,
+  MemoriesScreen,
+  PersonaScreen,
+  SignOutButton,
+  TastesSection,
+} from "../features";
 import type { ChatSlot } from "../features";
 import { ApiProvider, texts, useApi, useCloseOnBack } from "../shared";
 import type { Screen } from "../shared";
@@ -75,6 +84,14 @@ function ScreenView({ screen }: { screen: Screen }) {
         <ChunkBoundary>
           <Suspense fallback={<p>{texts.loading}</p>}>
             <PersonaScreen tastes={<TastesSection />} signOut={<SignOutButton />} />
+          </Suspense>
+        </ChunkBoundary>
+      );
+    case "memories":
+      return (
+        <ChunkBoundary>
+          <Suspense fallback={<p>{texts.loading}</p>}>
+            <MemoriesScreen />
           </Suspense>
         </ChunkBoundary>
       );

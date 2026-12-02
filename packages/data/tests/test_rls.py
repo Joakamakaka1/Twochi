@@ -450,9 +450,10 @@ GRANTS = {
     "conversations": {"SELECT", "INSERT", "UPDATE"},
     "messages": {"SELECT", "INSERT", "UPDATE"},
     "feedback": {"SELECT", "INSERT", "UPDATE"},
-    # What a person told the pet is read, never written, from a token: the worker writes
-    # it (TWO-72) and the Recuerdos screen will share and forget it (TWO-76).
-    "memories": {"SELECT"},
+    # What a person told the pet is read from a token, and the one thing a token writes
+    # is who reads it (`visibility`, TWO-76): the worker writes the memory itself
+    # (TWO-72), and forgetting one will be a column more (TWO-124).
+    "memories": {"SELECT", "UPDATE"},
 }
 
 PRIVILEGES = ["SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE"]
@@ -1607,7 +1608,8 @@ async def test_a_note_has_something_to_read_and_a_limit(
 
 
 # The memories (TWO-72). What a person told the pet is private to them (`speaker_read`),
-# unless it was shared with the couple; no token writes one.
+# unless it was shared with the couple; no token writes one, and the only thing a token
+# changes of one is its `visibility` (TWO-76).
 
 MEMORY_COUNT = "select count(*) as value from app.memories where id = any($1::uuid[])"
 
@@ -1683,7 +1685,6 @@ async def test_a_second_couple_reads_none_of_the_memories_of_the_first(
         "select couple_id, pet_id, speaker_user_id, kind, content || 'x', "
         "md5(content || 'x'), importance, embedding, embedding_model, "
         "extraction_version from app.memories where id = $1",
-        "update app.memories set visibility = 'couple' where id = $1",
         "update app.memories set deleted_at = now() where id = $1",
         "update app.memories set content = 'otro' where id = $1",
         "delete from app.memories where id = $1",
@@ -1705,3 +1706,246 @@ async def test_no_token_writes_a_memory(couples: Couples, statement: str) -> Non
                 await connection.execute(statement, memory)
     finally:
         await connection.close()
+
+
+# Sharing a memory with the couple and taking it back (TWO-76): the person who told it
+# changes its `visibility`, while it is active, and nothing else of it.
+
+SHARE = (
+    "with changed as ("
+    "  update app.memories set visibility = $2 where id = $1 returning id"
+    ") select count(*) as value from changed"
+)
+
+
+async def visibility_in_db(couples: Couples, memory: UUID) -> str:
+    rows = await couples.admin.fetch(
+        "select visibility from app.memories where id = $1", memory
+    )
+    return text_at(rows[0], "visibility")
+
+
+@pytest.mark.parametrize("url", [ADMIN_URL, API_URL])
+async def test_the_speaker_shares_a_memory_and_takes_it_back(
+    couples: Couples, url: str
+) -> None:
+    couple = await couples.create()
+    memory = await add_memory(couples, couple, speaker=couple.bruno, content="Plan.")
+    claims = couple.actor(couple.bruno).claims
+
+    assert await as_authenticated(claims, SHARE, memory, "couple", url=url) == 1
+    assert await visibility_in_db(couples, memory) == "couple"
+    # Alice now reads it, as a memory shared with the couple.
+    assert (
+        await as_authenticated(
+            couple.actor(couple.alice).claims, MEMORY_COUNT, [memory], url=url
+        )
+        == 1
+    )
+
+    assert await as_authenticated(claims, SHARE, memory, "speaker", url=url) == 1
+    assert await visibility_in_db(couples, memory) == "speaker"
+    assert (
+        await as_authenticated(
+            couple.actor(couple.alice).claims, MEMORY_COUNT, [memory], url=url
+        )
+        == 0
+    )
+
+
+@pytest.mark.parametrize("visibility", ["speaker", "couple"])
+@pytest.mark.parametrize("to", ["speaker", "couple"])
+@pytest.mark.parametrize("url", [ADMIN_URL, API_URL])
+async def test_the_other_person_changes_the_visibility_of_nothing_they_did_not_tell(
+    couples: Couples, url: str, visibility: str, to: str
+) -> None:
+    couple = await couples.create()
+    memory = await add_memory(
+        couples,
+        couple,
+        speaker=couple.bruno,
+        content="De Bruno.",
+        visibility=visibility,
+    )
+
+    changed = await as_authenticated(
+        couple.actor(couple.alice).claims, SHARE, memory, to, url=url
+    )
+
+    assert changed == 0
+    assert await visibility_in_db(couples, memory) == visibility
+
+
+@pytest.mark.parametrize("to", ["speaker", "couple"])
+@pytest.mark.parametrize("url", [ADMIN_URL, API_URL])
+async def test_a_second_couple_changes_the_visibility_of_nothing_of_the_first(
+    couples: Couples, url: str, to: str
+) -> None:
+    ours, theirs = await couples.create(), await couples.create()
+    memory = await add_memory(couples, theirs, speaker=theirs.bruno, content="Suya.")
+    shared = await add_memory(
+        couples, theirs, speaker=theirs.alice, content="Otra.", visibility="couple"
+    )
+
+    for person in (ours.alice, ours.bruno):
+        for target in (memory, shared):
+            assert (
+                await as_authenticated(
+                    ours.actor(person).claims, SHARE, target, to, url=url
+                )
+                == 0
+            )
+
+    assert await visibility_in_db(couples, memory) == "speaker"
+    assert await visibility_in_db(couples, shared) == "couple"
+
+
+@pytest.mark.parametrize("url", [ADMIN_URL, API_URL])
+async def test_an_update_never_returns_what_the_other_person_told_in_private(
+    couples: Couples, url: str
+) -> None:
+    couple = await couples.create()
+    memory = await add_memory(
+        couples, couple, speaker=couple.bruno, content="Secreto de Bruno."
+    )
+    leak = (
+        "with changed as ("
+        "  update app.memories set visibility = 'couple' where id = $1 "
+        "  returning content"
+        ") select count(*) as value from changed"
+    )
+
+    leaked = await as_authenticated(
+        couple.actor(couple.alice).claims, leak, memory, url=url
+    )
+
+    assert leaked == 0
+    assert await visibility_in_db(couples, memory) == "speaker"
+
+
+async def test_a_deleted_memory_keeps_its_visibility(couples: Couples) -> None:
+    couple = await couples.create()
+    memory = await add_memory(couples, couple, speaker=couple.bruno, content="Fuera.")
+    await couples.admin.execute(
+        "update app.memories set deleted_at = now() where id = $1", memory
+    )
+
+    changed = await as_authenticated(
+        couple.actor(couple.bruno).claims, SHARE, memory, "couple"
+    )
+
+    assert changed == 0
+    assert await visibility_in_db(couples, memory) == "speaker"
+
+
+@pytest.mark.parametrize("retirement", ["deleted", "replaced"])
+async def test_a_retired_memory_stays_shared_when_the_speaker_takes_it_back(
+    couples: Couples, retirement: str
+) -> None:
+    couple = await couples.create()
+    memory = await add_memory(
+        couples, couple, speaker=couple.bruno, content="Fuera.", visibility="couple"
+    )
+    if retirement == "deleted":
+        await couples.admin.execute(
+            "update app.memories set deleted_at = now() where id = $1", memory
+        )
+    else:
+        new = await add_memory(couples, couple, speaker=couple.bruno, content="Nueva.")
+        await couples.admin.execute(
+            "update app.memories set superseded_by = $2 where id = $1", memory, new
+        )
+
+    changed = await as_authenticated(
+        couple.actor(couple.bruno).claims, SHARE, memory, "speaker"
+    )
+
+    assert changed == 0
+    assert await visibility_in_db(couples, memory) == "couple"
+
+
+async def test_a_replaced_memory_keeps_its_visibility(couples: Couples) -> None:
+    couple = await couples.create()
+    new = await add_memory(couples, couple, speaker=couple.bruno, content="Nueva.")
+    old = await add_memory(couples, couple, speaker=couple.bruno, content="Vieja.")
+    await couples.admin.execute(
+        "update app.memories set superseded_by = $2 where id = $1", old, new
+    )
+
+    changed = await as_authenticated(
+        couple.actor(couple.bruno).claims, SHARE, old, "couple"
+    )
+
+    assert changed == 0
+    assert await visibility_in_db(couples, old) == "speaker"
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        "update app.memories set content = 'otro' where id = $1",
+        "update app.memories set content_hash = 'otro' where id = $1",
+        "update app.memories set deleted_at = now() where id = $1",
+        "update app.memories set superseded_by = id where id = $1",
+        "update app.memories set speaker_user_id = subject_user_id where id = $1",
+        "update app.memories set subject_user_id = speaker_user_id where id = $1",
+        "update app.memories set couple_id = gen_random_uuid() where id = $1",
+        "update app.memories set pet_id = gen_random_uuid() where id = $1",
+        "update app.memories set kind = 'joke' where id = $1",
+        "update app.memories set importance = 10 where id = $1",
+        "update app.memories set embedding = embedding where id = $1",
+        "update app.memories set access_count = 9 where id = $1",
+        "update app.memories set last_accessed_at = now() where id = $1",
+        "update app.memories set created_at = now() where id = $1",
+        "update app.memories set source_message_ids = '{}' where id = $1",
+        "update app.memories set visibility = 'couple', content = 'otro' where id = $1",
+        "update app.memories set visibility = 'couple', deleted_at = now() "
+        "where id = $1",
+        "delete from app.memories where id = $1",
+    ],
+)
+async def test_the_speaker_changes_nothing_of_a_memory_but_its_visibility(
+    couples: Couples, statement: str
+) -> None:
+    couple = await couples.create()
+    memory = await add_memory(couples, couple, speaker=couple.bruno, content="Plan.")
+
+    connection = await connect(ADMIN_URL)
+    try:
+        async with connection.transaction():
+            await connection.execute("set local role authenticated")
+            await connection.execute(
+                "select set_config('request.jwt.claims', $1, true)",
+                json.dumps(dict(couple.actor(couple.bruno).claims)),
+            )
+            with pytest.raises(Exception, match="permission denied"):
+                await connection.execute(statement, memory)
+    finally:
+        await connection.close()
+
+
+@pytest.mark.parametrize("value", ["private", "", "COUPLE", "partner"])
+async def test_a_memory_takes_no_visibility_but_speaker_or_couple(
+    couples: Couples, value: str
+) -> None:
+    couple = await couples.create()
+    memory = await add_memory(couples, couple, speaker=couple.bruno, content="Plan.")
+
+    with pytest.raises(Exception, match="memories_visibility_check"):
+        await as_authenticated(couple.actor(couple.bruno).claims, SHARE, memory, value)
+
+    assert await visibility_in_db(couples, memory) == "speaker"
+
+
+async def test_a_token_without_the_second_factor_shares_nothing(
+    couples: Couples,
+) -> None:
+    couple = await couples.create()
+    memory = await add_memory(couples, couple, speaker=couple.bruno, content="Plan.")
+
+    changed = await as_authenticated(
+        couple.actor(couple.bruno, aal="aal1").claims, SHARE, memory, "couple"
+    )
+
+    assert changed == 0
+    assert await visibility_in_db(couples, memory) == "speaker"

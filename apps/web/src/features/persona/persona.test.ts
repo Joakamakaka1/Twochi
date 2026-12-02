@@ -1,7 +1,7 @@
 import { MutationObserver, QueryClient } from "@tanstack/react-query";
 import { describe, expect, it } from "vitest";
 
-import { ApiError, AUTH_HEADER, createApi, texts } from "../../shared";
+import { ApiError, AUTH_HEADER, createApi, NetworkError, texts } from "../../shared";
 import type { Persona, PersonaTrait, StyleSample } from "../../shared";
 import {
   addSampleMutation,
@@ -13,12 +13,16 @@ import {
   deleteTraitMutation,
   draftProblem,
   missingForVoice,
+  panelBlocks,
   PERSONA_KEY,
   personaNotice,
   personaTabs,
   readPersona,
+  removalFocus,
   sampleDraftProblem,
+  savedNotice,
   styleSamplesSection,
+  tabAfterKey,
   wasStored,
   writeFailure,
 } from "./persona";
@@ -654,5 +658,91 @@ describe("writeFailure", () => {
     expect(writeFailure(new Error("network"))).toBe(texts.failure);
     expect(writeFailure(new ApiError(401))).toBeNull();
     expect(writeFailure(undefined)).toBeNull();
+  });
+
+  it("tells a write the network never carried from one the API refused", () => {
+    expect(writeFailure(new NetworkError("offline"))).toBe(texts.errors.offline);
+    expect(writeFailure(new NetworkError("server"))).toBe(texts.errors.server);
+    expect(writeFailure(new ApiError(502))).toBe(texts.errors.server);
+  });
+});
+
+describe("panelBlocks", () => {
+  it("shows what is missing, then the traits and the samples, and the tastes after them in «Cómo soy yo»", () => {
+    expect(panelBlocks("me")).toEqual(["missing", "mine", "samples", "aboutMeByPartner", "tastes"]);
+  });
+
+  it("shows what you say of your partner, then what they say of themselves, in «Cómo te veo»", () => {
+    expect(panelBlocks("partner")).toEqual(["aboutPartnerByMe", "aboutPartnerByThem"]);
+  });
+
+  it("never puts the tastes before the traits or the samples", () => {
+    const blocks = panelBlocks("me");
+
+    expect(blocks.indexOf("tastes")).toBeGreaterThan(blocks.indexOf("mine"));
+    expect(blocks.indexOf("tastes")).toBeGreaterThan(blocks.indexOf("samples"));
+  });
+});
+
+describe("removalFocus", () => {
+  const ids = ["a", "b", "c"];
+
+  it("sends the focus to the item that follows the one removed", () => {
+    expect(removalFocus(ids, "a")).toBe("b");
+    expect(removalFocus(ids, "b")).toBe("c");
+  });
+
+  it("sends it to the one before when the last was removed", () => {
+    expect(removalFocus(ids, "c")).toBe("b");
+  });
+
+  it("sends it to the list's heading (null) when the only item was removed", () => {
+    expect(removalFocus(["a"], "a")).toBeNull();
+  });
+
+  it("sends it to the heading when the item is not in the list", () => {
+    expect(removalFocus(ids, "z")).toBeNull();
+    expect(removalFocus([], "a")).toBeNull();
+  });
+});
+
+describe("tabAfterKey", () => {
+  const tabs = ["me", "partner", "third"] as const;
+
+  it("moves to the next tab with the right arrow, and wraps from the last to the first", () => {
+    expect(tabAfterKey(tabs, "me", "ArrowRight")).toBe("partner");
+    expect(tabAfterKey(tabs, "third", "ArrowRight")).toBe("me");
+  });
+
+  it("moves to the previous tab with the left arrow, and wraps from the first to the last", () => {
+    expect(tabAfterKey(tabs, "partner", "ArrowLeft")).toBe("me");
+    expect(tabAfterKey(tabs, "me", "ArrowLeft")).toBe("third");
+  });
+
+  it("goes to the first tab with Home and to the last with End", () => {
+    expect(tabAfterKey(tabs, "partner", "Home")).toBe("me");
+    expect(tabAfterKey(tabs, "partner", "End")).toBe("third");
+  });
+
+  it("leaves every other key alone", () => {
+    expect(tabAfterKey(tabs, "me", "Enter")).toBeNull();
+    expect(tabAfterKey(tabs, "me", "ArrowDown")).toBeNull();
+    expect(tabAfterKey(tabs, "me", "a")).toBeNull();
+  });
+
+  it("does nothing for a tab that is not in the list", () => {
+    expect(tabAfterKey(tabs, "other" as never, "ArrowRight")).toBeNull();
+  });
+});
+
+describe("savedNotice", () => {
+  it("says what was saved, with the text, for every write of the Ficha", () => {
+    expect(savedNotice("traitAdded", "Odia el cilantro")).toBe("Rasgo añadido: «Odia el cilantro»");
+    expect(savedNotice("traitEdited", "Odia el cilantro")).toBe("Rasgo guardado: «Odia el cilantro»");
+    expect(savedNotice("traitDeleted", "Odia el cilantro")).toBe("Rasgo borrado: «Odia el cilantro»");
+    expect(savedNotice("traitOn", "Canta en la ducha")).toBe("Tu mascota usará «Canta en la ducha»");
+    expect(savedNotice("traitOff", "Canta en la ducha")).toBe("Tu mascota ya no usará «Canta en la ducha»");
+    expect(savedNotice("sampleAdded", "jajaja vale")).toBe("Muestra añadida: «jajaja vale»");
+    expect(savedNotice("sampleDeleted", "jajaja vale")).toBe("Muestra borrada: «jajaja vale»");
   });
 });
