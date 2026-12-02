@@ -2551,6 +2551,30 @@ async def test_a_retired_memory_is_a_404_problem_for_whoever_told_it(
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("visibility", ["speaker", "couple"])
+async def test_a_token_mixing_two_couples_changes_no_memory(
+    couples: Couples, game: TestClient, visibility: str
+) -> None:
+    ours, theirs = await couples.create(), await couples.create()
+    ours_memory = await remember(couples, ours, ours.bruno, "Nuestra.", visibility)
+    theirs_memory = await remember(couples, theirs, theirs.bruno, "Suya.", visibility)
+    # Our caretaker's id with the other couple's claim.
+    forged_mix = token(sub=str(ours.bruno), couple_id=str(theirs.id))
+
+    for target in (ours_memory, theirs_memory):
+        for to in ("speaker", "couple"):
+            response = share_memory(game, forged_mix, target, {"visibility": to})
+
+            assert response.status_code == 404
+            assert response.json()["code"] == "not_found"
+    stored = await couples.admin.fetch(
+        "select visibility from app.memories where id = any($1::uuid[])",
+        [ours_memory, theirs_memory],
+    )
+    assert [row["visibility"] for row in stored] == [visibility, visibility]
+
+
+@pytest.mark.anyio
 @pytest.mark.parametrize(
     "body",
     [

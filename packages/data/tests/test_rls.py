@@ -1838,6 +1838,32 @@ async def test_a_deleted_memory_keeps_its_visibility(couples: Couples) -> None:
     assert await visibility_in_db(couples, memory) == "speaker"
 
 
+@pytest.mark.parametrize("retirement", ["deleted", "replaced"])
+async def test_a_retired_memory_stays_shared_when_the_speaker_takes_it_back(
+    couples: Couples, retirement: str
+) -> None:
+    couple = await couples.create()
+    memory = await add_memory(
+        couples, couple, speaker=couple.bruno, content="Fuera.", visibility="couple"
+    )
+    if retirement == "deleted":
+        await couples.admin.execute(
+            "update app.memories set deleted_at = now() where id = $1", memory
+        )
+    else:
+        new = await add_memory(couples, couple, speaker=couple.bruno, content="Nueva.")
+        await couples.admin.execute(
+            "update app.memories set superseded_by = $2 where id = $1", memory, new
+        )
+
+    changed = await as_authenticated(
+        couple.actor(couple.bruno).claims, SHARE, memory, "speaker"
+    )
+
+    assert changed == 0
+    assert await visibility_in_db(couples, memory) == "couple"
+
+
 async def test_a_replaced_memory_keeps_its_visibility(couples: Couples) -> None:
     couple = await couples.create()
     new = await add_memory(couples, couple, speaker=couple.bruno, content="Nueva.")
