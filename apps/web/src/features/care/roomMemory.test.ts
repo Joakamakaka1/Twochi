@@ -1,10 +1,20 @@
 import { QueryClient } from "@tanstack/react-query";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { rememberRoom, roomQuery } from "./roomMemory";
 
 const BRU = "6f1f2a40-0000-4000-8000-000000000001";
 const OTHER = "6f1f2a40-0000-4000-8000-000000000002";
+
+// Newer Node versions give tests a real `sessionStorage`, shared by every test of the process: the
+// tests of the cache run without one, as in a browser that refuses it, and the ones of the visit
+// give their own storage.
+beforeEach(() => {
+  vi.stubGlobal("sessionStorage", undefined);
+});
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
 
 // The room is read as Casa reads it when it mounts: from the cache the app already has.
 const opens = (queryClient: QueryClient, petId: string, asleep: boolean) =>
@@ -41,7 +51,7 @@ describe("the room Casa remembers", () => {
     expect(await opens(queryClient, OTHER, false)).toBe("kitchen");
   });
 
-  it("is forgotten with the rest of the cache when someone signs out", async () => {
+  it("is forgotten with the rest of the cache when someone signs out, where there is no tab storage", async () => {
     const queryClient = new QueryClient();
     rememberRoom(queryClient, BRU, "bathroom");
 
