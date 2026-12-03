@@ -1,17 +1,30 @@
 import { useMemo, useState } from "react";
 
-import { isAuthFailure } from "../../shared";
+import { failureText } from "../../shared";
 import type { CareAction, CareActionResult } from "../../shared";
-import { proposalId, proposalTaps } from "./proposals";
-import type { Proposal, SendCare } from "./proposals";
+import { proposalId, proposalTaps, raisesOf } from "./proposals";
+import type { Proposal, Raise, SendCare } from "./proposals";
 
 /**
- * What a button shows after a tap: waiting for the engine, failed (tap again, same key), or
- * answered, applied or refused. No entry, or idle: not tapped.
+ * What a button shows after a tap: waiting for the engine, failed (with why, tap again, same
+ * key), or answered, applied (with what it raised) or refused. No entry, or idle: not tapped.
  */
-export type Tapped = { state: "idle" } | { state: "pending" } | { state: "failed" } | { state: "answered"; applied: boolean };
+export type Tapped =
+  | { state: "idle" }
+  | { state: "pending" }
+  | { state: "failed"; text: string }
+  | { state: "answered"; applied: boolean; raises: readonly Raise[] };
 
 const IDLE: Tapped = { state: "idle" };
+
+/**
+ * A tap that failed: it says which failure it was, as every other screen does, or nothing
+ * after an auth failure, as the gate takes over.
+ */
+export function tapAfterError(error: unknown): Tapped {
+  const text = failureText(error);
+  return text === null ? IDLE : { state: "failed", text };
+}
 
 /**
  * The taps on one turn's buttons: how each stands, whether a care is in flight (the others
@@ -35,11 +48,10 @@ export function useProposalTaps(send: SendCare, onCare: (action: CareAction, res
     flight.then(
       (result) => {
         onCare(proposal.action, result);
-        mark(id, { state: "answered", applied: result.applied });
+        mark(id, { state: "answered", applied: result.applied, raises: raisesOf(result.deltas) });
       },
       (error: unknown) => {
-        // After an auth failure the gate takes over: nothing to say here.
-        mark(id, isAuthFailure(error) ? IDLE : { state: "failed" });
+        mark(id, tapAfterError(error));
       },
     );
   };

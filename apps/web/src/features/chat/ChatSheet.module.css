@@ -85,6 +85,14 @@
   font-size: var(--text-lg);
 }
 
+/* The pet's reaction, when the sheet covers the pet: beside «Cerrar», where it is seen as it comes. */
+.reaction {
+  flex: none;
+  margin-inline-start: auto;
+  font-size: var(--text-xl);
+  line-height: 1;
+}
+
 /* The sheet's heading takes the focus when it opens; the ring is for the keyboard's. */
 .title:focus:not(:focus-visible) {
   outline: none;
@@ -182,8 +190,12 @@
   font-size: var(--text-sm);
 }
 
+/* A notice shrinks (and scrolls) before it pushes the form out of a sheet too short for both. */
 .failure {
   display: flex;
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow-y: auto;
   align-items: center;
   gap: var(--space-3);
   margin: 0;

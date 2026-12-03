@@ -1,7 +1,10 @@
-/* The pet's requests, one row of buttons under its answer and above the form. */
+/* The pet's requests, one row of buttons under its answer and above the form. On a screen
+   too short for the sheet, with the keyboard up, they scroll before the form is pushed out. */
 .proposals {
   display: flex;
-  flex: none;
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow-y: auto;
   flex-wrap: wrap;
   gap: var(--space-2);
   margin: 0;

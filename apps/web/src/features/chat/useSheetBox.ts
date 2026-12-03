@@ -1,6 +1,9 @@
-import { useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
+import type { RefObject } from "react";
 
-import { sheetBox } from "./sheetBox";
+import { isLaidOut } from "./history";
+
+import { coversPet, sheetBox } from "./sheetBox";
 import type { SheetBox, VisibleViewport } from "./sheetBox";
 
 function read(): VisibleViewport {
@@ -46,8 +49,48 @@ function subscribe(onChange: () => void): () => void {
   };
 }
 
-/** The chat sheet's height and place for the screen as it is now, above the keyboard. */
-export function useSheetBox(tall: boolean): SheetBox {
+/**
+ * What the sheet's `content` holds besides its `list`: all of it but the list, though it overflows
+ * the sheet (the list shrinks to nothing first). It is measured when the content or the list change
+ * size and when what they hold changes (buttons come, a notice goes), null until it is open.
+ */
+function useFixedHeight(content: RefObject<HTMLElement | null>, list: RefObject<HTMLElement | null>): number | null {
+  const [fixed, setFixed] = useState<number | null>(null);
+  useEffect(() => {
+    const area = content.current;
+    const lines = list.current;
+    if (area === null || lines === null) return;
+    const measure = () => {
+      // The content is as high as the dialog once open; the list may be squeezed to nothing.
+      if (!isLaidOut(area)) return;
+      const rest = area.scrollHeight - lines.clientHeight;
+      setFixed((now) => (now === rest ? now : rest));
+    };
+    const resized = new ResizeObserver(measure);
+    resized.observe(area);
+    resized.observe(lines);
+    const changed = new MutationObserver(measure);
+    changed.observe(area, { childList: true, subtree: true, characterData: true });
+    return () => {
+      resized.disconnect();
+      changed.disconnect();
+    };
+  }, [content, list]);
+  return fixed;
+}
+
+/**
+ * The chat sheet's height and place for the screen as it is now, above the keyboard, and
+ * whether it covers Casa's pet. It is never lower than its content needs (`content` and its
+ * `list`, to measure it).
+ */
+export function useSheetBox(
+  tall: boolean,
+  content: RefObject<HTMLElement | null>,
+  list: RefObject<HTMLElement | null>,
+): SheetBox & { coversPet: boolean } {
   const view = useSyncExternalStore(subscribe, snapshot);
-  return sheetBox(view, tall);
+  const fixed = useFixedHeight(content, list);
+  const box = sheetBox(view, tall, fixed);
+  return { ...box, coversPet: coversPet(view, box) };
 }
