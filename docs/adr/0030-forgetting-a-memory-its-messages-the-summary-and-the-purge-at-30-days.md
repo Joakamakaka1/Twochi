@@ -14,12 +14,31 @@
 
 `DELETE /api/memories/{id}` (204) llama a `forget_memory`, que en **una transacción**, con el token de la persona y bajo RLS:
 
-1. Bloquea la conversación de la que salió la memoria (`source_conversation_id`), como hace la extracción, para que lo que una escribe lo vea la otra.
+1. Bloquea las conversaciones de las que salieron la memoria y sus versiones anteriores (`source_conversation_id`), como hace la extracción, para que lo que una escribe lo vea la otra. Después bloquea la fila de la memoria (`select … for update`) y relee la cadena: ver «Carrera con una sustitución».
 2. Toma como orígenes los `source_message_ids` de la memoria **y**, de cada uno, la respuesta de la mascota (`reply_to`) y el mensaje al que contesta: la frase de la persona puede estar en la respuesta, y al revés. Solo los de quien llama.
 3. Retira (`deleted_at`) la memoria, **las versiones anteriores que sustituyó** (`superseded_by`, hacia atrás: olvidar «le gusta el sushi y el ramen» olvida también «le gusta el sushi») y **todas las demás de la persona que citan alguno de esos mensajes**, activas o ya sustituidas, incluido el episodio de la conversación, que cita todos los mensajes de la persona. Olvidar el episodio es, pues, olvidar toda la conversación. Una memoria sustituida también se retira: lleva el texto olvidado y, sin esto, nunca se purgaría.
 4. Marca `forgotten_at` en los mensajes de origen de todas ellas.
 
-Solo la persona que la contó puede olvidarla, y solo mientras está activa. Cualquier otro caso (no existe, sustituida, la contó su pareja, es de otra pareja, token sin segundo factor) es un 404 `not_found` igual para todos. Repetir el `DELETE` de una memoria que esa misma persona ya olvidó responde igual que el primero (204), como pide el [ADR 0017](0017-writes-that-set-a-value-need-no-key.md): quien la olvidó sigue leyendo su fila. El caso de uso aplica la regla en el dominio (`may_forget`); las políticas la repiten.
+Solo la persona que la contó puede olvidarla, y solo mientras está activa **o la descartó la extracción** (ver abajo). Cualquier otro caso (no existe, sustituida, la contó su pareja, es de otra pareja, token sin segundo factor) es un 404 `not_found` igual para todos. Repetir el `DELETE` de una memoria que esa misma persona ya olvidó responde igual que el primero (204), como pide el [ADR 0017](0017-writes-that-set-a-value-need-no-key.md): quien la olvidó sigue leyendo su fila. El caso de uso aplica la regla en el dominio (`may_forget`); las políticas la repiten.
+
+### «Olvidada por la persona» y «descartada por la extracción»
+
+`deleted_at` lo rellenan dos caminos: la persona al olvidar y la extracción cuando el modelo descarta una memoria (acción «delete», [ADR 0026](0026-the-memory-extraction-and-what-the-worker-may-write.md)). Solo la primera ha olvidado lo que la memoria cita: la segunda sigue con sus mensajes de origen vivos, con las memorias hermanas (también una compartida que la pareja lee) y con el resumen que los lleva. Si el `DELETE` contestara 204 sin más ante cualquiera de las dos, quien pulsa «Olvida esto» sobre una tarjeta que ya no está activa (la lista estaba en caché) creería haber olvidado algo que sigue vivo.
+
+La regla, en `KeptMemory` y calculada por la consulta (`twochi_data.recollections`):
+
+- **Olvidada** (`forgotten`): retirada (`deleted_at`) y **ninguno** de sus `source_message_ids` sigue sin `forgotten_at`. Un `DELETE` repetido sobre ella es un 204 que no cambia nada.
+- **Descartada** (`dropped`): retirada, no sustituida y con **algún** mensaje de origen aún sin olvidar. Quien la contó puede olvidarla: se marcan los mensajes (y las respuestas de la mascota y las preguntas, como siempre), se retiran las hermanas y las versiones anteriores y se descarta el resumen, todo como con una memoria activa y sin volver a tocar su propio `deleted_at` (que conserva el momento en que la extracción la retiró; la política `speaker_forget` tampoco deja actualizar una ya retirada). Repetirlo ya no cambia nada: sus mensajes quedan olvidados y pasa a contar como olvidada.
+- Una memoria **sustituida** que no está olvidada sigue siendo un 404: se olvida la vigente, que se lleva la cadena.
+- Una memoria retirada sin mensajes de origen cuenta como olvidada: no hay nada más que olvidar.
+
+La cadena (`_CHAIN`) recorre también las versiones anteriores ya retiradas, para que olvidar de nuevo llegue a todo lo que citan.
+
+### Carrera con una sustitución en otra conversación
+
+Entre que el caso de uso lee la memoria y el repositorio la olvida, la extracción de **otra** conversación puede sustituirla por otra memoria (`superseded_by`). Sin protección se olvidaría la vieja y sobreviviría la nueva. Se elige **las dos cosas**: la cadena solo parte de una memoria que sigue siendo la última versión (`superseded_by is null`), y antes de leerla por segunda vez el olvido toma la fila con `select … for update`. Con el bloqueo, una sustitución en curso espera al olvido, y un olvido que esperó a una sustitución, la ve y no encuentra la memoria (404): la persona relee la lista y olvida la vigente. El orden es siempre el de la extracción, **las conversaciones primero y la memoria después**, así que no hay interbloqueo con ella (que bloquea su conversación antes de escribir). Una memoria ya retirada no se bloquea: nadie la sustituye ya (la extracción solo sustituye las activas) y el token de la persona no puede actualizarla.
+
+La carrera inversa (la extracción guarda una memoria que cita lo olvidado mientras el olvido espera el bloqueo de la conversación) ya la cerraba el bloqueo de la conversación: el olvido retira, tras él, todo lo que cita los mensajes olvidados, también lo que se guardó mientras esperaba. Lo cubre un test con una transacción que hace de extracción.
 
 ### La pareja deja de leer lo compartido, también contra la base
 
@@ -63,3 +82,7 @@ Forgetting no bloquea ninguna conversación si la memoria no tiene `source_conve
 - Cambio de permisos de `authenticated` sobre `memories` y `messages` y del rol del worker sobre `memories`: zona delicada y de control. Lo cubren los tests de dos personas y dos parejas (también con un token que mezcla el `sub` de una con el `couple_id` de la otra) en `packages/data/tests/test_rls.py`, `test_worker_role.py`, `packages/application/tests/test_forget_memory.py` y `apps/api/tests/test_app.py`.
 - Lo que ya entró en un prompt o en una respuesta antes de olvidar no se recupera. Las copias de seguridad guardan lo olvidado hasta que caduquen a los 30 días ([Datos y vectores](../arquitectura/esquema.md), «Backups»).
 - El prompt del turno lee los mensajes con `forgotten_at` nulo (consulta de la capa de datos, `twochi_data.chat`) y un resumen que ya no lleva lo olvidado. Las memorias en el prompt (TWO-75) tendrán que leer solo las no retiradas, por su propio rol.
+
+## Límites conocidos
+
+- **La cascada de la purga borra versiones antiguas que nadie olvidó.** Si X fue sustituida por Y e Y se retira como hermana de otra memoria olvidada y se purga a los 30 días, X cae con ella (`superseded_by` en cascada). Solo se pierde historial propio de la persona: la versión vieja ya no era activa, no se lee en ninguna pantalla y, sin la nueva, la clave foránea no deja conservarla ni soltar el puntero la devolvería a la vida. Se acepta.

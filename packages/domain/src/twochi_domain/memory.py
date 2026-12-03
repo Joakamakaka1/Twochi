@@ -236,8 +236,10 @@ class Visibility(StrEnum):
 @dataclass(frozen=True, slots=True)
 class KeptMemory:
     """A memory as a person sees it on Recuerdos: the sentence, who told it and who may
-    read it. `retired` is set when it was replaced by another or forgotten, and
-    `forgotten` when it was forgotten."""
+    read it. `retired` is set when it was replaced by another, dropped by the extraction
+    or forgotten; `forgotten` when the person forgot it, and `dropped` when the
+    extraction retired it (action «delete») without the person having forgotten what
+    it came from."""
 
     id: MemoryId
     pet_id: PetId
@@ -248,8 +250,12 @@ class KeptMemory:
     occurred_at: datetime | None
     created_at: datetime
     retired: bool
-    # Retired because the person forgot it (and not because a newer one replaced it).
+    # Retired and what it came from forgotten: the person forgot it, not a newer one
+    # that replaced it or the extraction that dropped it.
     forgotten: bool = False
+    # Retired by the extraction, not replaced, and what it came from is not forgotten:
+    # the person may still forget it, with the messages and memories that cite them.
+    dropped: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -307,8 +313,9 @@ def may_change_visibility(memory: KeptMemory, person: UserId) -> bool:
 
 def may_forget(memory: KeptMemory, person: UserId) -> bool:
     """Whether `person` may forget the memory: only who told it, and only while it is
-    active. The partner who reads a memory shared with them did not tell it."""
-    return memory.speaker == person and not memory.retired
+    active or the extraction dropped it (what it came from is still to forget). The
+    partner who reads a memory shared with them did not tell it."""
+    return memory.speaker == person and (not memory.retired or memory.dropped)
 
 
 def purge_cutoff(now: datetime) -> datetime:

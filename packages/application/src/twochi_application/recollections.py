@@ -91,11 +91,15 @@ async def forget_memory(cmd: ForgetMemory, *, db: Database) -> None:
     memories that cite those messages are retired with it and the rolling summary of the
     conversation is dropped, so that it is rebuilt from what is left. One transaction.
 
-    Only who told a memory, while it is active, may forget it: any other case is
-    MemoryNotFoundError, as if it did not exist, and nothing changes. The database says
-    the same through its policies; this is the rule they must also meet. Forgetting a
-    memory the same person already forgot changes nothing and does not fail: a repeated
-    `DELETE` answers as the first (ADR 0017).
+    Only who told a memory, while it is active, may forget it, and also after the
+    extraction dropped it (`dropped`): it is retired but what it came from is still
+    there, so the rest is done all the same, without touching its own `deleted_at`. Any
+    other case is MemoryNotFoundError, as if it did not exist, and nothing changes. The
+    database says the same through its policies; this is the rule they must also meet.
+    Forgetting a memory the same person already forgot (`forgotten`: retired and what
+    it came from forgotten) changes nothing and does not fail: a repeated `DELETE`
+    answers as the first (ADR 0017). A memory replaced meanwhile, by another
+    conversation, is not found either (ADR 0030).
     """
     async with db.transaction(cmd.actor) as tx:
         memory = await tx.recollections.get(cmd.memory_id)

@@ -3,6 +3,7 @@ share a memory: what the pet they care for keeps of what they told it, and what 
 partner shared with their own pet. Never the partner's private memories, whatever the
 query that fetched them returned."""
 
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
@@ -189,6 +190,20 @@ def test_a_retired_memory_is_not_forgotten_again() -> None:
     retired = memory("Retirada.", speaker=BRUNO, pet=PET_OF_ALICE, retired=True)
 
     assert not may_forget(retired, BRUNO)
+
+
+def test_a_memory_the_extraction_dropped_may_still_be_forgotten_by_who_told_it() -> (
+    None
+):
+    dropped = replace(
+        memory("Descartada.", speaker=BRUNO, pet=PET_OF_ALICE, retired=True),
+        dropped=True,
+    )
+
+    assert may_forget(dropped, BRUNO)
+    assert not may_forget(dropped, ALICE)
+    # Once what it came from is forgotten it is not dropped any more: it is forgotten.
+    assert not may_forget(replace(dropped, dropped=False, forgotten=True), BRUNO)
 
 
 def test_a_memory_with_no_speaker_is_nobodys_to_forget() -> None:
