@@ -10,7 +10,7 @@ memories and no job for the worker. Every answer can be marked «eso no lo dirí
 
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from conftest import API_URL, Couples, TestCouple
@@ -33,6 +33,12 @@ from twochi_application.history import (
     give_feedback,
     list_messages,
 )
+from twochi_application.persona import (
+    ChangePersonaTrait,
+    DeletePersonaTrait,
+    change_persona_trait,
+    delete_persona_trait,
+)
 from twochi_application.ports import MessageRole, PetVoice, VoiceFailure
 from twochi_application.testing import FakeJobQueue, FakePetVoice, FixedClock
 from twochi_data.database import PostgresDatabase
@@ -40,7 +46,7 @@ from twochi_data.sql import Row
 from twochi_domain.catalog import FoodKey
 from twochi_domain.chat import CONVERSATION_IDLE, ChatMode
 from twochi_domain.feedback import FeedbackVerdict
-from twochi_domain.ids import PetId
+from twochi_domain.ids import PetId, TraitId
 from twochi_domain.needs import Need
 from twochi_domain.turn import ActionKind, Animation, Emotion, ProposedAction, Turn
 
@@ -166,12 +172,13 @@ async def test_a_person_is_the_caretaker_of_one_pet_and_the_mirror_of_the_other(
     cared = await talk(db, alice, couple.pet_of_bruno.id, FakePetVoice(HELLO))
 
     assert (own.mode, cared.mode) == (ChatMode.MIRROR, ChatMode.NORMAL)
-    assert [
+    # Both conversations start at the same instant: they come back in no set order.
+    assert {
         (c["mode"], c["pet_id"]) for c in await conversations_of(couples, couple)
-    ] == [
+    } == {
         ("mirror", couple.pet_of_alice.id),
         ("normal", couple.pet_of_bruno.id),
-    ]
+    }
 
 
 async def test_the_mirror_answers_with_the_ficha_as_it_is_now(
@@ -188,9 +195,12 @@ async def test_the_mirror_answers_with_the_ficha_as_it_is_now(
     voice = FakePetVoice(HELLO)
 
     await talk(db, alice, pet, voice)
-    await couples.admin.execute(
-        "update app.persona_traits set content = 'Le encanta la montaña' where id = $1",
-        edited,
+    # A trait is only ever changed with its author's token, never as an admin.
+    await change_persona_trait(
+        ChangePersonaTrait(
+            alice, TraitId(UUID(edited)), content="Le encanta la montaña"
+        ),
+        db=db,
     )
     await talk(db, alice, pet, voice, at=LATER)
 
@@ -225,17 +235,19 @@ async def test_a_switched_off_or_deleted_trait_stays_out_of_the_mirror_too(
     couples: Couples, db: PostgresDatabase
 ) -> None:
     couple = await couples.create()
+    alice = couple.actor(couple.alice)
     off = await trait(couples, couple, "Odia el cilantro", author="bruno")
     gone = await trait(couples, couple, "Toca la guitarra")
-    await couples.admin.execute(
-        "update app.persona_traits set is_active = false where id = $1", off
+    # Alice switches off what Bruno wrote of her and deletes what she wrote.
+    await change_persona_trait(
+        ChangePersonaTrait(alice, TraitId(UUID(off)), is_active=False), db=db
     )
-    await couples.admin.execute(
-        "update app.persona_traits set deleted_at = now() where id = $1", gone
+    await delete_persona_trait(
+        DeletePersonaTrait(alice, TraitId(UUID(gone))), db=db, clock=FixedClock(T0)
     )
     voice = FakePetVoice(HELLO)
 
-    await talk(db, couple.actor(couple.alice), couple.pet_of_alice.id, voice)
+    await talk(db, alice, couple.pet_of_alice.id, voice)
 
     text = voice.requests[0].persona.text
     assert "cilantro" not in text
@@ -479,8 +491,8 @@ async def test_the_mirror_streams_its_turn_and_leaves_nothing_for_the_worker(
     assert end.result.mode is ChatMode.MIRROR
     assert end.result.turn.proposed_actions == ()
     assert queue.jobs == []
-    events = "select 1 from app.pet_events where couple_id = $1"
-    assert await rows(couples, events, couple.id) == []
+    game_events = "select 1 from app.pet_events where couple_id = $1"
+    assert await rows(couples, game_events, couple.id) == []
 
 
 async def test_every_answer_of_the_mirror_can_be_marked_as_not_me(

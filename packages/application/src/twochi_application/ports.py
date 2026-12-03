@@ -204,6 +204,13 @@ class PersonaVersionRepository(Protocol):
         must be locked, so two turns never number the same version."""
         ...
 
+    async def find(
+        self, pet_id: PetId, rendered: RenderedPersona
+    ) -> PersonaVersionId | None:
+        """The version with this content if the caretaker already stored it, or None.
+        Read-only: the person a pet represents never writes a version (ADR 0031)."""
+        ...
+
 
 class MessageRole(StrEnum):
     """Who says a message: the person who talks, or the pet."""
@@ -497,7 +504,7 @@ class ChatRepository(Protocol):
         claim: Claim,
         user: UserId,
         reply: VoiceReply,
-        persona_version: PersonaVersionId,
+        persona_version: PersonaVersionId | None,
         *,
         at: datetime,
         dropped: Sequence[DroppedProposal] = (),
@@ -505,7 +512,8 @@ class ChatRepository(Protocol):
         """Mark a pending message done and store the pet's answer to it, with the
         proposals the engine dropped from it; False, and nothing stored, if it no
         longer waits (given up as lost meanwhile). The reply's turn carries only the
-        buttons."""
+        buttons. The version is None in the mirror when the caretaker has not stored
+        that Ficha yet."""
         ...
 
     async def fail(

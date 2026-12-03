@@ -7,6 +7,7 @@ and its marks are its own, and nobody else reads them, the partner included.
 
 import json
 import uuid
+from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -63,6 +64,16 @@ def token_of(
     return jwt.encode(claims, SIGNING_KEY, algorithm="ES256", headers={"kid": KID})
 
 
+_OPEN: list[TestClient] = []
+
+
+@pytest.fixture(autouse=True)
+def _close_clients() -> Iterator[None]:
+    yield
+    while _OPEN:
+        _OPEN.pop().__exit__(None, None, None)
+
+
 def client_with(turn: Turn = HELLO) -> TestClient:
     verifier = TokenVerifier(
         issuer=ISSUER, audience=AUDIENCE, signing_key=lambda _token: public_jwk()
@@ -73,7 +84,11 @@ def client_with(turn: Turn = HELLO) -> TestClient:
         clock=FixedClock(NOW),
         voice=FakePetVoice(turn),
     )
-    return TestClient(app, raise_server_exceptions=False)
+    # Entered, so every request of a test runs on one event loop, as the connection
+    # pool needs; the fixture below leaves it when the test is over.
+    client = TestClient(app, raise_server_exceptions=False).__enter__()
+    _OPEN.append(client)
+    return client
 
 
 def talk(
