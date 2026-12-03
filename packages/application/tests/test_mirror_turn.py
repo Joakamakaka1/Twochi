@@ -726,7 +726,14 @@ async def test_the_mirror_recalls_nothing_and_never_asks_the_embedder(
 
     assert [request.memories for request in voice.requests] == [(), ()]
     assert embedder.queries == []
-    assert await rows(couples, "select 1 from app.memory_retrievals") == []
+    assert (
+        await rows(
+            couples,
+            "select 1 from app.memory_retrievals where couple_id = $1",
+            couple.id,
+        )
+        == []
+    )
     (state,) = await rows(
         couples,
         "select access_count, last_accessed_at from app.memories where id = $1",

@@ -10,9 +10,10 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from twochi_agent.dev_voice import DevPetVoice
 from twochi_agent.pydantic_ai_voice import PydanticAiPetVoice
+from twochi_agent.voyage_embedder import VoyageEmbedder
 from twochi_api.app import NoJobQueue, create_app
 from twochi_api.auth import TokenVerifier
-from twochi_application.ports import Clock, JobQueue, PetVoice
+from twochi_application.ports import Clock, Embedder, JobQueue, PetVoice
 from twochi_data.database import PostgresDatabase
 from twochi_messaging.sqs import SqsJobQueue, sqs_client
 
@@ -39,6 +40,12 @@ class ApiSettings(BaseSettings):
     anthropic_api_key: SecretStr | None = Field(
         default=None, validation_alias="ANTHROPIC_API_KEY"
     )
+    # Voyage's key, for the pet to recall what it was told: `dev` on a local machine,
+    # from the same .env; production gets it with TWO-78. Without it, the pet answers
+    # with no memories.
+    voyage_api_key: SecretStr | None = Field(
+        default=None, validation_alias="VOYAGE_API_KEY"
+    )
     # The worker's queue (a URL, not a secret). Locally `just up` makes it in the AWS
     # emulator and `just api` reads it; production gets it with TWO-78. Without it, the
     # jobs a turn leaves behind are dropped.
@@ -63,6 +70,15 @@ def build_voice(settings: ApiSettings, clock: Clock) -> PetVoice | None:
     # Supabase over verified TLS, and the development voice stays off.
     if settings.environment == "local" and not settings.database_require_tls:
         return DevPetVoice(environment=settings.environment)
+    return None
+
+
+def build_embedder(settings: ApiSettings) -> Embedder | None:
+    """What embeds the pet's query to recall: Voyage with its key, and none without it,
+    which leaves the pet answering with no memories."""
+    key = settings.voyage_api_key
+    if key is not None and key.get_secret_value().strip():
+        return VoyageEmbedder(key.get_secret_value().strip())
     return None
 
 
@@ -100,4 +116,5 @@ def build_app() -> FastAPI:
         clock=clock,
         voice=build_voice(settings, clock),
         queue=build_queue(settings),
+        embedder=build_embedder(settings),
     )

@@ -1,6 +1,6 @@
 """The chat (GLOSSARY.md, «Conversación» and «Turno»): a person writes and the pet
-answers with its voice. Three short transactions, and the voice outside all of them
-(Arquitectura y convenciones, «Un caso de uso de principio a fin»).
+answers with its voice. Short transactions, and the voice and the embedder outside all
+of them (Arquitectura y convenciones, «Un caso de uso de principio a fin»).
 
 The answer comes whole (`take_turn`) or by parts (`stream_turn`): the pet's mood, its
 text as it is written and, last, the turn. Both are the same three transactions, and
@@ -9,7 +9,12 @@ buttons come from it, never from the parts.
 
 The mode comes from the person's place on the pet, never from the client (ADR 0031): the
 caretaker talks in `normal`; the person it represents tries how it sounds in `mirror`,
-which has its own conversations and changes nothing of the game."""
+which has its own conversations and changes nothing of the game.
+
+The pet recalls what the caretaker told it in other conversations (ADR 0032): between
+the first transaction and the voice the message is embedded, with two seconds, and a
+short transaction reads the nearest memories the caretaker may read. A pet that cannot
+recall answers anyway, and the mirror never recalls."""
 
 import asyncio
 import logging
@@ -27,6 +32,7 @@ from twochi_application.ports import (
     Clock,
     ConversationHistory,
     Database,
+    Embedder,
     JobQueue,
     MessageRole,
     MessageStatus,
@@ -52,6 +58,14 @@ from twochi_domain.chat import (
 )
 from twochi_domain.errors import TwochiError
 from twochi_domain.ids import PersonaVersionId, PetId
+from twochi_domain.memory import (
+    RECALL_CANDIDATES,
+    RECALL_QUERY_TIMEOUT,
+    Recalled,
+    rank,
+    recall_query,
+    recallable_by,
+)
 from twochi_domain.persona import PetPeople, RenderedPersona, render_persona
 from twochi_domain.pet import Pet, read_pet
 from twochi_domain.proposals import Vetted, vet_proposals
@@ -142,10 +156,18 @@ class _Open:
     history: ConversationHistory
     request: VoiceRequest
     deadline: datetime
+    # What the pet was given of other conversations, to record with its answer.
+    recalled: tuple[Recalled, ...] = ()
 
 
 async def take_turn(
-    cmd: TakeTurn, *, db: Database, voice: PetVoice, queue: JobQueue, clock: Clock
+    cmd: TakeTurn,
+    *,
+    db: Database,
+    voice: PetVoice,
+    queue: JobQueue,
+    clock: Clock,
+    embedder: Embedder | None = None,
 ) -> TurnResult:
     """Answer the person's message with the pet's voice, once per key.
 
@@ -156,8 +178,10 @@ async def take_turn(
     changes the pet, and its proposals are never applied (ADR 0016). Once an answer is
     stored, the slow work is enqueued for the worker; a queue that fails never breaks
     the turn. In the mirror there are no buttons and nothing is enqueued (ADR 0031).
+    Without an embedder, or with one that fails or takes over two seconds, the pet
+    answers without recalling (ADR 0032).
     """
-    opened = await _begin(cmd, db=db, clock=clock)
+    opened = await _begin(cmd, db=db, clock=clock, embedder=embedder)
     if isinstance(opened, TurnResult):
         return opened
     answer = await _ask(voice, opened.request, deadline=opened.deadline, clock=clock)
@@ -165,7 +189,13 @@ async def take_turn(
 
 
 async def stream_turn(
-    cmd: TakeTurn, *, db: Database, voice: PetVoice, queue: JobQueue, clock: Clock
+    cmd: TakeTurn,
+    *,
+    db: Database,
+    voice: PetVoice,
+    queue: JobQueue,
+    clock: Clock,
+    embedder: Embedder | None = None,
 ) -> AsyncIterator[TurnEvent]:
     """The same turn by parts: the events of the pet answering, in order.
 
@@ -178,9 +208,10 @@ async def stream_turn(
     The text shown is checked before it is shown, with what the caretaker must never
     read (ADR 0022): an avoided topic or a style sample said whole stops the answer, and
     what was shown is replaced by the fixed phrase. Nothing else is final until the
-    end: the stored message, the metrics and the buttons come from the whole turn.
+    end: the stored message, the metrics and the buttons come from the whole turn. The
+    memories are read before the first event, as in `take_turn`.
     """
-    opened = await _begin(cmd, db=db, clock=clock)
+    opened = await _begin(cmd, db=db, clock=clock, embedder=embedder)
     if isinstance(opened, TurnResult):
         return _only(_event_of(opened))
     return _answering(opened, db=db, voice=voice, queue=queue, clock=clock)
@@ -194,9 +225,11 @@ async def _only(event: TurnEvent) -> AsyncIterator[TurnEvent]:
     yield event
 
 
-async def _begin(cmd: TakeTurn, *, db: Database, clock: Clock) -> TurnResult | _Open:
+async def _begin(
+    cmd: TakeTurn, *, db: Database, clock: Clock, embedder: Embedder | None
+) -> TurnResult | _Open:
     # The first transaction: a message already answered gives its turn, a new one is
-    # claimed as pending with everything the voice will hear.
+    # claimed as pending with everything the voice will hear but the memories.
     user = cmd.actor.user_id
     async with db.transaction(cmd.actor) as tx:
         now = clock.now()
@@ -221,6 +254,12 @@ async def _begin(cmd: TakeTurn, *, db: Database, clock: Clock) -> TurnResult | _
         if claim is None:
             # The key was taken on another pet meanwhile: not this request's to answer.
             raise TurnInProgressError
+    # The mirror recalls nothing: its talk is no one's memory (ADR 0031 and 0032).
+    recalled = (
+        await _recall(cmd, pet.id, history, db=db, clock=clock, embedder=embedder)
+        if mode is ChatMode.NORMAL and embedder is not None
+        else ()
+    )
     request = VoiceRequest(
         pet=read_pet(pet, now=now),
         persona=persona,
@@ -229,6 +268,7 @@ async def _begin(cmd: TakeTurn, *, db: Database, clock: Clock) -> TurnResult | _
         now=now,
         setting=setting,
         summary=history.summary,
+        memories=tuple(memory.content for memory in recalled),
     )
     return _Open(
         cmd=cmd,
@@ -239,7 +279,40 @@ async def _begin(cmd: TakeTurn, *, db: Database, clock: Clock) -> TurnResult | _
         history=history,
         request=request,
         deadline=now + TURN_BUDGET,
+        recalled=recalled,
     )
+
+
+async def _recall(
+    cmd: TakeTurn,
+    pet_id: PetId,
+    history: ConversationHistory,
+    *,
+    db: Database,
+    clock: Clock,
+    embedder: Embedder,
+) -> tuple[Recalled, ...]:
+    # What the pet remembers of what the caretaker said: the message and the end of the
+    # pet's last turn are embedded as a query, with no transaction open and two
+    # seconds; then a short transaction reads the nearest memories the caretaker may
+    # read. Whatever fails, the pet answers without them, and only the type of the
+    # error is logged: it may carry what was said (ADR 0032).
+    user = cmd.actor.user_id
+    previous = next(
+        (line.text for line in reversed(history.lines) if line.role is MessageRole.PET),
+        None,
+    )
+    try:
+        async with asyncio.timeout(RECALL_QUERY_TIMEOUT.total_seconds()):
+            reply = await embedder.embed_query(recall_query(cmd.text, previous))
+        async with db.transaction(cmd.actor) as tx:
+            near = await tx.recall.nearest(
+                pet_id, user, reply.vectors[0], limit=RECALL_CANDIDATES
+            )
+        return rank(recallable_by(user, pet_id, near), clock.now())
+    except Exception as error:
+        _log.warning("pet recall skipped: %s", type(error).__name__)
+        return ()
 
 
 async def _persona(
@@ -333,6 +406,9 @@ async def _settle(
                 # Given up as lost while the voice answered: its retry got the fixed
                 # phrase.
                 return _fallback(FallbackReason.VOICE_FAILED, mode)
+            # What the pet was given goes with the answer it was given for, and only
+            # when the answer comes out: a fixed phrase recalled nothing.
+            await tx.recall.record(claim.message_id, user, opened.recalled, at=at)
             result = TurnResult(turn=turn, mode=mode)
         if reason is not None:
             # Why is only logged, without content: a column the speaker reads would

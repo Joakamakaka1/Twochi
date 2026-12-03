@@ -80,7 +80,7 @@ from twochi_application.persona import (
     delete_style_sample,
     get_persona,
 )
-from twochi_application.ports import Clock, Database, JobQueue, PetVoice
+from twochi_application.ports import Clock, Database, Embedder, JobQueue, PetVoice
 from twochi_application.recollections import (
     change_memory_visibility,
     forget_memory,
@@ -123,12 +123,14 @@ def create_app(
     clock: Clock,
     voice: PetVoice | None = None,
     queue: JobQueue | None = None,
+    embedder: Embedder | None = None,
     stream_heartbeat: float = STREAM_HEARTBEAT_SECONDS,
 ) -> FastAPI:
     """Build the API around a configured token verifier and the adapters it needs.
 
     Without a voice, the chat answers 503 and every other route still works. Without a
     queue, the slow work a turn leaves behind is dropped: no worker is wired yet.
+    Without an embedder, the pet answers with no memories.
     `stream_heartbeat` is the seconds between the heartbeats of a streamed turn.
     """
     jobs: JobQueue = queue if queue is not None else NoJobQueue()
@@ -295,14 +297,26 @@ def create_app(
         command = turn_command(_actor(who), pet_id, body)
         if accepts_stream(request):
             events = await stream_turn(
-                command, db=db, voice=voice, queue=jobs, clock=clock
+                command,
+                db=db,
+                voice=voice,
+                queue=jobs,
+                clock=clock,
+                embedder=embedder,
             )
             return EventSourceResponse(
                 serve_events(events, heartbeat=stream_heartbeat),
                 headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
             )
         return turn_out(
-            await take_turn(command, db=db, voice=voice, queue=jobs, clock=clock)
+            await take_turn(
+                command,
+                db=db,
+                voice=voice,
+                queue=jobs,
+                clock=clock,
+                embedder=embedder,
+            )
         )
 
     # The caller's whole history with the pet, a page at a time: the newest, or the one
