@@ -14,7 +14,7 @@ import asyncio
 from collections.abc import Mapping
 from typing import Any, Protocol, cast
 
-import boto3  # pyright: ignore[reportMissingTypeStubs]
+from boto3.session import Session  # pyright: ignore[reportMissingTypeStubs]
 from botocore.config import Config  # pyright: ignore[reportMissingTypeStubs]
 from botocore.exceptions import ClientError  # pyright: ignore[reportMissingTypeStubs]
 
@@ -79,8 +79,10 @@ class BedrockRuntimeClient(Protocol):
 def bedrock_runtime_client() -> BedrockRuntimeClient:
     """A Bedrock runtime client for Stockholm that gives up fast and never retries by
     itself: screening is measured, not awaited, and the next job tries again. Endpoints
-    set in the environment are ignored on purpose."""
-    open_client: Any = boto3.client  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType]
+    set in the environment are ignored on purpose. It has a session of its own: boto3's
+    default one keeps the first credentials it finds for every client of the process, so
+    a client made here must not take them from, or leave them to, the queue's."""
+    session: Any = Session()
     config = Config(
         connect_timeout=2,
         read_timeout=8,
@@ -88,7 +90,7 @@ def bedrock_runtime_client() -> BedrockRuntimeClient:
         retries={"total_max_attempts": 1},
         ignore_configured_endpoint_urls=True,
     )
-    client: BedrockRuntimeClient = open_client(
+    client: BedrockRuntimeClient = session.client(
         "bedrock-runtime", region_name=REGION, config=config
     )
     return client
@@ -132,8 +134,10 @@ def _scores(answer: object) -> ScreeningScores:
     documents. A check the answer leaves out is read as having found nothing."""
     results = _mapping(_mapping(answer).get("results"))
     return ScreeningScores(
-        prompt_attack=_severities(results.get("promptAttack")),
-        content=_severities(results.get("contentFilter")),
+        prompt_attack=_severities(
+            results.get("promptAttack"), PROMPT_ATTACK_CATEGORIES
+        ),
+        content=_severities(results.get("contentFilter"), CONTENT_CATEGORIES),
         pii=_findings(results.get("sensitiveInformation")),
         pii_truncated=_truncated(results.get("sensitiveInformation")),
     )
@@ -168,21 +172,28 @@ def _entries(check: object) -> list[Mapping[str, Any]]:
     return [_mapping(entry) for entry in cast("list[object]", listed)]
 
 
-def _severities(check: object) -> dict[str, float]:
-    return {
+def _severities(check: object, asked: tuple[str, ...]) -> dict[str, float]:
+    """The scores of the categories that were asked for: what the answer names beyond
+    them is left out, so what is kept is bounded by the request."""
+    wanted = {name.lower() for name in asked}
+    scores = {
         _name(entry.get("category")): _score(entry.get("severityScore"))
         for entry in _entries(check)
     }
+    return {name: score for name, score in scores.items() if name in wanted}
 
 
 def _findings(check: object) -> tuple[PiiFinding, ...]:
-    """One finding per kind of data, whatever the number of times it appears: what is
-    kept stays small however much the message repeats."""
+    """One finding per kind of data asked for, whatever the number of times it appears:
+    what is kept stays small however much the message repeats."""
+    wanted = {name.lower() for name in PII_ENTITIES}
     highest: dict[str, float] = {}
     counts: dict[str, int] = {}
     for entry in _entries(check):
         kind = _name(entry.get("type"))
         confidence = _score(entry.get("confidenceScore"))
+        if kind not in wanted:
+            continue
         highest[kind] = max(confidence, highest.get(kind, 0.0))
         counts[kind] = counts.get(kind, 0) + 1
     return tuple(PiiFinding(kind, highest[kind], counts[kind]) for kind in highest)

@@ -141,20 +141,19 @@ def test_the_client_goes_to_stockholm_whatever_the_environment_says(
     assert client.meta.config.retries["total_max_attempts"] == 1
 
 
-def test_the_client_leaves_the_credentials_it_found_to_itself(
+def test_the_client_leaves_boto3s_default_session_alone(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # boto3's default session keeps the first credentials it finds for every client of
-    # the process: the queue's client, made afterwards, must not sign with these.
+    # The default session keeps the first credentials it finds for every client the
+    # process makes with `boto3.client`, the queue's among them: a Bedrock client that
+    # used it would leave its credentials to the queue (in a test, to the next one).
+    monkeypatch.setattr(boto3, "DEFAULT_SESSION", None)
     monkeypatch.setenv("AWS_ACCESS_KEY_ID", "bedrock-key")
     monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "bedrock-secret")
+
     bedrock_runtime_client()
-    monkeypatch.setenv("AWS_ACCESS_KEY_ID", "queue-key")
-    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "queue-secret")
 
-    other: Any = boto3.client("sqs", region_name=REGION)  # pyright: ignore[reportUnknownMemberType]
-
-    assert other._request_signer._credentials.access_key == "queue-key"
+    assert boto3.DEFAULT_SESSION is None  # pyright: ignore[reportUnknownMemberType]
 
 
 async def test_it_returns_the_scores_of_every_check() -> None:
