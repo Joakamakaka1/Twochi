@@ -159,10 +159,14 @@ class FakeSessionSummarizer:
     model: str = "fake"
     usage: VoiceUsage = field(default_factory=VoiceUsage)
     requests: list[SummaryRequest] = field(default_factory=list[SummaryRequest])
+    # Runs inside the call, to let a test change the world while the model thinks.
+    during_summarize: Callable[[], Awaitable[None]] | None = None
 
     async def summarize(self, request: SummaryRequest) -> SummaryReply:
         """The fixed summary; SessionSummarizerError if set to fail."""
         self.requests.append(request)
+        if self.during_summarize is not None:
+            await self.during_summarize()
         if self.fail:
             raise SessionSummarizerError("the summarizer failed")
         return SummaryReply(summary=self.summary, model=self.model, usage=self.usage)

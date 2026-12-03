@@ -4,7 +4,7 @@ import type { MouseEvent, ReactNode } from "react";
 
 import { texts } from "../../shared";
 import type { CareAction, CareActionResult, Home, Turn } from "../../shared";
-import { bubbleId, bubbleSituation, celebrating, chooseBubble, hintedNeed } from "./bubble";
+import { bubbleId, bubbleSituation, celebrating, chooseBubble, hintedNeed, streakShown } from "./bubble";
 import { CareDeltas } from "./CareDeltas";
 import type { CareFeedback } from "./CareDeltas";
 import { Celebration } from "./Celebration";
@@ -22,7 +22,7 @@ import { opensTray } from "./tray";
 import type { TrayAction } from "./tray";
 import { TraySheet } from "./TraySheet";
 import { useCareActions, useNow } from "./useHome";
-import { usePetBubble } from "./usePetBubble";
+import { usePetBubble, useStreakSaid } from "./usePetBubble";
 import { usePetStage } from "./usePetStage";
 import { usePetTouches } from "./usePetTouches";
 
@@ -104,6 +104,7 @@ export function PetHome({
   const bars = needBars(pet, now);
   const bubbleState = { pet, bars, now: now.getTime(), round, careFailed: care.failure !== null, firstVisit, saying };
   const bubble = chooseBubble(bubbleState, last, () => luck);
+  useStreakSaid(pet.id, streakShown(bubbleState, last));
   const healing = celebrating(last, now.getTime());
   const sick = pet.mood === "sick";
 

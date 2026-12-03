@@ -32,7 +32,7 @@ No escribe en ninguna otra tabla ni lee ninguna otra. Cada ticket que dé otro t
 
 ## Límites conocidos
 
-- Olvidar un mensaje que ya se plegó no lo saca del resumen, y el rol no ve la pregunta de una respuesta olvidada. Hoy no hay ruta para olvidar. El ticket que la añada tiene que borrar o regenerar el resumen cuando el mensaje olvidado quede dentro de lo que cubre, tratar igual la respuesta de la mascota y decidir qué pasa con `summary_through_message_id`, que referencia el mensaje sin `on delete`.
+- Resuelto en el [ADR 0030](0030-forgetting-a-memory-its-messages-the-summary-and-the-purge-at-30-days.md) (TWO-124): olvidar un mensaje descarta el resumen de su conversación con un trigger, que se rehace desde lo que queda; la respuesta de la mascota se marca con él y `summary_through_message_id` no estorba, porque los mensajes nunca se borran. Un pliegue en vuelo no se guarda si algo se olvidó mientras tanto.
 - La cola del worker se crea con una cola de mensajes fallidos y tres intentos por trabajo, para que un trabajo que siempre falla no pague a Haiku sin fin. TWO-78 tiene que repetirlo en Terraform.
 
 ## Consecuencias

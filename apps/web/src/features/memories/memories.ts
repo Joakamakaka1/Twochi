@@ -35,6 +35,19 @@ export interface VisibilityChange {
   visibility: MemoryVisibility;
 }
 
+/** The memory to forget: only the id travels, and the API says what went with it. */
+export interface Forgetting {
+  id: string;
+}
+
+export async function sendForgetting(api: ApiClient, { id }: Forgetting): Promise<void> {
+  // A 204 has no body to read: its status is the answer.
+  const { error, response } = await api.DELETE("/api/memories/{memory_id}", {
+    params: { path: { memory_id: id } },
+  });
+  if (!response.ok) throw apiError(response.status, error);
+}
+
 export async function sendVisibility(api: ApiClient, change: VisibilityChange): Promise<Memory> {
   const { data, error, response } = await api.PATCH("/api/memories/{memory_id}", {
     params: { path: { memory_id: change.id } },
@@ -53,7 +66,13 @@ export function withMemory(data: Memories, stored: Memory): Memories {
   return { ...data, mine: data.mine.map((each) => (each.id === stored.id ? stored : each)) };
 }
 
+/** The person's own list without this memory. What the partner shared never changes here. */
+export function withoutMemory(data: Memories, id: string): Memories {
+  return { ...data, mine: data.mine.filter((each) => each.id !== id) };
+}
+
 const CHANGE_KEY = ["memories", "visibility"] as const;
+const FORGET_KEY = ["memories", "forget"] as const;
 
 // Each change waits for the API's answer before the list shows it: the status region says
 // what the API stored, never what was only asked. One at a time, in the order tapped. A
@@ -78,6 +97,32 @@ export function visibilityMutation(api: ApiClient, queryClient: QueryClient) {
   });
 }
 
+// Forgetting waits for the API as well, one change at a time with sharing (the same scope):
+// the list shows it gone only once the API said so. The API also retires the memories that
+// came from the same messages, which this list cannot know, so it is read again. Forgetting
+// sets a state, so sending it again is safe (a repeated deletion answers 204 as the first). A
+// memory that is not the caller's to forget gets a 404, and the list is read again then.
+export function forgetMutation(api: ApiClient, queryClient: QueryClient) {
+  return mutationOptions({
+    mutationKey: FORGET_KEY,
+    scope: { id: "memories" },
+    mutationFn: (forgetting: Forgetting) => {
+      if (!isStillWanted(queryClient, FORGET_KEY, forgetting)) return Promise.reject(new LeftBehindError());
+      return sendForgetting(api, forgetting);
+    },
+    retry: retryApiWrite,
+    onSuccess: (_nothing, { id }) => {
+      // Nothing to write once the person has left: the next one's cache is theirs.
+      queryClient.setQueryData<Memories>(MEMORIES_KEY, (data) => (data === undefined ? data : withoutMemory(data, id)));
+    },
+    onSettled: async (_nothing, error) => {
+      if (error === null || (error instanceof ApiError && error.status === 404)) {
+        await queryClient.invalidateQueries({ queryKey: MEMORIES_KEY });
+      }
+    },
+  });
+}
+
 /** What the screen has to show: the memories, or why it has none yet. */
 export type MemoriesState =
   | { kind: "loading" }
@@ -90,6 +135,8 @@ export interface MemoryRow {
   content: string;
   state: string;
   toggle: { to: MemoryVisibility; label: string; name: string };
+  // Forgetting asks first: the button, what it is called for a screen reader and the question.
+  forget: { label: string; name: string; question: string; hint: string };
 }
 
 /** A memory the partner shared: the sentence, nothing to change. */
@@ -100,21 +147,25 @@ export interface SharedRow {
 
 /** The person's own memories, in the order the API gave (newest first), each with its button. */
 export function rowsOfMine(memories: readonly Memory[]): MemoryRow[] {
-  return memories.map((each) =>
-    each.visibility === "couple"
+  return memories.map((each) => ({
+    id: each.id,
+    content: each.content,
+    ...(each.visibility === "couple"
       ? {
-          id: each.id,
-          content: each.content,
           state: texts.memories.states.shared,
           toggle: { to: "speaker", label: texts.memories.unshare, name: texts.memories.unshareNamed(each.content) },
         }
       : {
-          id: each.id,
-          content: each.content,
           state: texts.memories.states.private,
           toggle: { to: "couple", label: texts.memories.share, name: texts.memories.shareNamed(each.content) },
-        },
-  );
+        }),
+    forget: {
+      label: texts.memories.forget,
+      name: texts.memories.forgetNamed(each.content),
+      question: texts.memories.forgetQuestion(each.content),
+      hint: texts.memories.forgetHint,
+    },
+  }));
 }
 
 export function rowsSharedWithMyPet(memories: readonly Memory[]): SharedRow[] {

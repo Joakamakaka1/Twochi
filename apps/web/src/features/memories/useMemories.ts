@@ -4,7 +4,7 @@ import type { RefObject } from "react";
 
 import { errorKind, focusHeading, texts, useApi } from "../../shared";
 import type { MemoryVisibility } from "../../shared";
-import { memoriesQuery, visibilityMutation, visibilityNotice, writeFailure } from "./memories";
+import { forgetMutation, memoriesQuery, visibilityMutation, visibilityNotice, writeFailure } from "./memories";
 import type { MemoriesState } from "./memories";
 
 /** The screen's reading: the memories, or why there are none yet. */
@@ -30,17 +30,25 @@ export function useMemoriesState(): { state: MemoriesState; retry: () => void } 
 }
 
 /**
- * Sharing a memory and taking it back, one at a time. `notice` is what the API stored, for the
- * status region, and `failure` says why the last change did not save, or null.
+ * Sharing a memory, taking it back and forgetting it, one at a time. `notice` is what the API
+ * stored, for the status region, and `failure` says why the last change did not save, or null.
+ * `forgotten` counts the memories forgotten, for the focus: a forgotten memory's card, and the
+ * button that had the focus, are gone.
  */
-export function useShareMemory() {
-  const mutation = useMutation(visibilityMutation(useApi(), useQueryClient()));
+export function useMemoryChanges() {
+  const api = useApi();
+  const queryClient = useQueryClient();
+  const sharing = useMutation(visibilityMutation(api, queryClient));
+  const forgetting = useMutation(forgetMutation(api, queryClient));
   const [notice, setNotice] = useState<string | null>(null);
-  const { mutate } = mutation;
+  const [forgotten, setForgotten] = useState(0);
+  const { mutate: share, reset: resetSharing } = sharing;
+  const { mutate: forget, reset: resetForgetting } = forgetting;
   return {
     change: (id: string, visibility: MemoryVisibility) => {
       setNotice(null);
-      mutate(
+      resetForgetting();
+      share(
         { id, visibility },
         {
           onSuccess: (stored) => {
@@ -49,9 +57,23 @@ export function useShareMemory() {
         },
       );
     },
-    saving: mutation.isPending ? mutation.variables.id : null,
+    forget: (id: string) => {
+      setNotice(null);
+      resetSharing();
+      forget(
+        { id },
+        {
+          onSuccess: () => {
+            setNotice(texts.memories.notices.forgotten);
+            setForgotten((count) => count + 1);
+          },
+        },
+      );
+    },
+    saving: sharing.isPending ? sharing.variables.id : forgetting.isPending ? forgetting.variables.id : null,
     notice,
-    failure: writeFailure(mutation.error),
+    forgotten,
+    failure: writeFailure(forgetting.error ?? sharing.error),
   };
 }
 
@@ -64,10 +86,16 @@ function focusFell(): boolean {
 /**
  * Where focus goes when the content changes under the person, to the screen's heading inside
  * `main`: when the list comes after a failure (the button that asked to try again is gone with
- * its card), and when a change was refused because the memory is no longer there (the list is
- * read again and its card goes, with the button that had focus).
+ * its card), when a change was refused because the memory is no longer there (the list is
+ * read again and its card goes, with the button that had focus), and when a memory was
+ * forgotten (its card goes, with the button that was asked to confirm).
  */
-export function useFocusOnChanges(screen: RefObject<HTMLElement | null>, state: MemoriesState, failure: string | null) {
+export function useFocusOnChanges(
+  screen: RefObject<HTMLElement | null>,
+  state: MemoriesState,
+  failure: string | null,
+  forgotten: number,
+) {
   const failed = useRef(false);
   useEffect(() => {
     if (state.kind === "failed") failed.current = true;
@@ -83,4 +111,13 @@ export function useFocusOnChanges(screen: RefObject<HTMLElement | null>, state: 
     const main = screen.current?.closest("main");
     if (main && focusFell()) return focusHeading(main);
   }, [failure, memories, screen]);
+
+  // Only a memory forgotten since the last time moves the focus, never the first render.
+  const seen = useRef(forgotten);
+  useEffect(() => {
+    if (forgotten === seen.current) return;
+    seen.current = forgotten;
+    const main = screen.current?.closest("main");
+    if (main && focusFell()) return focusHeading(main);
+  }, [forgotten, screen]);
 }

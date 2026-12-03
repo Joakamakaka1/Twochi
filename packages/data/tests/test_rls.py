@@ -450,9 +450,9 @@ GRANTS = {
     "conversations": {"SELECT", "INSERT", "UPDATE"},
     "messages": {"SELECT", "INSERT", "UPDATE"},
     "feedback": {"SELECT", "INSERT", "UPDATE"},
-    # What a person told the pet is read from a token, and the one thing a token writes
-    # is who reads it (`visibility`, TWO-76): the worker writes the memory itself
-    # (TWO-72), and forgetting one will be a column more (TWO-124).
+    # What a person told the pet is read from a token, and what a token writes is who
+    # reads it (`visibility`, TWO-76) and that it is forgotten (`deleted_at`, TWO-124):
+    # the worker writes the memory itself (TWO-72).
     "memories": {"SELECT", "UPDATE"},
 }
 
@@ -490,7 +490,8 @@ UPDATABLE_COLUMNS = {
     "persona_traits": {"content", "is_active", "deleted_at"},
     "style_samples": {"deleted_at"},
     "conversations": {"last_message_at"},
-    "messages": {"status"},
+    "memories": {"visibility", "deleted_at"},
+    "messages": {"status", "forgotten_at"},
     "feedback": {"verdict", "note", "updated_at"},
 }
 
@@ -1685,7 +1686,6 @@ async def test_a_second_couple_reads_none_of_the_memories_of_the_first(
         "select couple_id, pet_id, speaker_user_id, kind, content || 'x', "
         "md5(content || 'x'), importance, embedding, embedding_model, "
         "extraction_version from app.memories where id = $1",
-        "update app.memories set deleted_at = now() where id = $1",
         "update app.memories set content = 'otro' where id = $1",
         "delete from app.memories where id = $1",
     ],
@@ -1838,29 +1838,25 @@ async def test_a_deleted_memory_keeps_its_visibility(couples: Couples) -> None:
     assert await visibility_in_db(couples, memory) == "speaker"
 
 
-@pytest.mark.parametrize("retirement", ["deleted", "replaced"])
-async def test_a_retired_memory_stays_shared_when_the_speaker_takes_it_back(
-    couples: Couples, retirement: str
+async def test_a_replaced_memory_stays_shared_when_the_speaker_takes_it_back(
+    couples: Couples,
 ) -> None:
     couple = await couples.create()
     memory = await add_memory(
         couples, couple, speaker=couple.bruno, content="Fuera.", visibility="couple"
     )
-    if retirement == "deleted":
-        await couples.admin.execute(
-            "update app.memories set deleted_at = now() where id = $1", memory
-        )
-    else:
-        new = await add_memory(couples, couple, speaker=couple.bruno, content="Nueva.")
-        await couples.admin.execute(
-            "update app.memories set superseded_by = $2 where id = $1", memory, new
-        )
-
-    changed = await as_authenticated(
-        couple.actor(couple.bruno).claims, SHARE, memory, "speaker"
+    new = await add_memory(couples, couple, speaker=couple.bruno, content="Nueva.")
+    await couples.admin.execute(
+        "update app.memories set superseded_by = $2 where id = $1", memory, new
     )
 
-    assert changed == 0
+    # The memory is the speaker's and not forgotten, so the update reaches it, but no
+    # policy lets what is left of it stand: the database refuses.
+    with pytest.raises(Exception, match="row-level security"):
+        await as_authenticated(
+            couple.actor(couple.bruno).claims, SHARE, memory, "speaker"
+        )
+
     assert await visibility_in_db(couples, memory) == "couple"
 
 
@@ -1872,11 +1868,9 @@ async def test_a_replaced_memory_keeps_its_visibility(couples: Couples) -> None:
         "update app.memories set superseded_by = $2 where id = $1", old, new
     )
 
-    changed = await as_authenticated(
-        couple.actor(couple.bruno).claims, SHARE, old, "couple"
-    )
+    with pytest.raises(Exception, match="row-level security"):
+        await as_authenticated(couple.actor(couple.bruno).claims, SHARE, old, "couple")
 
-    assert changed == 0
     assert await visibility_in_db(couples, old) == "speaker"
 
 
@@ -1885,7 +1879,6 @@ async def test_a_replaced_memory_keeps_its_visibility(couples: Couples) -> None:
     [
         "update app.memories set content = 'otro' where id = $1",
         "update app.memories set content_hash = 'otro' where id = $1",
-        "update app.memories set deleted_at = now() where id = $1",
         "update app.memories set superseded_by = id where id = $1",
         "update app.memories set speaker_user_id = subject_user_id where id = $1",
         "update app.memories set subject_user_id = speaker_user_id where id = $1",
@@ -1899,12 +1892,11 @@ async def test_a_replaced_memory_keeps_its_visibility(couples: Couples) -> None:
         "update app.memories set created_at = now() where id = $1",
         "update app.memories set source_message_ids = '{}' where id = $1",
         "update app.memories set visibility = 'couple', content = 'otro' where id = $1",
-        "update app.memories set visibility = 'couple', deleted_at = now() "
-        "where id = $1",
+        "update app.memories set deleted_at = now(), content = 'otro' where id = $1",
         "delete from app.memories where id = $1",
     ],
 )
-async def test_the_speaker_changes_nothing_of_a_memory_but_its_visibility(
+async def test_the_speaker_changes_only_the_visibility_and_the_forgetting_of_a_memory(
     couples: Couples, statement: str
 ) -> None:
     couple = await couples.create()
@@ -2055,3 +2047,361 @@ async def test_nobody_but_the_person_writes_or_marks_in_their_mirror(
     alice = ours.actor(ours.alice).claims
     with pytest.raises(Exception, match="row-level security"):
         await as_authenticated(alice, VERSION, ours.id, ours.pet_of_alice.id)
+
+
+# Forgetting a memory and the messages it came from (TWO-124): the person who told it
+# marks it forgotten, which also takes it back from the couple, and marks their own
+# messages. Nobody else marks anything, and nothing is un-forgotten.
+
+FORGET = (
+    "with changed as ("
+    "  update app.memories set deleted_at = now(), visibility = 'speaker' "
+    "  where id = $1 returning id"
+    ") select count(*) as value from changed"
+)
+FORGET_MESSAGE = (
+    "with changed as ("
+    "  update app.messages set forgotten_at = now() where id = $1 returning id"
+    ") select count(*) as value from changed"
+)
+
+
+async def deleted_in_db(couples: Couples, memory: UUID) -> bool:
+    rows = await couples.admin.fetch(
+        "select deleted_at is not null as value from app.memories where id = $1", memory
+    )
+    return bool_at(rows[0], "value")
+
+
+async def forgotten_in_db(couples: Couples, message: int) -> bool:
+    rows = await couples.admin.fetch(
+        "select forgotten_at is not null as value from app.messages where id = $1",
+        message,
+    )
+    return bool_at(rows[0], "value")
+
+
+async def add_exchange(couples: Couples, couple: TestCouple) -> tuple[UUID, int, int]:
+    """Bruno's conversation with Alice's pet with one message each way: its id and the
+    ids of the message and of the pet's answer."""
+    conversation = await add_chat(couples, couple)
+    rows = await couples.admin.fetch(
+        "select id, role from app.messages where conversation_id = $1 order by id",
+        conversation,
+    )
+    return conversation, int_at(rows[0], "id"), int_at(rows[1], "id")
+
+
+@pytest.mark.parametrize("visibility", ["speaker", "couple"])
+@pytest.mark.parametrize("url", [ADMIN_URL, API_URL])
+async def test_the_speaker_forgets_a_memory_they_told(
+    couples: Couples, url: str, visibility: str
+) -> None:
+    couple = await couples.create()
+    memory = await add_memory(
+        couples, couple, speaker=couple.bruno, content="Plan.", visibility=visibility
+    )
+
+    forgotten = await as_authenticated(
+        couple.actor(couple.bruno).claims, FORGET, memory, url=url
+    )
+
+    assert forgotten == 1
+    assert await deleted_in_db(couples, memory)
+    assert await visibility_in_db(couples, memory) == "speaker"
+
+
+@pytest.mark.parametrize("visibility", ["speaker", "couple"])
+@pytest.mark.parametrize("url", [ADMIN_URL, API_URL])
+async def test_the_other_person_forgets_no_memory_they_did_not_tell(
+    couples: Couples, url: str, visibility: str
+) -> None:
+    couple = await couples.create()
+    memory = await add_memory(
+        couples,
+        couple,
+        speaker=couple.bruno,
+        content="De Bruno.",
+        visibility=visibility,
+    )
+
+    forgotten = await as_authenticated(
+        couple.actor(couple.alice).claims, FORGET, memory, url=url
+    )
+
+    assert forgotten == 0
+    assert not await deleted_in_db(couples, memory)
+    assert await visibility_in_db(couples, memory) == visibility
+
+
+@pytest.mark.parametrize("url", [ADMIN_URL, API_URL])
+async def test_a_second_couple_forgets_nothing_of_the_first(
+    couples: Couples, url: str
+) -> None:
+    ours, theirs = await couples.create(), await couples.create()
+    private = await add_memory(couples, theirs, speaker=theirs.bruno, content="A.")
+    shared = await add_memory(
+        couples, theirs, speaker=theirs.alice, content="B.", visibility="couple"
+    )
+    # Our people, and ours with the other couple's claim: a token that mixes the `sub`
+    # of one couple with the `couple_id` of the other.
+    tokens = [
+        ours.actor(ours.alice).claims,
+        ours.actor(ours.bruno).claims,
+        {**ours.actor(ours.bruno).claims, "couple_id": str(theirs.id)},
+        {**ours.actor(ours.alice).claims, "couple_id": str(theirs.id)},
+    ]
+
+    for token in tokens:
+        for target in (private, shared):
+            assert await as_authenticated(token, FORGET, target, url=url) == 0
+
+    assert not await deleted_in_db(couples, private)
+    assert not await deleted_in_db(couples, shared)
+    assert await visibility_in_db(couples, shared) == "couple"
+
+
+async def test_a_shared_memory_is_forgotten_only_by_taking_it_back_from_the_couple(
+    couples: Couples,
+) -> None:
+    couple = await couples.create()
+    memory = await add_memory(
+        couples, couple, speaker=couple.bruno, content="Plan.", visibility="couple"
+    )
+    forget_but_keep_it_shared = (
+        "with changed as ("
+        "  update app.memories set deleted_at = now() where id = $1 returning id"
+        ") select count(*) as value from changed"
+    )
+
+    with pytest.raises(Exception, match="memories_forgotten_are_private"):
+        await as_authenticated(
+            couple.actor(couple.bruno).claims, forget_but_keep_it_shared, memory
+        )
+
+    assert not await deleted_in_db(couples, memory)
+
+
+@pytest.mark.parametrize("url", [ADMIN_URL, API_URL])
+async def test_the_partner_no_longer_reads_a_shared_memory_that_was_forgotten(
+    couples: Couples, url: str
+) -> None:
+    couple = await couples.create()
+    memory = await add_memory(
+        couples, couple, speaker=couple.bruno, content="Plan.", visibility="couple"
+    )
+    alice = couple.actor(couple.alice).claims
+    assert await as_authenticated(alice, MEMORY_COUNT, [memory], url=url) == 1
+
+    await as_authenticated(couple.actor(couple.bruno).claims, FORGET, memory, url=url)
+
+    # Not through the API's own queries, but straight against the table with her token.
+    assert await as_authenticated(alice, MEMORY_COUNT, [memory], url=url) == 0
+
+
+async def test_no_database_write_leaves_a_forgotten_memory_shared(
+    couples: Couples,
+) -> None:
+    couple = await couples.create()
+    memory = await add_memory(
+        couples, couple, speaker=couple.bruno, content="Plan.", visibility="couple"
+    )
+
+    with pytest.raises(Exception, match="memories_forgotten_are_private"):
+        await couples.admin.execute(
+            "update app.memories set deleted_at = now() where id = $1", memory
+        )
+
+
+async def test_a_forgotten_memory_is_neither_revived_nor_shared(
+    couples: Couples,
+) -> None:
+    couple = await couples.create()
+    memory = await add_memory(couples, couple, speaker=couple.bruno, content="Plan.")
+    claims = couple.actor(couple.bruno).claims
+    await as_authenticated(claims, FORGET, memory)
+    revive = (
+        "with changed as ("
+        "  update app.memories set deleted_at = null where id = $1 returning id"
+        ") select count(*) as value from changed"
+    )
+
+    assert await as_authenticated(claims, revive, memory) == 0
+    assert await as_authenticated(claims, SHARE, memory, "couple") == 0
+    assert await as_authenticated(claims, FORGET, memory) == 0
+    assert await deleted_in_db(couples, memory)
+    assert await visibility_in_db(couples, memory) == "speaker"
+
+
+async def test_a_token_without_the_second_factor_forgets_nothing(
+    couples: Couples,
+) -> None:
+    couple = await couples.create()
+    memory = await add_memory(couples, couple, speaker=couple.bruno, content="Plan.")
+
+    forgotten = await as_authenticated(
+        couple.actor(couple.bruno, aal="aal1").claims, FORGET, memory
+    )
+
+    assert forgotten == 0
+    assert not await deleted_in_db(couples, memory)
+
+
+@pytest.mark.parametrize("url", [ADMIN_URL, API_URL])
+async def test_the_speaker_marks_their_own_messages_forgotten(
+    couples: Couples, url: str
+) -> None:
+    couple = await couples.create()
+    _, said, answered = await add_exchange(couples, couple)
+    claims = couple.actor(couple.bruno).claims
+
+    for message in (said, answered):
+        assert await as_authenticated(claims, FORGET_MESSAGE, message, url=url) == 1
+        assert await forgotten_in_db(couples, message)
+    # They stay readable for who wrote them: they are still in the history.
+    seen = await as_authenticated(
+        claims,
+        "select count(*) as value from app.messages where id = any($1::bigint[])",
+        [said, answered],
+        url=url,
+    )
+    assert seen == 2
+
+
+@pytest.mark.parametrize("url", [ADMIN_URL, API_URL])
+async def test_nobody_marks_forgotten_a_message_they_did_not_write(
+    couples: Couples, url: str
+) -> None:
+    ours, theirs = await couples.create(), await couples.create()
+    _, said, answered = await add_exchange(couples, ours)
+    _, their_said, _ = await add_exchange(couples, theirs)
+    strangers = [
+        ours.actor(ours.alice).claims,  # the partner, who did not write them
+        theirs.actor(theirs.bruno).claims,
+        theirs.actor(theirs.alice).claims,
+        # The `sub` of one couple with the `couple_id` of the other, both ways.
+        {**ours.actor(ours.bruno).claims, "couple_id": str(theirs.id)},
+        {**theirs.actor(theirs.bruno).claims, "couple_id": str(ours.id)},
+    ]
+
+    for token in strangers:
+        for message in (said, answered):
+            assert await as_authenticated(token, FORGET_MESSAGE, message, url=url) == 0
+    # Bruno cannot reach another couple's messages either.
+    assert (
+        await as_authenticated(
+            ours.actor(ours.bruno).claims, FORGET_MESSAGE, their_said, url=url
+        )
+        == 0
+    )
+
+    for message in (said, answered, their_said):
+        assert not await forgotten_in_db(couples, message)
+
+
+async def test_a_forgotten_message_is_not_unforgotten(couples: Couples) -> None:
+    couple = await couples.create()
+    _, said, _ = await add_exchange(couples, couple)
+    claims = couple.actor(couple.bruno).claims
+    await as_authenticated(claims, FORGET_MESSAGE, said)
+    revive = (
+        "with changed as ("
+        "  update app.messages set forgotten_at = null where id = $1 returning id"
+        ") select count(*) as value from changed"
+    )
+
+    assert await as_authenticated(claims, revive, said) == 0
+    assert await forgotten_in_db(couples, said)
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        "update app.messages set content = 'otro' where id = $1",
+        "update app.messages set user_id = gen_random_uuid() where id = $1",
+        "update app.messages set conversation_id = gen_random_uuid() where id = $1",
+        "update app.messages set reply_to = null where id = $1",
+        "update app.messages set forgotten_at = now(), content = 'otro' where id = $1",
+        "delete from app.messages where id = $1",
+    ],
+)
+async def test_the_speaker_changes_nothing_else_of_a_message(
+    couples: Couples, statement: str
+) -> None:
+    couple = await couples.create()
+    _, said, _ = await add_exchange(couples, couple)
+
+    connection = await connect(ADMIN_URL)
+    try:
+        async with connection.transaction():
+            await connection.execute("set local role authenticated")
+            await connection.execute(
+                "select set_config('request.jwt.claims', $1, true)",
+                json.dumps(dict(couple.actor(couple.bruno).claims)),
+            )
+            with pytest.raises(Exception, match="permission denied"):
+                await connection.execute(statement, said)
+    finally:
+        await connection.close()
+
+
+async def with_summary(couples: Couples, conversation: UUID) -> None:
+    await couples.admin.execute(
+        "update app.conversations set summary = 'Resumen.', "
+        "summary_through_message_id = (select max(id) from app.messages "
+        "where conversation_id = $1) where id = $1",
+        conversation,
+    )
+
+
+@pytest.mark.parametrize("url", [ADMIN_URL, API_URL])
+async def test_a_forgotten_message_drops_the_summary_that_may_carry_it(
+    couples: Couples, url: str
+) -> None:
+    couple = await couples.create()
+    conversation, said, _ = await add_exchange(couples, couple)
+    # A conversation of someone else's, which is none of this forgetting's business.
+    elsewhere = await couples.create()
+    other, _, _ = await add_exchange(couples, elsewhere)
+    await with_summary(couples, conversation)
+    await with_summary(couples, other)
+
+    await as_authenticated(
+        couple.actor(couple.bruno).claims, FORGET_MESSAGE, said, url=url
+    )
+
+    rows = await couples.admin.fetch(
+        "select id, summary, summary_through_message_id, "
+        "last_forgotten_at is not null as marked from app.conversations "
+        "where id = any($1::uuid[])",
+        [conversation, other],
+    )
+    by_id = {uuid_at(row, "id"): row for row in rows}
+    assert by_id[conversation]["summary"] is None
+    assert by_id[conversation]["summary_through_message_id"] is None
+    assert bool_at(by_id[conversation], "marked")
+    # The couple's other conversation is none of its business.
+    assert by_id[other]["summary"] == "Resumen."
+    assert not bool_at(by_id[other], "marked")
+
+
+async def test_a_message_forgotten_by_any_means_marks_its_conversation(
+    couples: Couples,
+) -> None:
+    couple = await couples.create()
+    conversation, said, _ = await add_exchange(couples, couple)
+    await with_summary(couples, conversation)
+
+    await couples.admin.execute(
+        "update app.messages set forgotten_at = now() where id = $1", said
+    )
+
+    row = (
+        await couples.admin.fetch(
+            "select summary, last_forgotten_at is not null as marked "
+            "from app.conversations where id = $1",
+            conversation,
+        )
+    )[0]
+    assert row["summary"] is None
+    assert bool_at(row, "marked")

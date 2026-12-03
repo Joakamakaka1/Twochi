@@ -5,7 +5,7 @@ import json
 import uuid
 from collections.abc import Callable, Iterable, Iterator
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, cast
 
 import jwt
 import pytest
@@ -71,14 +71,29 @@ def app_with(
     voice: PetVoice | None = None,
 ) -> TestClient:
     verifier = TokenVerifier(issuer=ISSUER, audience=AUDIENCE, signing_key=lookup)
+    database = PostgresDatabase(database_url, require_tls=False)
     app = create_app(
         verifier,
-        db=PostgresDatabase(database_url, require_tls=False),
+        db=database,
         clock=FixedClock(NOW),
         voice=voice,
     )
     # Unexpected errors must still answer with a problem, so they are not re-raised.
-    return TestClient(app, raise_server_exceptions=False)
+    client = TestClient(app, raise_server_exceptions=False)
+    DATABASES[id(client)] = database
+    return client
+
+
+# The database of each client, so that a test that uses the client as a context manager
+# closes its connection with it instead of leaving it to the garbage collector: a suite
+# that runs fast enough would otherwise fill the connections of the local database.
+DATABASES: dict[int, PostgresDatabase] = {}
+
+
+def close_database(client: TestClient) -> None:
+    database = DATABASES.pop(id(client), None)
+    if database is not None and client.portal is not None:
+        client.portal.call(database.close)
 
 
 @pytest.fixture
@@ -237,6 +252,7 @@ def test_unexpected_error_is_a_problem_without_details() -> None:
 def game() -> Iterator[TestClient]:
     with app_with(lambda _token: public_jwk()) as client:
         yield client
+        close_database(client)
 
 
 def home(client: TestClient, auth: str | None) -> Any:
@@ -1245,6 +1261,7 @@ HELLO = Turn(Emotion.HAPPY, Animation.HAPPY, "¡Hola! ¿Me has traído tortilla?
 def chat() -> Iterator[TestClient]:
     with app_with(lambda _token: public_jwk(), voice=FakePetVoice(HELLO)) as client:
         yield client
+        close_database(client)
 
 
 def talk(client: TestClient, auth: str | None, pet_id: object, body: object) -> Any:
@@ -2415,6 +2432,11 @@ def share_memory(
     return client.patch(f"/api/memories/{memory_id}", json=body, headers=headers)
 
 
+def forget_memory(client: TestClient, auth: str | None, memory_id: object) -> Any:
+    headers = {} if auth is None else {"X-Twochi-Auth": auth}
+    return client.delete(f"/api/memories/{memory_id}", headers=headers)
+
+
 async def remember(
     couples: Couples,
     couple: TestCouple,
@@ -2659,12 +2681,18 @@ def get_memories_route(client: TestClient, auth: str | None) -> Any:
     return list_memories(client, auth)
 
 
+def delete_memory_route(client: TestClient, auth: str | None) -> Any:
+    return forget_memory(client, auth, USER_ID)
+
+
 def patch_memory_route(client: TestClient, auth: str | None) -> Any:
     return share_memory(client, auth, USER_ID, {"visibility": "couple"})
 
 
 MEMORY_ROUTES = pytest.mark.parametrize(
-    "call", [get_memories_route, patch_memory_route], ids=["get", "patch"]
+    "call",
+    [get_memories_route, patch_memory_route, delete_memory_route],
+    ids=["get", "patch", "delete"],
 )
 
 
@@ -2704,3 +2732,252 @@ def test_the_memories_contract_names_the_visibilities_and_both_lists() -> None:
     ]
     assert "memories" in collections_of(document["paths"])
     assert "patch" in document["paths"]["/api/memories/{memory_id}"]
+
+
+# «Olvida esto» (TWO-124): who told a memory forgets it, with what it came from.
+
+
+async def said_to_the_pet(
+    couples: Couples, couple: TestCouple, *, person: uuid.UUID, lines: int
+) -> tuple[uuid.UUID, list[int]]:
+    """A conversation with `lines` messages of the person, each with the pet's answer;
+    its id and the ids of everything said, oldest first."""
+    pet = couple.pet_of_alice.id if person == couple.bruno else couple.pet_of_bruno.id
+    conversation = uuid.uuid4()
+    await couples.admin.execute(
+        "insert into app.conversations (id, couple_id, pet_id, user_id, mode) "
+        "values ($1, $2, $3, $4, 'normal')",
+        conversation,
+        couple.id,
+        pet,
+        person,
+    )
+    ids: list[int] = []
+    for number in range(lines):
+        asked = await couples.admin.fetch(
+            "insert into app.messages (couple_id, conversation_id, user_id, role, "
+            "content, status, client_message_id) "
+            "values ($1, $2, $3, 'user', $4, 'done', $5) returning id",
+            couple.id,
+            conversation,
+            person,
+            f"Cuento {number}",
+            f"m-{uuid.uuid4()}",
+        )
+        answered = await couples.admin.fetch(
+            "insert into app.messages (couple_id, conversation_id, user_id, role, "
+            "content, emotion, animation, reply_to, model) "
+            "values ($1, $2, $3, 'pet', $4, 'happy', 'happy', $5, 'test') "
+            "returning id",
+            couple.id,
+            conversation,
+            person,
+            f"Respuesta {number}",
+            asked[0]["id"],
+        )
+        ids += [cast(int, asked[0]["id"]), cast(int, answered[0]["id"])]
+    return conversation, ids
+
+
+async def cite(
+    couples: Couples, memory: uuid.UUID, conversation: uuid.UUID, ids: list[int]
+) -> None:
+    await couples.admin.execute(
+        "update app.memories set source_conversation_id = $2, source_message_ids = $3 "
+        "where id = $1",
+        memory,
+        conversation,
+        ids,
+    )
+
+
+async def forgotten_ids(couples: Couples, ids: list[int]) -> list[int]:
+    rows = await couples.admin.fetch(
+        "select id from app.messages where id = any($1::bigint[]) "
+        "and forgotten_at is not null order by id",
+        ids,
+    )
+    return [cast(int, row["id"]) for row in rows]
+
+
+@pytest.mark.anyio
+async def test_forgetting_a_memory_answers_204_and_it_leaves_the_list(
+    couples: Couples, game: TestClient
+) -> None:
+    couple = await couples.create()
+    forgotten = await remember(couples, couple, couple.bruno, "Se olvida.")
+    kept = await remember(couples, couple, couple.bruno, "Se queda.")
+    bruno = token_of(couple, couple.bruno)
+
+    response = forget_memory(game, bruno, forgotten)
+
+    assert response.status_code == 204
+    assert response.content == b""
+    assert [m["id"] for m in list_memories(game, bruno).json()["mine"]] == [str(kept)]
+
+
+@pytest.mark.anyio
+async def test_forgetting_marks_the_messages_it_came_from_and_takes_its_siblings(
+    couples: Couples, game: TestClient
+) -> None:
+    couple = await couples.create()
+    conversation, ids = await said_to_the_pet(
+        couples, couple, person=couple.bruno, lines=2
+    )
+    told = await remember(couples, couple, couple.bruno, "Tiene un perro.")
+    sibling = await remember(couples, couple, couple.bruno, "El perro es Rex.")
+    other = await remember(couples, couple, couple.bruno, "Trabaja en casa.")
+    await cite(couples, told, conversation, ids[:1])
+    await cite(couples, sibling, conversation, ids[:1])
+    await cite(couples, other, conversation, ids[2:3])
+    bruno = token_of(couple, couple.bruno)
+
+    assert forget_memory(game, bruno, told).status_code == 204
+
+    # The message and the pet's answer to it; the rest of the conversation stays.
+    assert await forgotten_ids(couples, ids) == ids[:2]
+    listed = [m["id"] for m in list_memories(game, bruno).json()["mine"]]
+    assert listed == [str(other)]
+
+
+@pytest.mark.anyio
+async def test_forgetting_a_shared_memory_takes_it_from_the_partners_list(
+    couples: Couples, game: TestClient
+) -> None:
+    couple = await couples.create()
+    memory = await remember(couples, couple, couple.bruno, "Plan.", "couple")
+    alice = token_of(couple, couple.alice)
+    assert len(list_memories(game, alice).json()["shared_with_my_pet"]) == 1
+
+    assert (
+        forget_memory(game, token_of(couple, couple.bruno), memory).status_code == 204
+    )
+
+    assert list_memories(game, alice).json()["shared_with_my_pet"] == []
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("visibility", ["speaker", "couple"])
+async def test_the_other_person_cannot_forget_a_memory_they_did_not_tell(
+    couples: Couples, game: TestClient, visibility: str
+) -> None:
+    couple = await couples.create()
+    conversation, ids = await said_to_the_pet(
+        couples, couple, person=couple.bruno, lines=1
+    )
+    memory = await remember(couples, couple, couple.bruno, "De Bruno.", visibility)
+    await cite(couples, memory, conversation, ids)
+
+    response = forget_memory(game, token_of(couple, couple.alice), memory)
+
+    assert response.status_code == 404
+    assert response.json()["code"] == "not_found"
+    assert await forgotten_ids(couples, ids) == []
+    mine = list_memories(game, token_of(couple, couple.bruno)).json()["mine"]
+    assert [m["id"] for m in mine] == [str(memory)]
+    assert mine[0]["visibility"] == visibility
+
+
+@pytest.mark.anyio
+async def test_another_couples_memory_and_an_unknown_one_cannot_be_forgotten(
+    couples: Couples, game: TestClient
+) -> None:
+    ours, theirs = await couples.create(), await couples.create()
+    conversation, ids = await said_to_the_pet(
+        couples, theirs, person=theirs.bruno, lines=1
+    )
+    memory = await remember(couples, theirs, theirs.bruno, "Suya.")
+    await cite(couples, memory, conversation, ids)
+
+    for person in (ours.alice, ours.bruno):
+        for target in (memory, uuid.uuid4()):
+            response = forget_memory(game, token_of(ours, person), target)
+
+            assert response.status_code == 404
+            assert response.json()["code"] == "not_found"
+
+    assert await forgotten_ids(couples, ids) == []
+    theirs_list = list_memories(game, token_of(theirs, theirs.bruno)).json()["mine"]
+    assert [m["id"] for m in theirs_list] == [str(memory)]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("visibility", ["speaker", "couple"])
+async def test_a_token_mixing_two_couples_forgets_no_memory(
+    couples: Couples, game: TestClient, visibility: str
+) -> None:
+    ours, theirs = await couples.create(), await couples.create()
+    ours_chat, ours_ids = await said_to_the_pet(
+        couples, ours, person=ours.bruno, lines=1
+    )
+    theirs_chat, theirs_ids = await said_to_the_pet(
+        couples, theirs, person=theirs.bruno, lines=1
+    )
+    ours_memory = await remember(couples, ours, ours.bruno, "Nuestra.", visibility)
+    theirs_memory = await remember(couples, theirs, theirs.bruno, "Suya.", visibility)
+    await cite(couples, ours_memory, ours_chat, ours_ids)
+    await cite(couples, theirs_memory, theirs_chat, theirs_ids)
+    # Our caretaker's id with the other couple's claim, and theirs with ours.
+    mixes = [
+        token(sub=str(ours.bruno), couple_id=str(theirs.id)),
+        token(sub=str(theirs.bruno), couple_id=str(ours.id)),
+    ]
+
+    for mixed in mixes:
+        for target in (ours_memory, theirs_memory):
+            response = forget_memory(game, mixed, target)
+
+            assert response.status_code == 404
+            assert response.json()["code"] == "not_found"
+
+    assert await forgotten_ids(couples, ours_ids + theirs_ids) == []
+    stored = await couples.admin.fetch(
+        "select deleted_at is not null as gone from app.memories "
+        "where id = any($1::uuid[])",
+        [ours_memory, theirs_memory],
+    )
+    assert [row["gone"] for row in stored] == [False, False]
+
+
+@pytest.mark.anyio
+async def test_forgetting_twice_is_the_same_and_a_replaced_memory_is_a_404_problem(
+    couples: Couples, game: TestClient
+) -> None:
+    couple = await couples.create()
+    bruno = token_of(couple, couple.bruno)
+    forgotten = await remember(couples, couple, couple.bruno, "Olvidada.")
+    newer = await remember(couples, couple, couple.bruno, "Nueva.")
+    replaced = await remember(couples, couple, couple.bruno, "Vieja.")
+    await couples.admin.execute(
+        "update app.memories set superseded_by = $2 where id = $1", replaced, newer
+    )
+    assert forget_memory(game, bruno, forgotten).status_code == 204
+
+    # A repeated DELETE of whoever forgot it answers as the first (ADR 0017); one that
+    # replaced, not forgotten, is nobody's to forget.
+    assert forget_memory(game, bruno, forgotten).status_code == 204
+    response = forget_memory(game, bruno, replaced)
+    assert response.status_code == 404
+    assert response.json()["code"] == "not_found"
+    # Not for the partner: it is no more than a memory she cannot read.
+    other = forget_memory(game, token_of(couple, couple.alice), forgotten)
+    assert other.status_code == 404
+
+
+def test_a_memory_id_that_is_no_uuid_cannot_be_forgotten(game: TestClient) -> None:
+    response = forget_memory(game, token(), "no-uuid")
+
+    assert response.status_code == 422
+    assert response.json()["code"] == "invalid_request"
+
+
+def test_the_memories_contract_has_a_delete_that_answers_204_and_404() -> None:
+    verifier = TokenVerifier(
+        issuer=ISSUER, audience=AUDIENCE, signing_key=lambda _token: public_jwk()
+    )
+    app = create_app(verifier, db=PostgresDatabase(None), clock=FixedClock(NOW))
+    document: dict[str, Any] = app.openapi()
+    operation: dict[str, Any] = document["paths"]["/api/memories/{memory_id}"]["delete"]
+
+    assert set(operation["responses"]) >= {"204", "404"}
+    assert "content" not in operation["responses"]["204"]

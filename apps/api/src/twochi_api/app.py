@@ -31,6 +31,7 @@ from twochi_api.memories import (
     MemoriesOut,
     MemoryOut,
     VisibilityIn,
+    forget_command,
     memories_out,
     memory_out,
     visibility_command,
@@ -82,6 +83,7 @@ from twochi_application.persona import (
 from twochi_application.ports import Clock, Database, JobQueue, PetVoice
 from twochi_application.recollections import (
     change_memory_visibility,
+    forget_memory,
     list_recollections,
 )
 from twochi_application.tastes import get_my_tastes, rate_taste
@@ -384,6 +386,26 @@ def create_app(
     ) -> MemoryOut:
         command = visibility_command(_actor(who), memory_id, body)
         return memory_out(await change_memory_visibility(command, db=db))
+
+    # «Olvida esto»: only who told the memory, while it is active. It is retired with
+    # what it came from and what cites it; the messages stay in the caller's history.
+    @app.delete(
+        "/api/memories/{memory_id}",
+        status_code=204,
+        responses={
+            404: documented_problem(
+                "No such memory of the caller's to forget: unknown, retired, told by "
+                "their partner or of another couple.",
+                "not_found",
+            )
+        },
+    )
+    async def forget(  # pyright: ignore[reportUnusedFunction]
+        memory_id: UUID,
+        who: Annotated[Principal, Depends(principal)],
+    ) -> Response:
+        await forget_memory(forget_command(_actor(who), memory_id), db=db)
+        return Response(status_code=204)
 
     return app
 
