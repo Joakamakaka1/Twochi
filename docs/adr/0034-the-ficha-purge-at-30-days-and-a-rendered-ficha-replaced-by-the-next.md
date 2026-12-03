@@ -37,17 +37,17 @@ Alternativa descartada: calcular la versión en uso como la del último mensaje 
 
 Migración `20261203210300_add_ficha_purge.sql`, y nada más allá de lo que hace el barrido:
 
-- `persona_traits` y `style_samples`: `delete` y `select (id, deleted_at)`. Un `DELETE` con condición lee las filas, así que las políticas de lectura (`worker_read`) y de borrado (`worker_purge`) dicen las dos lo mismo: `deleted_at < now() - interval '30 days'`. El rol no ve el contenido de ninguna fila, ni siquiera de las que puede borrar, y no ve las activas ni las borradas hace menos.
-- `persona_versions`: `select (id, pet_id, version, created_at, rendered_purged_at)` y `update (rendered, rendered_purged_at)`. No lee `rendered` ni `content_hash`. La política `worker_clear` solo deja actualizar una fila sin limpiar cuya siguiente versión nació hace más de 30 días, y exige que la fila resultante quede marcada: no puede reescribir el texto ni devolverlo a la vida. No hay `delete` sobre `persona_versions`.
+- `persona_traits` y `style_samples`: `delete` y `select (id, deleted_at)`. Un `DELETE` con condición lee las filas, así que las políticas de lectura (`worker_read`) y de borrado (`worker_purge`) dicen las dos lo mismo: `deleted_at < now() - interval '29 days'` (el margen, abajo). El rol no ve el contenido de ninguna fila, ni siquiera de las que puede borrar, y no ve las activas ni las borradas hace menos.
+- `persona_versions`: `select (id, pet_id, version, created_at, rendered_purged_at)` y `update (rendered, rendered_purged_at)`. No lee `rendered` ni `content_hash`. La política `worker_clear` solo deja actualizar una fila sin limpiar cuya siguiente versión nació hace más de 29 días, y exige que la fila resultante quede marcada: no puede reescribir el texto ni devolverlo a la vida. No hay `delete` sobre `persona_versions`.
 - `authenticated` no gana nada: sigue sin `delete` en ninguna tabla, y el test `test_authenticated_holds_only_the_engines_privileges` lo comprueba.
 
-### Los 30 días, dichos dos veces (a diferencia de las memorias)
+### Los 30 días, con un día de margen en la base (como las memorias)
 
-El ADR 0030 deja el plazo de las memorias al código, «porque el reloj de la base y el del trabajo no tienen por qué coincidir», y TWO-134 lo acota en la base con un día de margen. Aquí **la base lo dice con su propio reloj** y sin margen: `now() - interval '30 days'`. El código pasa su corte y la base lo vuelve a comprobar, así que un reloj del worker adelantado (o una zona horaria mal) **borra tarde, nunca pronto**: con el reloj adelantado, la base se niega a lo que el código pide antes de tiempo; con el retrasado, es el código quien pide menos. Sin margen porque el dueño pidió que el worker no pueda borrar lo borrado hace 29 días, y con un día de margen la política lo permitiría.
+El plazo es del código: `purge_cutoff` (30 días, a los 30 justos aún no). Pero la base lo repite con su propio reloj y **un día de margen**, como hace TWO-134 con las memorias (ADR 0030): las políticas dejan borrar o limpiar **desde el día 29** (`now() - interval '29 days'`) y ni un minuto antes. Así un fallo del corte del código (un reloj o una zona horaria mal puestos) no puede borrar, sin vuelta atrás, lo que se acaba de borrar o de sustituir: con el código adelantado hasta un día, la base se niega a lo que pide antes de tiempo, y con el reloj de la base y el del trabajo desacordados, borra tarde y no pronto. El margen es del rol, no del plazo: el producto sigue prometiendo 30 días.
 
 ## Consecuencias
 
-- Cambio de permisos del rol `twochi_worker` sobre contenido privado y con borrado irreversible: zona delicada y de control. Entra en el OK condicional del dueño del 1 dic al rol. Lo cubren `packages/data/tests/test_worker_role.py` (lo que el rol puede y no puede, con filas de hace 29 y 31 días), `packages/data/tests/test_rls.py` (ningún token borra) y `packages/application/tests/test_purge_ficha.py` (el barrido de punta a punta, repetible).
+- Cambio de permisos del rol `twochi_worker` sobre contenido privado y con borrado irreversible: zona delicada y de control. Entra en el OK condicional del dueño del 1 dic al rol. Lo cubren `packages/data/tests/test_worker_role.py` (lo que el rol puede y no puede, con filas de hace 28, 29,5 y 31 días), `packages/data/tests/test_rls.py` (ningún token borra) y `packages/application/tests/test_purge_ficha.py` (el barrido de punta a punta, repetible).
 - Lo que se borró en la base sigue en los volcados diarios de S3 hasta que caduquen a los 30 días ([Datos y vectores](../arquitectura/esquema.md), «Backups»): un dato borrado por la persona desaparece de todo como mucho 60 días después.
 - Lo que ya entró en un prompt antes de borrar no se recupera.
 - Se limpia también el texto de las versiones antiguas aunque lo que llevan no se haya borrado: nada lee una versión antigua, y es lo que da al plazo un solo significado.
@@ -55,5 +55,10 @@ El ADR 0030 deja el plazo de las memorias al código, «porque el reloj de la ba
 ## Límites conocidos
 
 - El borrado de cuenta (cuando exista) tendrá su propio camino: este plazo no lo sustituye.
-- Si el barrido deja de correr, nada se borra: es el mismo riesgo que el de las memorias y se vigila con ellas. Nada se borra antes, tampoco.
+- Si el barrido deja de correr, nada se borra: es el mismo riesgo que el de las memorias y se vigila con ellas. Nada se borra antes, tampoco. Si `purge_ficha` falla, el barrido falla tras haber encolado las extracciones y el bucle lo repite, como ya pasa con la purga de las memorias: encolar de nuevo una extracción ya hecha no hace nada.
+- La ficha en uso conserva su texto mientras sea la última: si se borra un rasgo o una muestra y la mascota no vuelve a chatear, el texto de la última versión, que aún lo lleva, sigue ahí hasta el siguiente turno que cree otra versión. Nada lo lee fuera del turno, y el siguiente cambio de la Ficha empieza el plazo de 30 días de esa versión.
+- En el espejo (ADR 0031), `find` devuelve la última versión con el mismo hash; puede ser una ya sustituida y con el texto limpiado. No importa: el mensaje solo la cita.
+- Las filas de `persona_versions` que ya existían no se ajustan: en una base donde una ficha anterior estuviera en uso por haberse reutilizado su fila, se limpiaría su texto a los 30 días del cambio hasta que el siguiente turno cree una versión nueva. Aún no hay datos reales (el chat no está en producción).
+- El permiso de lectura de `persona_versions` (`worker_read`, `using (true)`) deja al rol ver el `id`, la mascota, el número y las fechas de todas las versiones: la subconsulta de `worker_clear` lo necesita para saber cuál es la siguiente. Nunca el texto ni el hash.
+- `purge_cutoff` vive en `twochi_domain.memory` y su docstring habla de memorias; sirve a los dos. Si hubiera una tercera purga, se le daría un nombre neutro.
 - Una versión limpiada ya no se puede reproducir con su texto: se conservan el hash y los tokens, no el texto.

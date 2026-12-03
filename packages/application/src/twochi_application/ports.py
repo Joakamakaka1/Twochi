@@ -206,7 +206,7 @@ class StyleSampleRepository(Protocol):
 
 
 class PersonaVersionRepository(Protocol):
-    """The rendered Fichas, one per content, immutable and numbered per pet."""
+    """The rendered Fichas, immutable and numbered per pet."""
 
     async def resolve(
         self, pet_id: PetId, rendered: RenderedPersona, *, at: datetime
@@ -227,7 +227,8 @@ class PersonaVersionRepository(Protocol):
     async def find(
         self, pet_id: PetId, rendered: RenderedPersona
     ) -> PersonaVersionId | None:
-        """The version with this content if the caretaker already stored it, or None.
+        """The latest version with this content if the caretaker already stored it, or
+        None.
         Read-only: the person a pet represents never writes a version (ADR 0031)."""
         ...
 

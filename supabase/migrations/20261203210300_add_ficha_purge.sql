@@ -5,9 +5,11 @@
 -- sensitive topics and the samples of its day, so the text would outlive the deletion
 -- the person asked for.
 --
--- The thirty days are said twice: by the sweep (`purge_cutoff`) and here, by the
--- policies, against the database's own clock. A sweep with a wrong clock deletes late
--- at worst, never early. `authenticated` gets nothing new: no token deletes.
+-- The thirty days are the sweep's (`purge_cutoff`); the policies here say them too,
+-- against the database's own clock and with a day of margin, as for the memories
+-- (TWO-134): from the 29th day on and not a minute earlier. A sweep with a wrong clock
+-- cannot delete what was deleted a moment ago. `authenticated` gets nothing new: no
+-- token deletes.
 
 -- A Ficha is replaced by the pet's next version, not by an older text that came back.
 -- With one row per content, going back to an earlier Ficha reused its row, which then
@@ -16,6 +18,9 @@
 -- born, and the last one is the one in use. A Ficha that goes back gets its own row.
 alter table app.persona_versions
   drop constraint persona_versions_pet_id_content_hash_key;
+
+-- The mirror still looks a version up by its hash (ADR 0031).
+create index persona_versions_pet_hash on app.persona_versions (pet_id, content_hash);
 
 -- A cleared version keeps its hash, its token count and its number, so the messages
 -- that cite it stay whole; only the text goes. `rendered_purged_at` says so without
@@ -34,25 +39,25 @@ grant delete on app.persona_traits to twochi_worker;
 
 create policy worker_read on app.persona_traits
   for select to twochi_worker
-  using (deleted_at < now() - interval '30 days');
+  using (deleted_at < now() - interval '29 days');
 
 create policy worker_purge on app.persona_traits
   for delete to twochi_worker
-  using (deleted_at < now() - interval '30 days');
+  using (deleted_at < now() - interval '29 days');
 
 grant select (id, deleted_at) on app.style_samples to twochi_worker;
 grant delete on app.style_samples to twochi_worker;
 
 create policy worker_read on app.style_samples
   for select to twochi_worker
-  using (deleted_at < now() - interval '30 days');
+  using (deleted_at < now() - interval '29 days');
 
 create policy worker_purge on app.style_samples
   for delete to twochi_worker
-  using (deleted_at < now() - interval '30 days');
+  using (deleted_at < now() - interval '29 days');
 
 -- The rendered Fichas: the role finds which were replaced, by pet, number and date, and
--- clears the text of those whose next version is thirty days old. It reads no text and
+-- clears the text of those whose next version is 29 days old or more. It reads no text and
 -- no hash, and the one in use (the pet's last) has no next, so it is never touched.
 -- Clearing is one way: a cleared row is out of reach, and a row cannot be updated
 -- without marking it cleared.
@@ -74,6 +79,6 @@ create policy worker_clear on app.persona_versions
       where n.pet_id = persona_versions.pet_id and n.version > persona_versions.version
       order by n.version
       limit 1
-    ) < now() - interval '30 days'
+    ) < now() - interval '29 days'
   )
   with check (rendered_purged_at is not null);
