@@ -617,7 +617,8 @@ async def test_it_marks_a_conversation_extracted_but_never_a_mirror_one(
 
 
 # The purge (TWO-124): a forgotten memory is deleted for good once the grace has run
-# out. The role may delete only what a person forgot; the 30 days are the sweep's rule.
+# out. The role may delete only what was retired 29 days ago or more (TWO-134); the 30
+# days are the sweep's rule, and the day less is the margin for a clock that is off.
 
 
 async def forgotten_memory(
@@ -625,7 +626,8 @@ async def forgotten_memory(
 ) -> UUID:
     _, memory = await stored_memory(couples, worker, couple)
     await couples.admin.execute(
-        "update app.memories set deleted_at = now() where id = $1", memory
+        "update app.memories set deleted_at = now() - interval '31 days' where id = $1",
+        memory,
     )
     return memory
 
@@ -678,7 +680,8 @@ async def test_deleting_a_memory_takes_the_ones_it_replaced_with_it(
         "update app.memories set superseded_by = $2 where id = $1", old, current
     )
     await couples.admin.execute(
-        "update app.memories set deleted_at = now() where id = $1", current
+        "update app.memories set deleted_at = now() - interval '31 days' where id = $1",
+        current,
     )
 
     await worker.execute("delete from app.memories where id = $1", current)

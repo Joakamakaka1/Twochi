@@ -2,7 +2,7 @@
 
 - Estado: aceptada
 - Fecha: 2026-12-02
-- Completa [Datos y vectores](../arquitectura/esquema.md) («Tabla `memories` y embeddings»), el [ADR 0025](0025-the-aws-emulator-for-the-local-worker-and-ci.md) («Límites conocidos»: el resumen rodante), el [ADR 0026](0026-the-memory-extraction-and-what-the-worker-may-write.md) («Límites conocidos»: la carrera con la extracción) y el [ADR 0027](0027-a-person-shares-a-memory-with-one-column-of-update.md), que dejaba «olvidar» y `worker_retire` de las memorias compartidas para este ticket. Ticket TWO-124
+- Completa [Datos y vectores](../arquitectura/esquema.md) («Tabla `memories` y embeddings»), el [ADR 0025](0025-the-aws-emulator-for-the-local-worker-and-ci.md) («Límites conocidos»: el resumen rodante), el [ADR 0026](0026-the-memory-extraction-and-what-the-worker-may-write.md) («Límites conocidos»: la carrera con la extracción) y el [ADR 0027](0027-a-person-shares-a-memory-with-one-column-of-update.md), que dejaba «olvidar» y `worker_retire` de las memorias compartidas para este ticket. Ticket TWO-124; la purga acotada por antigüedad y por qué la lectura no, ticket TWO-134
 
 ## Contexto
 
@@ -60,7 +60,7 @@ El trigger anota `last_forgotten_at`. La extracción lo lee con la conversación
 
 ### La purga
 
-El barrido (`sweep`) borra de verdad las memorias olvidadas hace **más de 30 días** (`FORGET_GRACE`, regla de dominio; a los 30 justos aún no). El rol `twochi_worker` recibe `delete` sobre `memories` con una política que solo deja borrar las que tienen `deleted_at`: el plazo es del código, no del rol, porque un reloj de la base y el del trabajo no tienen por qué coincidir. `deleted_at` también lo rellena la extracción cuando el modelo descarta una memoria (ADR 0026), así que la purga borra a los 30 días **toda memoria retirada**, la olvidó una persona o la descartó la extracción: nada del diseño pedía conservar las segundas más tiempo. Un worker defectuoso o comprometido podría retirar memorias privadas de alguien (ADR 0026) y purgarlas; ya podía dejarlas inservibles, y ahora no se recuperarían, riesgo que se acepta como el de ese ADR. Una memoria ya sustituida por la que se purga se borra con ella (`superseded_by` pasa a `on delete cascade`): sin esto la clave foránea haría fallar la purga, y soltar el puntero devolvería la versión vieja a la vida como activa.
+El barrido (`sweep`) borra de verdad las memorias olvidadas hace **más de 30 días** (`FORGET_GRACE`, regla de dominio; a los 30 justos aún no). El rol `twochi_worker` recibe `delete` sobre `memories` con una política que solo deja borrar las retiradas (`deleted_at`) **hace 29 días o más** (`deleted_at < now() - interval '29 days'`, migración `20261203180100`, ticket TWO-134). El plazo exacto, 30 días, es del código, no del rol, porque un reloj de la base y el del trabajo no tienen por qué coincidir; el día de margen hace que ninguno de los dos desfases borre antes de tiempo, y que un fallo del corte (`purge_cutoff`) no borre de golpe y sin vuelta atrás lo recién retirado: la base solo deja borrar lo que lleva ya 29 días. El barrido sigue viendo todo lo que puede borrar, porque el código purga a los 30. `deleted_at` también lo rellena la extracción cuando el modelo descarta una memoria (ADR 0026), así que la purga borra a los 30 días **toda memoria retirada**, la olvidó una persona o la descartó la extracción: nada del diseño pedía conservar las segundas más tiempo. Un worker defectuoso o comprometido podría retirar memorias privadas de alguien (ADR 0026) y purgarlas; ya podía dejarlas inservibles, y ahora no se recuperarían, riesgo que se acepta como el de ese ADR. Una memoria ya sustituida por la que se purga se borra con ella (`superseded_by` pasa a `on delete cascade`): sin esto la clave foránea haría fallar la purga, y soltar el puntero devolvería la versión vieja a la vida como activa.
 
 Tras la purga, una re-extracción no recupera lo olvidado: el mensaje de origen sigue olvidado y ninguna consulta del worker lo ve, así que ninguna candidata puede citarlo.
 
@@ -82,6 +82,17 @@ Forgetting no bloquea ninguna conversación si la memoria no tiene `source_conve
 - Cambio de permisos de `authenticated` sobre `memories` y `messages` y del rol del worker sobre `memories`: zona delicada y de control. Lo cubren los tests de dos personas y dos parejas (también con un token que mezcla el `sub` de una con el `couple_id` de la otra) en `packages/data/tests/test_rls.py`, `test_worker_role.py`, `packages/application/tests/test_forget_memory.py` y `apps/api/tests/test_app.py`.
 - Lo que ya entró en un prompt o en una respuesta antes de olvidar no se recupera. Las copias de seguridad guardan lo olvidado hasta que caduquen a los 30 días ([Datos y vectores](../arquitectura/esquema.md), «Backups»).
 - El prompt del turno lee los mensajes con `forgotten_at` nulo (consulta de la capa de datos, `twochi_data.chat`) y un resumen que ya no lleva lo olvidado. Las memorias en el prompt (TWO-75) tendrán que leer solo las no retiradas, por su propio rol.
+
+### Por qué `worker_read` no se acota por antigüedad
+
+Se valoró acotar también `worker_read` (`deleted_at is null or deleted_at < now() - interval '29 days'`, para que una consulta del worker que olvide el filtro `deleted_at is null` no lea lo olvidado) y se **descartó**, porque la extracción necesita ver lo retirado recientemente:
+
+- **La fila nueva de un `UPDATE`.** En Postgres, un `UPDATE` que lee columnas (su `where`) exige que la fila nueva pase también las políticas de lectura. `worker_retire` rellena `deleted_at` con el momento actual, así que con la lectura acotada esa fila nueva dejaría de verse y el worker no podría retirar una memoria («new row violates row-level security policy»): se rompería la acción «delete» de la extracción (ADR 0026).
+- **`known_hashes`.** La deduplicación previa busca el hash de cualquier memoria de la mascota, también retirada, para no embeber ni reconciliar una frase que una persona olvidó (la clave única `(pet_id, content_hash)` es solo la red de seguridad: el `insert … on conflict do nothing` no falla, pero llegaría tarde y habría pagado el embedding).
+
+Las salidas (dos funciones `security definer` para retirar y para saber los hashes) dan al worker permisos nuevos, más de lo que justifica un hallazgo bajo de defensa en profundidad.
+
+El riesgo de lectura que cubría la política (una consulta que meta una memoria olvidada en un prompt) lo cubre el ticket TWO-75 con un test de que una memoria olvidada nunca llega al prompt del turno. Hoy las consultas del worker que leen contenido (`_READABLE`) filtran `deleted_at is null`; `known_hashes` lee solo hashes.
 
 ## Límites conocidos
 
