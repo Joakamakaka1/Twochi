@@ -6,4 +6,5 @@ export type { ChatSlot } from "./care";
 export { ChatSheet } from "./chat";
 export { MemoriesScreen } from "./memories";
 export { PersonaScreen } from "./persona";
+export type { MirrorSlot } from "./persona";
 export { TastesSection } from "./tastes";

@@ -142,9 +142,10 @@ async def test_the_history_is_only_the_callers(
     await say(db, ours.actor(ours.bruno), pet, "Hola")
     alice = ours.actor(ours.alice)
 
-    # Alice is the person the pet represents: she has no chat with it yet (TWO-70).
-    with pytest.raises(PetNotFoundError):
-        await list_messages(alice, pet, before=None, db=db, clock=FixedClock(T0))
+    # Alice is the person the pet represents: her history is the mirror's, which holds
+    # nothing of Bruno's chat (TWO-70).
+    mirror = await list_messages(alice, pet, before=None, db=db, clock=FixedClock(T0))
+    assert mirror.messages == ()
     with pytest.raises(PetNotFoundError):
         await list_messages(
             theirs.actor(theirs.bruno), pet, before=None, db=db, clock=FixedClock(T0)
@@ -216,7 +217,7 @@ async def test_nobody_finds_another_persons_message_by_its_key(
     # The key is Bruno's: nobody else gets it.
     with pytest.raises(MessageNotFoundError):
         await get_message(ours.actor(ours.bruno), pet, "unknown", db=db, clock=clock)
-    with pytest.raises(PetNotFoundError):
+    with pytest.raises(MessageNotFoundError):
         await get_message(ours.actor(ours.alice), pet, "m-1", db=db, clock=clock)
     with pytest.raises(PetNotFoundError):
         await get_message(theirs.actor(theirs.bruno), pet, "m-1", db=db, clock=clock)

@@ -7,7 +7,8 @@ import { feedbackBody, noteDraft } from "./feedback";
 import type { Mark, MessageFeedback, Verdict } from "./feedback";
 
 export interface AnswerMarksProps {
-  petName: string;
+  /** What the two marks are called, and what the group of them is called for a screen reader. */
+  words: MarkWords;
   messageId: number;
   /** The mark the person already gave this answer, if any. */
   feedback: MessageFeedback | null;
@@ -22,13 +23,18 @@ export interface AnswerMarksProps {
 
 const VERDICTS = ["not_me", "love_it"] as const;
 
+export interface MarkWords {
+  group: string;
+  verdicts: Record<Verdict, string>;
+}
+
 /**
  * «Eso no lo diría» and «me encanta» under a pet's answer, each a toggle that shows the
  * mark given. Tapping one opens the note, optional, and saving sends the mark, which
  * replaces the earlier one.
  */
 export function AnswerMarks({
-  petName,
+  words,
   messageId,
   feedback,
   noteMaxLength,
@@ -101,7 +107,7 @@ export function AnswerMarks({
 
   return (
     <div ref={marks} className={styles.marks}>
-      <div role="group" aria-label={texts.chat.marks.group(petName)} className={styles.verdicts}>
+      <div role="group" aria-label={words.group} className={styles.verdicts}>
         {VERDICTS.map((candidate) => (
           <button
             key={candidate}
@@ -115,7 +121,7 @@ export function AnswerMarks({
               open(candidate);
             }}
           >
-            {texts.chat.marks.verdicts[candidate]}
+            {words.verdicts[candidate]}
           </button>
         ))}
       </div>

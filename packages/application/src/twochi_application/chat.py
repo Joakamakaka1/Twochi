@@ -1,11 +1,15 @@
-"""The chat (GLOSSARY.md, «Conversación» and «Turno»): the caretaker writes and the pet
+"""The chat (GLOSSARY.md, «Conversación» and «Turno»): a person writes and the pet
 answers with its voice. Three short transactions, and the voice outside all of them
 (Arquitectura y convenciones, «Un caso de uso de principio a fin»).
 
 The answer comes whole (`take_turn`) or by parts (`stream_turn`): the pet's mood, its
 text as it is written and, last, the turn. Both are the same three transactions, and
 nothing is final until the whole turn is: the stored message, its metrics and the
-buttons come from it, never from the parts."""
+buttons come from it, never from the parts.
+
+The mode comes from the person's place on the pet, never from the client (ADR 0031): the
+caretaker talks in `normal`; the person it represents tries how it sounds in `mirror`,
+which has its own conversations and changes nothing of the game."""
 
 import asyncio
 import logging
@@ -131,8 +135,9 @@ class _Open:
     """A message claimed as pending, with what the voice needs to answer it."""
 
     cmd: TakeTurn
+    mode: ChatMode
     claim: Claim
-    version: PersonaVersionId
+    version: PersonaVersionId | None
     persona: RenderedPersona
     history: ConversationHistory
     request: VoiceRequest
@@ -142,7 +147,7 @@ class _Open:
 async def take_turn(
     cmd: TakeTurn, *, db: Database, voice: PetVoice, queue: JobQueue, clock: Clock
 ) -> TurnResult:
-    """Answer the caretaker's message with the pet's voice, once per key.
+    """Answer the person's message with the pet's voice, once per key.
 
     The first transaction locks the pet, as care actions do (ADR 0009): a duplicate
     waits there and then finds the claim. The voice answers with no transaction open,
@@ -150,7 +155,7 @@ async def take_turn(
     waits, with the proposals the engine would accept as buttons. The turn never
     changes the pet, and its proposals are never applied (ADR 0016). Once an answer is
     stored, the slow work is enqueued for the worker; a queue that fails never breaks
-    the turn.
+    the turn. In the mirror there are no buttons and nothing is enqueued (ADR 0031).
     """
     opened = await _begin(cmd, db=db, clock=clock)
     if isinstance(opened, TurnResult):
@@ -196,21 +201,16 @@ async def _begin(cmd: TakeTurn, *, db: Database, clock: Clock) -> TurnResult | _
     async with db.transaction(cmd.actor) as tx:
         now = clock.now()
         pet = await tx.pets.lock(cmd.pet_id)
-        # The mirror (TWO-70) is not open yet: only the caretaker talks.
-        if pet is None or chat_mode(_people(pet), user) is not ChatMode.NORMAL:
+        mode = None if pet is None else chat_mode(_people(pet), user)
+        if pet is None or mode is None:
             raise PetNotFoundError
         stored = await tx.chat.claim_of(user, cmd.client_message_id)
         if stored is not None:
-            return await _replay(tx, stored, cmd, now=now)
+            return await _replay(tx, stored, cmd, mode, now=now)
         conversation = await tx.chat.open_conversation(
-            pet.id, user, ChatMode.NORMAL, since=now - CONVERSATION_IDLE
-        ) or await tx.chat.start_conversation(pet.id, user, ChatMode.NORMAL, at=now)
-        persona = render_persona(
-            await tx.traits.for_turn(pet.id),
-            await tx.affinities.tastes(pet.id),
-            await tx.style_samples.for_turn(pet.id),
-        )
-        version = await tx.persona_versions.resolve(pet.id, persona, at=now)
+            pet.id, user, mode, since=now - CONVERSATION_IDLE
+        ) or await tx.chat.start_conversation(pet.id, user, mode, at=now)
+        persona, version = await _persona(tx, pet, mode, at=now)
         history = await tx.chat.history(conversation, limit=HISTORY_LIMIT)
         setting = await tx.chat.setting(pet.id)
         if setting is None:
@@ -232,6 +232,7 @@ async def _begin(cmd: TakeTurn, *, db: Database, clock: Clock) -> TurnResult | _
     )
     return _Open(
         cmd=cmd,
+        mode=mode,
         claim=claim,
         version=version,
         persona=persona,
@@ -239,6 +240,29 @@ async def _begin(cmd: TakeTurn, *, db: Database, clock: Clock) -> TurnResult | _
         request=request,
         deadline=now + TURN_BUDGET,
     )
+
+
+async def _persona(
+    tx: Transaction, pet: Pet, mode: ChatMode, *, at: datetime
+) -> tuple[RenderedPersona, PersonaVersionId | None]:
+    # The caretaker's Ficha is read through the function scoped to them, partner's
+    # sensitive topics included, and its version is stored if new. The represented
+    # person reads the same rows under plain RLS, which return what is theirs, and
+    # only finds a version the caretaker already stored: no permission is opened for
+    # them to write one, so a new Ficha may have none yet (ADR 0031).
+    if mode is ChatMode.NORMAL:
+        persona = render_persona(
+            await tx.traits.for_turn(pet.id),
+            await tx.affinities.tastes(pet.id),
+            await tx.style_samples.for_turn(pet.id),
+        )
+        return persona, await tx.persona_versions.resolve(pet.id, persona, at=at)
+    persona = render_persona(
+        await tx.traits.about(pet.id),
+        await tx.affinities.tastes(pet.id),
+        await tx.style_samples.of(pet.id),
+    )
+    return persona, await tx.persona_versions.find(pet.id, persona)
 
 
 def _heard(opened: _Open) -> tuple[str, ...]:
@@ -258,10 +282,10 @@ async def _settle(
     clock: Clock,
 ) -> TurnResult:
     # The third transaction: the whole turn is judged and stored, or the fixed phrase.
-    cmd, claim, persona = opened.cmd, opened.claim, opened.persona
+    cmd, claim, persona, mode = opened.cmd, opened.claim, opened.persona, opened.mode
     user = cmd.actor.user_id
     # Only returned once the answer is stored: every other way out returns inside.
-    result = _fallback(FallbackReason.VOICE_FAILED)
+    result = _fallback(FallbackReason.VOICE_FAILED, mode)
     async with db.transaction(cmd.actor) as tx:
         faults = (
             ()
@@ -293,9 +317,14 @@ async def _settle(
                     answer.usage.cost_usd,
                 )
             # Criterion 5: only what the engine would accept now is a button, and what
-            # it drops is kept on the message. Nothing is applied (ADR 0016).
+            # it drops is kept on the message. Nothing is applied (ADR 0016). Nobody
+            # cares for their own pet: the mirror has no buttons and keeps no drops.
             at = clock.now()
-            vetted = await _vet(tx, cmd, answer.turn.proposed_actions, at=at)
+            vetted = (
+                await _vet(tx, cmd, answer.turn.proposed_actions, at=at)
+                if mode is ChatMode.NORMAL
+                else Vetted(kept=(), dropped=())
+            )
             turn = replace(answer.turn, proposed_actions=vetted.kept)
             kept = replace(answer, turn=turn)
             if not await tx.chat.complete(
@@ -303,17 +332,19 @@ async def _settle(
             ):
                 # Given up as lost while the voice answered: its retry got the fixed
                 # phrase.
-                return _fallback(FallbackReason.VOICE_FAILED)
-            result = TurnResult(turn=turn, mode=ChatMode.NORMAL)
+                return _fallback(FallbackReason.VOICE_FAILED, mode)
+            result = TurnResult(turn=turn, mode=mode)
         if reason is not None:
             # Why is only logged, without content: a column the speaker reads would
             # tell them they touched a sensitive topic (ADR 0018).
             _log.info("pet turn fell back: %s", reason.value)
             fixed = fallback_turn(reason)
             await tx.chat.fail(claim, user, fixed, opened.version, at=clock.now())
-            return _fallback(reason)
-    # The answer is committed: now the worker may read it.
-    await _enqueue(queue, TurnRecorded(claim.conversation_id))
+            return _fallback(reason, mode)
+    # The answer is committed: now the worker may read it. The mirror leaves it nothing:
+    # its talk is no one's memory and no summary of it is needed.
+    if mode is ChatMode.NORMAL:
+        await _enqueue(queue, TurnRecorded(claim.conversation_id))
     return result
 
 
@@ -383,7 +414,7 @@ async def _answering(
         # The stream is open and cannot become a 500: the pet says its phrase. The
         # message waits as pending until its retry finds it lost.
         _log.error("pet turn could not be stored: %s", type(error).__name__)
-        result = _fallback(FallbackReason.VOICE_FAILED)
+        result = _fallback(FallbackReason.VOICE_FAILED, opened.mode)
     yield _event_of(result)
 
 
@@ -408,7 +439,12 @@ async def _vet(
 
 
 async def _replay(
-    tx: Transaction, stored: StoredClaim, cmd: TakeTurn, *, now: datetime
+    tx: Transaction,
+    stored: StoredClaim,
+    cmd: TakeTurn,
+    mode: ChatMode,
+    *,
+    now: datetime,
 ) -> TurnResult:
     # Only the same text to the same pet is a retry of that message.
     if (stored.pet_id, stored.text) != (cmd.pet_id, cmd.text):
@@ -426,11 +462,17 @@ async def _replay(
             await tx.chat.claim_of(cmd.actor.user_id, cmd.client_message_id) or stored
         )
     if stored.reply is None:
-        return _fallback(FallbackReason.VOICE_FAILED)
+        return _fallback(FallbackReason.VOICE_FAILED, mode)
     failed = stored.status is MessageStatus.FAILED
     # The reason is not kept where the speaker reads: a failed one replays as a failure.
     reason = FallbackReason.VOICE_FAILED if failed else None
-    return TurnResult(turn=stored.reply, mode=ChatMode.NORMAL, fallback=reason)
+    # The mirror stores no buttons; whatever a row held, it is never offered back.
+    turn = (
+        stored.reply
+        if mode is ChatMode.NORMAL
+        else replace(stored.reply, proposed_actions=())
+    )
+    return TurnResult(turn=turn, mode=mode, fallback=reason)
 
 
 async def _enqueue(queue: JobQueue, job: TurnRecorded) -> None:
@@ -473,8 +515,8 @@ def _reason_of(error: PetVoiceError) -> FallbackReason:
     return FallbackReason.VOICE_FAILED
 
 
-def _fallback(reason: FallbackReason) -> TurnResult:
-    return TurnResult(turn=fallback_turn(reason), mode=ChatMode.NORMAL, fallback=reason)
+def _fallback(reason: FallbackReason, mode: ChatMode) -> TurnResult:
+    return TurnResult(turn=fallback_turn(reason), mode=mode, fallback=reason)
 
 
 def _people(pet: Pet) -> PetPeople:

@@ -1366,14 +1366,15 @@ async def test_the_open_conversation_lists_its_messages(
 
 
 @pytest.mark.anyio
-async def test_only_the_caretaker_has_the_chat_and_the_rest_get_a_404(
+async def test_only_the_people_of_the_pet_have_the_chat_and_the_rest_get_a_404(
     couples: Couples, chat: TestClient
 ) -> None:
     ours = await couples.create()
     theirs = await couples.create()
     pet = ours.pet_of_alice.id
 
-    for auth in (token_of(ours, ours.alice), token_of(theirs, theirs.bruno)):
+    # Alice has the mirror (TWO-70, apps/api/tests/test_api_mirror.py).
+    for auth in (token_of(theirs, theirs.alice), token_of(theirs, theirs.bruno)):
         for response in (talk(chat, auth, pet, say()), open_messages(chat, auth, pet)):
             assert response.status_code == 404
             assert response.json()["code"] == "not_found"

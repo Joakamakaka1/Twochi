@@ -182,7 +182,7 @@ Que la persona le pida a la mascota que deje de saber una memoria que ella cont�
 Quién puede ver una memoria: solo quien la contó (`speaker`) o los dos (`couple`). Pasar una memoria de `speaker` a `couple` es **compartirla**, y volver, **dejar de compartirla**: solo lo decide quien la contó.
 
 **Modo espejo** (`mirror`):
-Chatear con tu propia mascota para comprobar que suena a ti. No escribe memorias ni cambia el juego.
+Chatear con tu propia mascota para comprobar que suena a ti con tu Ficha de ahora; se abre desde «Cómo soy yo» con «Prueba cómo suenas», en la misma hoja del chat. El servidor lo decide por quién eres respecto a la mascota (el cuidador chatea en `normal`; la persona a la que representa, en `mirror`). Tiene su propio historial, no escribe memorias ni cambia el juego, no da botones, y cada respuesta se puede marcar con «Eso no lo diría yo» (`not_me`) o «Suena a mí» (`love_it`), que se guardan con origen `mirror`.
 
 **Diario** (`DiaryEntry`):
 El resumen corto del día de una mascota, sin lo privado de quien lo contó.

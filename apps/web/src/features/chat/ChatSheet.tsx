@@ -9,6 +9,7 @@ import { boxAfter } from "./composer";
 import styles from "./ChatSheet.module.css";
 import { isLaidOut, scrollTopAfter } from "./history";
 import type { Viewport } from "./history";
+import { sheetWords } from "./mirror";
 import { ProposalButtons } from "./ProposalButtons";
 import type { SendCare } from "./proposals";
 import { useChat } from "./useChat";
@@ -20,12 +21,14 @@ export interface ChatSheetProps {
   petName: string;
   /** The button that opened the sheet: focus goes back to it when the sheet goes. */
   opener: HTMLElement | null;
-  /** Each turn of the pet, to play its clip on Casa's scene. */
-  onTurn: (turn: Turn) => void;
-  /** The care route, for the buttons the pet's answer brings: a tap on one is a care action. */
-  care: SendCare;
+  /** The person a pet represents trying how it sounds (the mirror, ADR 0031) instead of caring for it. */
+  mirror?: boolean;
+  /** Each turn of the pet, to play its clip on Casa's scene; there is no scene in the mirror. */
+  onTurn?: (turn: Turn) => void;
+  /** The care route, for the buttons the pet's answer brings: a tap on one is a care action. The mirror has no buttons. */
+  care?: SendCare;
   /** Each care those buttons ran, applied or refused: Casa's pet reacts to it. */
-  onCare: (action: CareAction, result: CareActionResult) => void;
+  onCare?: (action: CareAction, result: CareActionResult) => void;
   onClose: () => void;
 }
 
@@ -39,8 +42,13 @@ export interface ChatSheetProps {
  *
  * It closes with its button, Escape or the browser's back gesture, never with a tap
  * outside: what is outside is the pet, and a tap on it is not a wish to leave.
+ *
+ * In the mirror it is the same sheet, over the Ficha: the server gives the person their own
+ * pet's chat, with its own history, no buttons and nothing remembered, and every answer can be
+ * marked «eso no lo diría yo». Only the words change.
  */
-export function ChatSheet({ petId, petName, opener, onTurn, care, onCare, onClose }: ChatSheetProps) {
+export function ChatSheet({ petId, petName, opener, mirror = false, onTurn, care, onCare, onClose }: ChatSheetProps) {
+  const words = sheetWords(mirror, petName);
   const dialog = useRef<HTMLDialogElement>(null);
   const log = useRef<HTMLOListElement>(null);
   const older = useRef<HTMLLIElement>(null);
@@ -65,7 +73,7 @@ export function ChatSheet({ petId, petName, opener, onTurn, care, onCare, onClos
   const heard = useCallback(
     (turn: Turn) => {
       setReaction(turn.emotion);
-      onTurn(turn);
+      onTurn?.(turn);
     },
     [onTurn],
   );
@@ -153,7 +161,7 @@ export function ChatSheet({ petId, petName, opener, onTurn, care, onCare, onClos
   // A care the buttons gave is also what the history says of them from now on.
   const { reread } = chat;
   const cared = (action: CareAction, result: CareActionResult) => {
-    onCare(action, result);
+    onCare?.(action, result);
     if (result.applied) reread();
   };
 
@@ -200,10 +208,10 @@ export function ChatSheet({ petId, petName, opener, onTurn, care, onCare, onClos
         </button>
         <header className={styles.header}>
           <h2 id={titleId} ref={heading} tabIndex={-1} className={styles.title}>
-            {texts.chat.title(petName)}
+            {words.title}
           </h2>
           {/* A sheet that hides the pet says how it reacted: its emotion, as Casa's scene plays it. */}
-          {box.coversPet && reaction !== null && (
+          {!mirror && box.coversPet && reaction !== null && (
             <span
               className={styles.reaction}
               role="img"
@@ -226,7 +234,7 @@ export function ChatSheet({ petId, petName, opener, onTurn, care, onCare, onClos
             </li>
           )}
           {chat.lines.length === 0 && (
-            <li className={styles.empty}>{chat.loading ? texts.loading : texts.chat.empty(petName)}</li>
+            <li className={styles.empty}>{chat.loading ? texts.loading : words.empty}</li>
           )}
           {chat.lines.map((line) => (
             <li key={line.key} className={styles.line} data-from={line.from} aria-busy={line.writing}>
@@ -235,7 +243,7 @@ export function ChatSheet({ petId, petName, opener, onTurn, care, onCare, onClos
               {line.note !== null && <span className={styles.note}>{line.note}</span>}
               {line.answer !== undefined && chat.noteMaxLength !== null && (
                 <AnswerMarks
-                  petName={petName}
+                  words={words.marks}
                   messageId={line.answer.id}
                   feedback={line.answer.feedback}
                   noteMaxLength={chat.noteMaxLength}
@@ -248,11 +256,13 @@ export function ChatSheet({ petId, petName, opener, onTurn, care, onCare, onClos
           ))}
         </ol>
 
-        {chat.asked !== null && <ProposalButtons key={chat.asked.turnKey} proposals={chat.asked.proposals} send={care} onCare={cared} />}
+        {!mirror && chat.asked !== null && care !== undefined && (
+          <ProposalButtons key={chat.asked.turnKey} proposals={chat.asked.proposals} send={care} onCare={cared} />
+        )}
 
         {chat.thinking && (
           <p className={styles.thinking} role="status">
-            {texts.chat.thinking(petName)}
+            {words.thinking}
           </p>
         )}
         {chat.olderFailed && (
@@ -290,7 +300,7 @@ export function ChatSheet({ petId, petName, opener, onTurn, care, onCare, onClos
             value={text}
             rows={1}
             aria-label={texts.chat.label}
-            placeholder={texts.chat.placeholder(petName)}
+            placeholder={words.placeholder}
             aria-describedby={countId}
             aria-invalid={draft?.over === true || undefined}
             onChange={(event) => {
