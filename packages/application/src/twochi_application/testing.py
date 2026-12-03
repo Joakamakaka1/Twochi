@@ -240,13 +240,14 @@ def embedding_of(text: str) -> tuple[float, ...]:
 class FakeEmbedder:
     """An embedder that gives each text the vector of its words, or fails when set to,
     and keeps the texts of every call, documents and queries apart. A query waits at
-    the `query_gate`, if there is one, until it is opened: a Voyage that takes too long.
-    `fail_queries` fails only the queries."""
+    the `query_gate`, if there is one, until it is opened (a Voyage too slow), and
+    `query_entered` tells that one is waiting. `fail_queries` fails only the queries."""
 
     fail: bool = False
     fail_queries: bool = False
     model: str = "fake-embed"
     query_gate: asyncio.Event | None = None
+    query_entered: asyncio.Event = field(default_factory=asyncio.Event)
     calls: list[tuple[str, ...]] = field(default_factory=list[tuple[str, ...]])
     queries: list[str] = field(default_factory=list[str])
 
@@ -265,6 +266,7 @@ class FakeEmbedder:
     async def embed_query(self, text: str) -> EmbeddingReply:
         """The text's vector once the gate opens; EmbedderError if set to fail."""
         self.queries.append(text)
+        self.query_entered.set()
         if self.query_gate is not None:
             await self.query_gate.wait()
         if self.fail or self.fail_queries:
