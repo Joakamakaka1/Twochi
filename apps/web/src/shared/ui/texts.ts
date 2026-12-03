@@ -32,6 +32,9 @@ export const texts = {
     // What is announced once a rating is saved; the face comes in lower case.
     saved: (item: string, face: string) => `Guardado: ${item}, ${face.toLocaleLowerCase("es")}`,
   },
+  // Every confirmation (borrar un rasgo, olvidar un recuerdo, cerrar sesión) asks the same way: the
+  // question, the safe answer first with this one word, then «Sí, …».
+  confirm: { keep: "Mejor no" },
   // The bar at the bottom: the screens of the app, also the name of each in the tab's title.
   nav: {
     label: "Pantallas",
@@ -60,15 +63,16 @@ export const texts = {
     unshare: "Dejar de compartir",
     shareNamed: (content: string) => `Compartir «${content}» con tu pareja`,
     unshareNamed: (content: string) => `Dejar de compartir «${content}»`,
-    // Forgetting asks first, in the memory's own place, as every confirmation does: the question,
-    // what it means, the safe way out first and «Sí, …» after it.
+    // Forgetting asks first, in the memory's own place, as every confirmation does.
     forget: "Olvida esto",
     forgetNamed: (content: string) => `Olvidar «${content}»`,
     forgetQuestion: (content: string) => `¿Olvidar «${content}»?`,
+    // Forgetting an episode forgets the facts of its conversation, and forgetting a fact takes the
+    // episode of its conversation with it, so one text tells it for both kinds: the API does not say
+    // the kind of a memory.
     forgetHint: (petName: string | null) =>
-      `${caredPetFirst(petName)} dejará de recordarlo, y también lo que salió de esa misma conversación. Si lo compartiste, tu pareja tampoco lo verá. Seguirá en tu historial del chat.`,
+      `${caredPetFirst(petName)} dejará de recordarlo y también olvidará lo demás que salió de esa conversación. Si lo compartiste, tu pareja tampoco lo verá. Seguirá en tu historial del chat.`,
     confirmForget: "Sí, olvidar",
-    keep: "Conservar",
     // Said in the status region once the API has stored the change.
     notices: {
       shared: "Compartido con tu pareja.",
@@ -119,7 +123,6 @@ export const texts = {
     // Deleting asks first, in the item's own place, as every confirmation does.
     deleteQuestion: (content: string) => `¿Borrar «${content}»?`,
     confirmDelete: "Sí, borrar",
-    keep: "Conservar",
     // What is announced once a write is saved (role="status"). The text goes after a colon and
     // without quotation marks of its own: it may carry guillemets, and they would nest.
     saved: {
@@ -254,8 +257,6 @@ export const texts = {
     signOutAsk: "¿Cerrar sesión?",
     signOutWarning: "Para volver a entrar necesitarás el código de tu aplicación de autenticación.",
     signOutConfirm: "Sí, cerrar sesión",
-    // The safe way out, first, as in the other confirmations.
-    signOutKeep: "Quedarme",
   },
   care: {
     caringFor: (petName: string) => `Cuidas a ${petName}`,

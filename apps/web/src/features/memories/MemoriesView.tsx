@@ -132,9 +132,10 @@ function ForgetControl({
       triggerClassName={styles.toggle}
       question={row.forget.question}
       hint={row.forget.hint}
-      keep={texts.memories.keep}
+      keep={texts.confirm.keep}
       confirm={texts.memories.confirmForget}
       busy={busy !== null}
+      sending={busy === row.id}
       onConfirm={() => {
         onForget(row.id);
       }}

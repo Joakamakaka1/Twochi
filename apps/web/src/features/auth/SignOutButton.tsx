@@ -18,7 +18,7 @@ export function SignOutButton() {
         className={styles.ask}
         question={texts.auth.signOutAsk}
         hint={texts.auth.signOutWarning}
-        keep={texts.auth.signOutKeep}
+        keep={texts.confirm.keep}
         confirm={texts.auth.signOutConfirm}
         busy={signOut.isPending}
         onConfirm={() => {

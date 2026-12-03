@@ -349,8 +349,8 @@ describe("rowsOfMine, naming the pet", () => {
     const named = rowsOfMine([memory(FIRST, "Tiene un perro.")], "Bru");
     const unnamed = rowsOfMine([memory(FIRST, "Tiene un perro.")], null);
 
-    expect(named[0]?.forget.hint).toMatch(/^Bru dejará de recordarlo, /);
-    expect(unnamed[0]?.forget.hint).toMatch(/^La mascota que cuidas dejará de recordarlo, /);
+    expect(named[0]?.forget.hint).toMatch(/^Bru dejará de recordarlo y también olvidará lo demás que salió de esa conversación\./);
+    expect(unnamed[0]?.forget.hint).toMatch(/^La mascota que cuidas dejará de recordarlo y también olvidará/);
   });
 });
 

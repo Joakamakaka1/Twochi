@@ -118,7 +118,7 @@ describe("the Recuerdos screen", () => {
     const html = markup(ready);
 
     expect(html).not.toContain("¿Olvidar");
-    expect(html).not.toContain("Conservar");
+    expect(html).not.toContain("Mejor no");
     expect(html).not.toContain('role="group"');
   });
 

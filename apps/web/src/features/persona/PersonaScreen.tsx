@@ -341,6 +341,7 @@ function EditableTrait({
         noValidate
         onSubmit={(event) => {
           event.preventDefault();
+          if (saving) return;
           const found = draftProblem(draft, maxLength);
           setProblem(found);
           if (found !== null) return;
@@ -378,7 +379,8 @@ function EditableTrait({
           </p>
         )}
         <div className={styles.buttons}>
-          <button type="submit" className={styles.small} disabled={saving}>
+          {/* Not `disabled`: a disabled button with the focus drops it to the page, and a refusal would leave it there. */}
+          <button type="submit" className={styles.small} aria-disabled={saving || undefined}>
             {texts.persona.save}
           </button>
           <button
@@ -563,7 +565,7 @@ function DeleteControl({
       name={label}
       triggerClassName={classes(styles.small, styles.quiet)}
       question={question}
-      keep={texts.persona.keep}
+      keep={texts.confirm.keep}
       confirm={texts.persona.confirmDelete}
       busy={sending}
       onConfirm={() => {

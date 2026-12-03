@@ -18,6 +18,8 @@ interface ConfirmActionProps {
   confirm: string;
   // The change is in flight, or another one is: taps are ignored.
   busy: boolean;
+  // This very change is the one in flight (it is `busy` unless the caller says another one is).
+  sending?: boolean;
   onConfirm: () => void;
   // A place for the question of its own, such as a card.
   className?: string;
@@ -40,6 +42,7 @@ export function ConfirmAction({
   keep,
   confirm,
   busy,
+  sending = busy,
   onConfirm,
   className,
 }: ConfirmActionProps) {
@@ -113,7 +116,7 @@ export function ConfirmAction({
           // Not `disabled`: a disabled button with the focus drops it to the page, and a
           // refusal would leave it there. Taps are ignored while the API has not answered.
           aria-disabled={busy || undefined}
-          aria-busy={busy || undefined}
+          aria-busy={sending || undefined}
           onClick={() => {
             if (!busy) onConfirm();
           }}
