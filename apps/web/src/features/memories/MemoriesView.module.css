@@ -15,37 +15,18 @@
   color: var(--color-ink-soft);
 }
 
-/* What the screen says about the last change, kept in view while the list scrolls under the
-   name on top. The status region is always in the page (a live region that is not would not
-   announce what is put in it): empty, it takes no room, but it is never display: none. */
+/* A change that did not save, kept in view while the list scrolls under the name on top. */
 .messages {
   position: sticky;
   top: calc(var(--tap-size) + env(safe-area-inset-top));
   z-index: 1;
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
 }
 
-.notice,
 .failure {
   padding: var(--space-2) var(--space-4);
   border-radius: var(--radius-md);
   box-shadow: var(--shadow-card);
   font-weight: var(--weight-strong);
-}
-
-.notice {
-  background: var(--color-highlight);
-}
-
-.notice:empty {
-  position: absolute;
-  padding: 0;
-  box-shadow: none;
-}
-
-.failure {
   background: var(--color-alert-soft);
   color: var(--color-alert);
 }
@@ -103,25 +84,6 @@
 .toggle[aria-disabled="true"]:active {
   transform: none;
   box-shadow: 0 var(--press-depth) 0 var(--button-edge);
-}
-
-/* «¿Olvidar…?» in the place of «Olvida esto»: the question, then the two ways out. */
-.confirm {
-  display: flex;
-  flex-basis: 100%;
-  flex-direction: column;
-  gap: var(--space-2);
-}
-
-.question {
-  font-weight: var(--weight-strong);
-  overflow-wrap: anywhere;
-}
-
-.buttons {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
 }
 
 .retry {

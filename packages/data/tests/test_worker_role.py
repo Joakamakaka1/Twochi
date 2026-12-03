@@ -617,7 +617,8 @@ async def test_it_marks_a_conversation_extracted_but_never_a_mirror_one(
 
 
 # The purge (TWO-124): a forgotten memory is deleted for good once the grace has run
-# out. The role may delete only what a person forgot; the 30 days are the sweep's rule.
+# out. The role may delete only what was retired 29 days ago or more (TWO-134); the 30
+# days are the sweep's rule, and the day less is the margin for a clock that is off.
 
 
 async def forgotten_memory(
@@ -625,7 +626,8 @@ async def forgotten_memory(
 ) -> UUID:
     _, memory = await stored_memory(couples, worker, couple)
     await couples.admin.execute(
-        "update app.memories set deleted_at = now() where id = $1", memory
+        "update app.memories set deleted_at = now() - interval '31 days' where id = $1",
+        memory,
     )
     return memory
 
@@ -678,7 +680,8 @@ async def test_deleting_a_memory_takes_the_ones_it_replaced_with_it(
         "update app.memories set superseded_by = $2 where id = $1", old, current
     )
     await couples.admin.execute(
-        "update app.memories set deleted_at = now() where id = $1", current
+        "update app.memories set deleted_at = now() - interval '31 days' where id = $1",
+        current,
     )
 
     await worker.execute("delete from app.memories where id = $1", current)
@@ -721,7 +724,8 @@ async def test_deleting_a_forgotten_memory_takes_the_records_that_cite_it(
             rank,
         )
     await couples.admin.execute(
-        "update app.memories set deleted_at = now() where id = $1", current
+        "update app.memories set deleted_at = now() - interval '30 days' where id = $1",
+        current,
     )
 
     deleted = await worker.execute("delete from app.memories where id = $1", current)
@@ -731,3 +735,95 @@ async def test_deleting_a_forgotten_memory_takes_the_records_that_cite_it(
         "select memory_id from app.memory_retrievals where couple_id = $1", couple.id
     )
     assert [uuid_at(row, "memory_id") for row in left] == [other]
+
+
+# The purge may not take what was just retired (TWO-134). The code purges after 30 days;
+# the role deletes a retired memory from the 29th day on, a day of margin for a clock
+# that is off, and not a minute earlier. It still reads what was retired, as the
+# extraction needs to (ADR 0030, «La purga»).
+
+
+async def retired_memory(
+    couples: Couples, worker: Connection, couple: TestCouple, *, days: int
+) -> UUID:
+    _, memory = await stored_memory(couples, worker, couple)
+    await couples.admin.execute(
+        "update app.memories set deleted_at = now() - make_interval(days => $2) "
+        "where id = $1",
+        memory,
+        days,
+    )
+    return memory
+
+
+@pytest.mark.parametrize("days", [0, 10, 28])
+async def test_it_does_not_delete_what_was_retired_less_than_29_days_ago(
+    couples: Couples, worker: Connection, days: int
+) -> None:
+    couple = await couples.create()
+    memory = await retired_memory(couples, worker, couple, days=days)
+
+    deleted = await worker.execute("delete from app.memories where id = $1", memory)
+
+    assert deleted == "DELETE 0"
+    left = await couples.admin.fetch(
+        "select id from app.memories where id = $1", memory
+    )
+    assert len(left) == 1
+
+
+@pytest.mark.parametrize("days", [29, 30, 31, 90])
+async def test_it_deletes_what_was_retired_long_enough_ago(
+    couples: Couples, worker: Connection, days: int
+) -> None:
+    couple = await couples.create()
+    memory = await retired_memory(couples, worker, couple, days=days)
+
+    deleted = await worker.execute("delete from app.memories where id = $1", memory)
+
+    assert deleted == "DELETE 1"
+
+
+@pytest.mark.parametrize("days", [0, 10, 31])
+async def test_it_still_reads_what_was_retired_as_the_extraction_needs(
+    couples: Couples, worker: Connection, days: int
+) -> None:
+    # The deduplication by hash reads retired memories, and retiring one writes a row
+    # that the role must still see: the read policy stays as it is (ADR 0030).
+    couple = await couples.create()
+    memory = await retired_memory(couples, worker, couple, days=days)
+
+    rows = await worker.fetch("select content from app.memories where id = $1", memory)
+
+    assert len(rows) == 1
+
+
+async def test_a_new_memory_with_the_hash_of_one_forgotten_a_few_days_ago_is_not_stored(
+    couples: Couples, worker: Connection
+) -> None:
+    # The unique key keeps what was forgotten from coming back: the insert of the
+    # extraction meets it, does nothing and fails nothing.
+    couple = await couples.create()
+    memory = await retired_memory(couples, worker, couple, days=10)
+    (row,) = await couples.admin.fetch(
+        "select content, content_hash, source_conversation_id from app.memories "
+        "where id = $1",
+        memory,
+    )
+
+    inserted = await worker.fetch(
+        "insert into app.memories (couple_id, pet_id, speaker_user_id, visibility, "
+        "kind, content, content_hash, importance, source_conversation_id, embedding, "
+        "embedding_model, extraction_version) "
+        "values ($1, $2, $3, 'speaker', 'fact', $4, $5, 5, $6, $7, 'm', 'v') "
+        "on conflict (pet_id, content_hash) do nothing returning id",
+        couple.id,
+        couple.pet_of_alice.id,
+        couple.bruno,
+        text_at(row, "content"),
+        text_at(row, "content_hash"),
+        uuid_at(row, "source_conversation_id"),
+        VECTOR,
+    )
+
+    assert inserted == []

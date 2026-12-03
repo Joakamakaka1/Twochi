@@ -1,6 +1,6 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useId } from "react";
 
-import { texts } from "../../shared";
+import { ConfirmAction, texts } from "../../shared";
 import type { MemoryVisibility } from "../../shared";
 import styles from "./MemoriesView.module.css";
 import { rowsOfMine, rowsSharedWithMyPet } from "./memories";
@@ -8,32 +8,30 @@ import type { MemoriesState, MemoryRow, SharedRow } from "./memories";
 
 interface MemoriesViewProps {
   state: MemoriesState;
+  // The pet the person cares for, by name; null while it is not known.
+  petName: string | null;
   // The memory whose change is in flight: while it is, no other button works.
   saving: string | null;
-  // What the status region announces, and why the last change did not save.
-  notice: string | null;
+  // Why the last change did not save. What was saved is said by the app's notice.
   failure: string | null;
   onToggle: (id: string, to: MemoryVisibility) => void;
   onForget: (id: string) => void;
   onRetry: () => void;
 }
 
-// The Recuerdos screen, drawn from what it is given. The status region is always in the page,
-// so what is put in it is announced; the heading is too, so focus has somewhere to land.
-export function MemoriesView({ state, saving, notice, failure, onToggle, onForget, onRetry }: MemoriesViewProps) {
+// The Recuerdos screen, drawn from what it is given. The heading is always in the page, so focus
+// has somewhere to land.
+export function MemoriesView({ state, petName, saving, failure, onToggle, onForget, onRetry }: MemoriesViewProps) {
   return (
     <div className={styles.screen}>
       <h1>{texts.memories.title}</h1>
-      <div className={styles.messages}>
-        <p role="status" className={styles.notice}>
-          {notice}
-        </p>
-        {failure !== null && (
+      {failure !== null && (
+        <div className={styles.messages}>
           <p role="alert" className={styles.failure}>
             {failure}
           </p>
-        )}
-      </div>
+        </div>
+      )}
       {state.kind === "loading" && <p>{texts.loading}</p>}
       {state.kind === "failed" && (
         <div className={styles.section}>
@@ -52,9 +50,10 @@ export function MemoriesView({ state, saving, notice, failure, onToggle, onForge
       )}
       {state.kind === "ready" && (
         <>
-          <p className={styles.hint}>{texts.memories.intro}</p>
+          <p className={styles.hint}>{texts.memories.intro(petName)}</p>
           <MineSection
-            rows={rowsOfMine(state.memories.mine)}
+            petName={petName}
+            rows={rowsOfMine(state.memories.mine, petName)}
             saving={saving}
             onToggle={onToggle}
             onForget={onForget}
@@ -67,11 +66,13 @@ export function MemoriesView({ state, saving, notice, failure, onToggle, onForge
 }
 
 function MineSection({
+  petName,
   rows,
   saving,
   onToggle,
   onForget,
 }: {
+  petName: string | null;
   rows: MemoryRow[];
   saving: string | null;
   onToggle: (id: string, to: MemoryVisibility) => void;
@@ -80,9 +81,9 @@ function MineSection({
   const headingId = useId();
   return (
     <section aria-labelledby={headingId} className={styles.section}>
-      <h2 id={headingId}>{texts.memories.mine.title}</h2>
+      <h2 id={headingId}>{texts.memories.mine.title(petName)}</h2>
       {rows.length === 0 ? (
-        <p className={styles.empty}>{texts.memories.mine.empty}</p>
+        <p className={styles.empty}>{texts.memories.mine.empty(petName)}</p>
       ) : (
         <ul className={styles.list}>
           {rows.map((row) => (
@@ -112,10 +113,9 @@ function MineSection({
   );
 }
 
-// «Olvida esto» asks before it forgets, in the memory's own place. «Conservar» takes the focus,
-// the safe way out, and gives it back to «Olvida esto» when taken. Once the API has forgotten
-// it, the screen moves the focus on, as the card is gone; on a refusal the question stays,
-// with the failure above.
+// «Olvida esto» asks before it forgets, as every confirmation of the app does (ConfirmAction).
+// Once the API has forgotten it, the screen moves the focus on, as the card is gone; on a
+// refusal the question stays, with the failure above.
 function ForgetControl({
   row,
   busy,
@@ -125,72 +125,21 @@ function ForgetControl({
   busy: string | null;
   onForget: (id: string) => void;
 }) {
-  const [asking, setAsking] = useState(false);
-  const questionId = useId();
-  const forgetButton = useRef<HTMLButtonElement>(null);
-  const keepButton = useRef<HTMLButtonElement>(null);
-  // Where the focus goes once the question opens or closes; only a tap sets it.
-  const focusNext = useRef<"keep" | "forget" | null>(null);
-  useEffect(() => {
-    const target = focusNext.current === "keep" ? keepButton : focusNext.current === "forget" ? forgetButton : null;
-    focusNext.current = null;
-    target?.current?.focus();
-  }, [asking]);
-  const sending = busy === row.id;
-
-  if (!asking) {
-    return (
-      <button
-        ref={forgetButton}
-        type="button"
-        className={styles.toggle}
-        aria-label={row.forget.name}
-        aria-disabled={busy !== null || undefined}
-        onClick={() => {
-          if (busy !== null) return;
-          focusNext.current = "keep";
-          setAsking(true);
-        }}
-      >
-        {row.forget.label}
-      </button>
-    );
-  }
   return (
-    <div role="group" aria-labelledby={questionId} className={styles.confirm}>
-      <p id={questionId} className={styles.question}>
-        {row.forget.question}
-      </p>
-      <p className={styles.hint}>{row.forget.hint}</p>
-      <div className={styles.buttons}>
-        <button
-          ref={keepButton}
-          type="button"
-          className={styles.toggle}
-          aria-disabled={busy !== null || undefined}
-          onClick={() => {
-            if (busy !== null) return;
-            focusNext.current = "forget";
-            setAsking(false);
-          }}
-        >
-          {texts.memories.keep}
-        </button>
-        <button
-          type="button"
-          className={styles.toggle}
-          // Not `disabled`: a disabled button with the focus drops it to the page, and a
-          // refusal would leave it there. Taps are ignored while the API has not answered.
-          aria-disabled={busy !== null || undefined}
-          aria-busy={sending || undefined}
-          onClick={() => {
-            if (busy === null) onForget(row.id);
-          }}
-        >
-          {texts.memories.confirmForget}
-        </button>
-      </div>
-    </div>
+    <ConfirmAction
+      label={row.forget.label}
+      name={row.forget.name}
+      triggerClassName={styles.toggle}
+      question={row.forget.question}
+      hint={row.forget.hint}
+      keep={texts.confirm.keep}
+      confirm={texts.memories.confirmForget}
+      busy={busy !== null}
+      sending={busy === row.id}
+      onConfirm={() => {
+        onForget(row.id);
+      }}
+    />
   );
 }
 

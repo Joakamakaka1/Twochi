@@ -8,3 +8,5 @@ export { AFFINITY_FACES } from "./affinityFaces";
 export { ACTIVITIES, FOODS } from "./catalogue";
 export { failureText } from "./failureText";
 export { devTexts, texts } from "./texts";
+export { ConfirmAction } from "./ConfirmAction";
+export { NoticeProvider, useNotice } from "./Notice";

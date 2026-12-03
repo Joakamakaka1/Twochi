@@ -44,7 +44,7 @@ describe("needBars", () => {
     ]);
   });
 
-  it("marks «la pide» on the needs under 30, and not at 30", () => {
+  it("marks «pide» on the needs under 30, and not at 30", () => {
     const pet = petWith({ hunger: [29.9, 0], energy: [30, 0], hygiene: [0, 0], fun: [31, 0], affection: [100, 0] });
 
     const asking = needBars(pet, at(READ_AT)).filter((bar) => bar.asks);
