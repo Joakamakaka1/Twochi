@@ -1960,6 +1960,112 @@ async def test_a_token_without_the_second_factor_shares_nothing(
     assert await visibility_in_db(couples, memory) == "speaker"
 
 
+# The mirror (TWO-70): the person a pet represents talks to it, and what they say and
+# mark there is theirs alone, the partner who cares for the pet included.
+
+
+async def add_mirror_mark(couples: Couples, couple: TestCouple) -> int:
+    """Alice's mirror answer with her own mark on it: the answer's id."""
+    answer = await add_mirror_answer(couples, couple)
+    await couples.admin.execute(
+        "insert into app.feedback (couple_id, message_id, user_id, verdict, source) "
+        "values ($1, $2, $3, 'not_me', 'mirror')",
+        couple.id,
+        answer,
+        couple.alice,
+    )
+    return answer
+
+
+def claims_in(
+    couple: TestCouple, user: UserId, *, token_of: TestCouple
+) -> dict[str, object]:
+    """The claims of `user`, a person of `couple`, naming the couple `token_of`."""
+    return {**couple.actor(user).claims, "couple_id": str(token_of.id)}
+
+
+MIRROR_ROWS = {"conversations": 1, "messages": 2, "feedback": 1}
+
+
+@pytest.mark.parametrize("url", [ADMIN_URL, API_URL], ids=["own-token", "api-session"])
+async def test_the_partner_reads_nothing_of_the_mirror_marks_included(
+    couples: Couples, url: str
+) -> None:
+    couple = await couples.create()
+    await add_mirror_mark(couples, couple)
+
+    for table, rows in MIRROR_ROWS.items():
+        query = f"select count(*) as value from app.{table}"  # noqa: S608 - fixed names
+        for user, seen in ((couple.alice, rows), (couple.bruno, 0)):
+            claims = couple.actor(user).claims
+            assert await as_authenticated(claims, query, url=url) == seen
+
+
+async def test_a_token_mixing_two_couples_reads_nothing_of_the_mirror(
+    couples: Couples,
+) -> None:
+    ours = await couples.create()
+    theirs = await couples.create()
+    await add_mirror_mark(couples, ours)
+    mixed = [
+        claims_in(ours, ours.alice, token_of=theirs),
+        claims_in(theirs, theirs.alice, token_of=ours),
+        claims_in(theirs, theirs.bruno, token_of=ours),
+    ]
+
+    for table in MIRROR_ROWS:
+        query = f"select count(*) as value from app.{table}"  # noqa: S608 - fixed names
+        for claims in mixed:
+            assert await as_authenticated(claims, query) == 0
+            assert await as_authenticated(claims, query, url=API_URL) == 0
+
+
+async def test_nobody_but_the_person_writes_or_marks_in_their_mirror(
+    couples: Couples,
+) -> None:
+    ours = await couples.create()
+    theirs = await couples.create()
+    answer = await add_mirror_mark(couples, ours)
+    rows = await couples.admin.fetch(
+        "select conversation_id from app.messages where id = $1", answer
+    )
+    conversation = uuid_at(rows[0], "conversation_id")
+    bruno = ours.actor(ours.bruno).claims
+    mixed = [
+        claims_in(ours, ours.alice, token_of=theirs),
+        claims_in(theirs, theirs.alice, token_of=ours),
+    ]
+
+    # Bruno cares for the pet: he does not speak in its mirror, nor mark its answers.
+    with pytest.raises(Exception, match="row-level security"):
+        await as_authenticated(bruno, MESSAGE, ours.id, conversation, ours.bruno)
+    with pytest.raises(Exception, match="row-level security"):
+        await as_authenticated(bruno, MESSAGE, ours.id, conversation, ours.alice)
+    for source in ("mirror", "chat"):
+        with pytest.raises(Exception, match="row-level security"):
+            await as_authenticated(
+                bruno, MARK, ours.id, answer, ours.bruno, "love_it", source, None
+            )
+    # A token that names the other couple does not open a mirror on their pet either.
+    for claims, user, couple in (
+        (mixed[0], ours.alice, theirs),
+        (mixed[1], theirs.alice, ours),
+    ):
+        with pytest.raises(Exception, match="row-level security"):
+            await as_authenticated(
+                claims, CONVERSATION, couple.id, couple.pet_of_alice.id, user, "mirror"
+            )
+        with pytest.raises(Exception, match="row-level security"):
+            await as_authenticated(
+                claims, MARK, ours.id, answer, user, "not_me", "mirror", None
+            )
+    # The mirror's person writes only a version of nothing: no token of theirs
+    # adds a Ficha version, so a mirror answer never creates one.
+    alice = ours.actor(ours.alice).claims
+    with pytest.raises(Exception, match="row-level security"):
+        await as_authenticated(alice, VERSION, ours.id, ours.pet_of_alice.id)
+
+
 # Forgetting a memory and the messages it came from (TWO-124): the person who told it
 # marks it forgotten, which also takes it back from the couple, and marks their own
 # messages. Nobody else marks anything, and nothing is un-forgotten.

@@ -315,8 +315,11 @@ async def test_what_goes_wrong_before_the_stream_is_a_problem_not_a_stream(
     couples: Couples, who: str, status: int, code: str
 ) -> None:
     couple = await couples.create()
+    # Alice has the mirror of her own pet since TWO-70: it is another couple's Alice who
+    # has no chat with it.
+    stranger = await couples.create()
     app = app_for(FakePetVoice(HELLO))
-    call = talk(app, token_of(couple, getattr(couple, who)), couple.pet_of_alice.id)
+    call = talk(app, token_of(stranger, getattr(stranger, who)), couple.pet_of_alice.id)
 
     start = await call.start()
     body = json.loads(b"".join([await call.chunk()]))

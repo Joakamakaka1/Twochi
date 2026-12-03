@@ -669,7 +669,7 @@ describe("writeFailure", () => {
 
 describe("panelBlocks", () => {
   it("shows what is missing, then the traits and the samples, and the tastes after them in «Cómo soy yo»", () => {
-    expect(panelBlocks("me")).toEqual(["missing", "mine", "samples", "aboutMeByPartner", "tastes"]);
+    expect(panelBlocks("me")).toEqual(["missing", "mirror", "mine", "samples", "aboutMeByPartner", "tastes"]);
   });
 
   it("shows what you say of your partner, then what they say of themselves, in «Cómo te veo»", () => {

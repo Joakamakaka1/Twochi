@@ -272,7 +272,7 @@ class PostgresChatRepository:
         claim: Claim,
         user: UserId,
         reply: VoiceReply,
-        persona_version: PersonaVersionId,
+        persona_version: PersonaVersionId | None,
         *,
         at: datetime,
         dropped: Sequence[DroppedProposal] = (),
@@ -350,8 +350,8 @@ class PostgresChatRepository:
 
 
 class PostgresPersonaVersionRepository:
-    """The rendered Fichas of the pets the actor cares for. Only ids come back: no
-    token reads the rendered text."""
+    """The rendered Fichas of the pets of the actor's couple, written only by the
+    caretaker. Only ids come back: no token reads the rendered text."""
 
     def __init__(self, connection: Connection) -> None:
         self._connection = connection
@@ -366,6 +366,13 @@ class PostgresPersonaVersionRepository:
                 _ADD_VERSION, pet_id, rendered.text, rendered.content_hash, at
             )
         return PersonaVersionId(uuid_at(rows[0], "id"))
+
+    async def find(
+        self, pet_id: PetId, rendered: RenderedPersona
+    ) -> PersonaVersionId | None:
+        """The version with this content if it is already stored, or None."""
+        rows = await self._connection.fetch(_VERSION_OF, pet_id, rendered.content_hash)
+        return PersonaVersionId(uuid_at(rows[0], "id")) if rows else None
 
 
 def _actions_json(turn: Turn) -> str:

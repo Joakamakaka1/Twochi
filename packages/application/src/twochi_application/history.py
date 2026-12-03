@@ -1,8 +1,9 @@
-"""The whole history of the caretaker with a pet (GLOSSARY.md, «Conversación») and the
+"""The whole history of a person with a pet (GLOSSARY.md, «Conversación») and the
 marks they give its answers, «eso no lo diría» and «me encanta»: all their
-conversations, paged backwards; a message found by its key, to recover the pet's answer
-when the connection was lost; and one verdict per answer and person, with a note if
-they want.
+conversations in the mode their place on the pet gives them (the caretaker's `normal`,
+the represented person's `mirror`, never mixed), paged backwards; a message found by its
+key, to recover the pet's answer when the connection was lost; and one verdict per
+answer and person, with a note if they want.
 """
 
 from dataclasses import dataclass, replace
@@ -69,23 +70,26 @@ async def list_messages(
     db: Database,
     clock: Clock,
 ) -> MessagesPage:
-    """A page of the caretaker's messages with the pet across all their conversations,
-    ending before the message `before` or at the newest. A message pending past its
-    timeout shows as failed. Forgotten messages stay: they are the speaker's.
+    """A page of the person's messages with the pet across all their conversations in
+    their mode, ending before the message `before` or at the newest. A message pending
+    past its timeout shows as failed. Forgotten messages stay: they are the speaker's.
 
     The newest page brings the buttons of the pet's last answer when it is the newest
     message: those the caretaker has not used while the engine would still accept them,
-    and those they used as done (TWO-125). No other message brings buttons.
+    and those they used as done (TWO-125). No other message brings buttons, and the
+    mirror's never do (ADR 0031).
     """
     user = actor.user_id
     now = clock.now()
     async with db.transaction(actor) as tx:
-        await _caretaker_chat(tx, pet_id, user)
+        mode = await _chat_mode(tx, pet_id, user)
         # One more than a page, to know whether there is an earlier one.
         found = await tx.history.page(
-            pet_id, user, ChatMode.NORMAL, before=before, limit=HISTORY_PAGE_SIZE + 1
+            pet_id, user, mode, before=before, limit=HISTORY_PAGE_SIZE + 1
         )
-        newest = found[0] if before is None and found else None
+        newest = (
+            found[0] if before is None and found and mode is ChatMode.NORMAL else None
+        )
         offered = () if newest is None else await _reopened(tx, newest, user, now=now)
     page = tuple(
         _as_seen(message, now, offered=offered if message is newest else ())
@@ -105,11 +109,11 @@ async def get_message(
     db: Database,
     clock: Clock,
 ) -> MessageExchange:
-    """The message the caretaker sent to the pet with this key, and the pet's answer if
+    """The message the person sent to the pet with this key, and the pet's answer if
     it has one; MessageNotFoundError for any other key, anyone else's included."""
     user = actor.user_id
     async with db.transaction(actor) as tx:
-        await _caretaker_chat(tx, pet_id, user)
+        await _chat_mode(tx, pet_id, user)
         found = await tx.history.exchange(pet_id, user, client_message_id)
     if not found:
         raise MessageNotFoundError
@@ -142,11 +146,14 @@ async def give_feedback(cmd: GiveFeedback, *, db: Database, clock: Clock) -> Fee
     return feedback
 
 
-async def _caretaker_chat(tx: Transaction, pet_id: PetId, user: UserId) -> None:
+async def _chat_mode(tx: Transaction, pet_id: PetId, user: UserId) -> ChatMode:
+    # The mode comes from the person's place on the pet; whoever has none (or cannot
+    # see the pet) gets the same 404.
     people = await tx.pets.people(pet_id)
-    # The mirror (TWO-70) is not open yet: only the caretaker talks.
-    if people is None or chat_mode(people, user) is not ChatMode.NORMAL:
+    mode = None if people is None else chat_mode(people, user)
+    if mode is None:
         raise PetNotFoundError
+    return mode
 
 
 async def _reopened(
