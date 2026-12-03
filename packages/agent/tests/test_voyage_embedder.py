@@ -195,3 +195,74 @@ async def test_a_call_that_takes_too_long_is_a_failure() -> None:
 
     with pytest.raises(EmbedderError):
         await voyage.embedder(timeout=timedelta(seconds=0.1)).embed_documents(["a"])
+
+
+# The query of a turn (TWO-75): one text, the same model, `input_type` `query`, and two
+# seconds to answer, since the pet's answer waits for it.
+
+
+def query_embedder(voyage: FakeVoyage, **options: Any) -> VoyageEmbedder:
+    client = httpx2.AsyncClient(transport=httpx2.MockTransport(voyage.handle))
+    return VoyageEmbedder(KEY, http_client=client, **options)
+
+
+async def test_the_query_is_one_text_with_the_query_input_type() -> None:
+    voyage = FakeVoyage(answer(vector(0.3)))
+
+    reply = await query_embedder(voyage).embed_query("¿Cómo se llamaba mi perro?")
+
+    (request,) = voyage.requests
+    assert str(request.url) == "https://api.voyageai.com/v1/embeddings"
+    assert request.headers["authorization"] == f"Bearer {KEY}"
+    assert voyage.body() == {
+        "input": ["¿Cómo se llamaba mi perro?"],
+        "model": "voyage-4-large",
+        "input_type": "query",
+        "output_dimension": 1024,
+        "truncation": False,
+    }
+    assert reply.vectors == (tuple(vector(0.3)),)
+    assert reply.model == "voyage-4-large"
+    assert reply.tokens == 40
+
+
+async def test_a_query_that_takes_more_than_two_seconds_is_a_failure() -> None:
+    voyage = FakeVoyage(slow=True)
+    embedder = query_embedder(voyage, timeout=timedelta(seconds=20))
+
+    started = asyncio.get_running_loop().time()
+    with pytest.raises(EmbedderError):
+        await embedder.embed_query("hola")
+
+    # Within the query's own two seconds, not the twenty of the documents.
+    assert asyncio.get_running_loop().time() - started < 3
+
+
+async def test_the_time_a_query_has_can_be_set() -> None:
+    voyage = FakeVoyage(slow=True)
+
+    with pytest.raises(EmbedderError):
+        await query_embedder(voyage, query_timeout=timedelta(seconds=0.1)).embed_query(
+            "hola"
+        )
+
+
+@pytest.mark.parametrize("status", [401, 429, 500])
+async def test_a_failed_query_is_a_failure_of_the_port_that_says_nothing_of_it(
+    status: int,
+) -> None:
+    voyage = FakeVoyage(httpx2.Response(status, json={"detail": f"key {KEY}"}))
+
+    with pytest.raises(EmbedderError) as raised:
+        await query_embedder(voyage).embed_query("Mi perro se llama Lúa")
+
+    assert len(voyage.requests) == 1
+    assert KEY not in repr(raised.value)
+    assert "Lúa" not in repr(raised.value)
+
+
+async def test_a_query_answered_with_two_vectors_is_a_failure() -> None:
+    voyage = FakeVoyage(answer(vector(0.1), vector(0.2)))
+
+    with pytest.raises(EmbedderError):
+        await query_embedder(voyage).embed_query("hola")
