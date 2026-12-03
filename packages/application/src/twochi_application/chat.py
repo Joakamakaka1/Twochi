@@ -1,4 +1,4 @@
-"""The chat (GLOSSARY.md, «Conversación» and «Turno»): the caretaker writes and the pet
+"""The chat (GLOSSARY.md, «Conversación» and «Turno»): a person writes and the pet
 answers with its voice. Three short transactions, and the voice outside all of them
 (Arquitectura y convenciones, «Un caso de uso de principio a fin»).
 
@@ -147,7 +147,7 @@ class _Open:
 async def take_turn(
     cmd: TakeTurn, *, db: Database, voice: PetVoice, queue: JobQueue, clock: Clock
 ) -> TurnResult:
-    """Answer the caretaker's message with the pet's voice, once per key.
+    """Answer the person's message with the pet's voice, once per key.
 
     The first transaction locks the pet, as care actions do (ADR 0009): a duplicate
     waits there and then finds the claim. The voice answers with no transaction open,
@@ -466,7 +466,13 @@ async def _replay(
     failed = stored.status is MessageStatus.FAILED
     # The reason is not kept where the speaker reads: a failed one replays as a failure.
     reason = FallbackReason.VOICE_FAILED if failed else None
-    return TurnResult(turn=stored.reply, mode=mode, fallback=reason)
+    # The mirror stores no buttons; whatever a row held, it is never offered back.
+    turn = (
+        stored.reply
+        if mode is ChatMode.NORMAL
+        else replace(stored.reply, proposed_actions=())
+    )
+    return TurnResult(turn=turn, mode=mode, fallback=reason)
 
 
 async def _enqueue(queue: JobQueue, job: TurnRecorded) -> None:

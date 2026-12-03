@@ -213,6 +213,51 @@ async def test_the_mirror_answers_with_the_ficha_as_it_is_now(
     assert first.content_hash != second.content_hash
 
 
+async def versions_of_answers(couples: Couples, couple: TestCouple) -> list[object]:
+    """The version of the Ficha each pet answer points to, oldest first, null or not."""
+    found = await rows(
+        couples,
+        "select m.persona_version_id as version from app.messages m "
+        "where m.couple_id = $1 and m.role = 'pet' order by m.id",
+        couple.id,
+    )
+    return [r["version"] for r in found]
+
+
+async def test_the_mirror_links_the_version_the_caretaker_stored_or_none(
+    couples: Couples, db: PostgresDatabase
+) -> None:
+    couple = await couples.create()
+    alice = couple.actor(couple.alice)
+    pet = couple.pet_of_alice.id
+    edited = await trait(couples, couple, "Le encanta el mar")
+    versions = "select count(*) as n from app.persona_versions where couple_id = $1"
+
+    # The mirror comes first: nobody stored this Ficha yet, and it stores nothing.
+    await talk(db, alice, pet, FakePetVoice(HELLO))
+    assert await versions_of_answers(couples, couple) == [None]
+    assert (await rows(couples, versions, couple.id))[0]["n"] == 0
+
+    # The caretaker's turn stores it; the mirror with the same Ficha points to it.
+    await talk(db, couple.actor(couple.bruno), pet, FakePetVoice(HELLO), at=LATER)
+    await talk(db, alice, pet, FakePetVoice(HELLO), at=LATER)
+    linked = await versions_of_answers(couples, couple)
+    assert linked[0] is None
+    assert linked[1] is not None
+    assert linked[2] == linked[1]
+
+    # A Ficha edited since is nobody's version yet: still none, and still no new row.
+    await change_persona_trait(
+        ChangePersonaTrait(
+            alice, TraitId(UUID(edited)), content="Le encanta la montaña"
+        ),
+        db=db,
+    )
+    await talk(db, alice, pet, FakePetVoice(HELLO), at=LATER)
+    assert (await versions_of_answers(couples, couple))[3] is None
+    assert (await rows(couples, versions, couple.id))[0]["n"] == 1
+
+
 async def test_the_mirror_hears_what_the_person_pasted_to_sound_like_them(
     couples: Couples, db: PostgresDatabase
 ) -> None:

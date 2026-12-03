@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { texts } from "../../shared";
-import { mirrorPetName, sheetWords } from "./mirror";
+import { sheetWords } from "./mirror";
 
 describe("sheetWords", () => {
   it("names the caretaker's chat after the pet", () => {
@@ -15,10 +15,10 @@ describe("sheetWords", () => {
     const words = sheetWords(true, "Bruno");
     expect(JSON.stringify(words)).not.toContain("Bruno");
     expect(words.title).toBe(texts.mirror.title);
-    expect(words.thinking).toContain(mirrorPetName);
+    expect(words.thinking).toContain(texts.mirror.petName);
   });
 
   it("offers «eso no lo diría yo» on every answer of the mirror", () => {
-    expect(sheetWords(true, mirrorPetName).marks.verdicts.not_me).toBe("Eso no lo diría yo");
+    expect(sheetWords(true, texts.mirror.petName).marks.verdicts.not_me).toBe("Eso no lo diría yo");
   });
 });

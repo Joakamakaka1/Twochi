@@ -144,14 +144,14 @@ export const texts = {
         count === 1 ? "Falta 1 muestra de estilo" : `Faltan ${String(count)} muestras de estilo`,
       done: "Tu ficha ya tiene lo que tu mascota necesita para sonar a ti.",
     },
-    // The way into the mirror (GLOSSARY.md, «Espejo»), in «Cómo soy yo».
+    // The way into the mirror (GLOSSARY.md, «Modo espejo»), in «Cómo soy yo».
     mirror: {
       open: "Prueba cómo suenas",
       hint: "Habla con tu mascota como lo haría tu pareja y comprueba si suena a ti con tu ficha de ahora. Nada de lo que digas se recuerda ni cambia a tu mascota.",
     },
   },
   // The chat of the person a pet represents with it, in the same sheet (GLOSSARY.md,
-  // «Espejo»): the pet has no name here, as the Ficha does not carry it.
+  // «Modo espejo»): the pet has no name here, as the Ficha does not carry it.
   mirror: {
     petName: "Tu mascota",
     title: "Así suena tu mascota",

@@ -8,7 +8,6 @@ import {
   ChatSheet,
   HomeScreen,
   MemoriesScreen,
-  mirrorPetName,
   PersonaScreen,
   SignOutButton,
   TastesSection,
@@ -52,7 +51,7 @@ const mirror: MirrorSlot = (props) => <MirrorThatBackCloses {...props} />;
 
 function MirrorThatBackCloses(props: Parameters<MirrorSlot>[0]) {
   useCloseOnBack(props.onClose);
-  return <ChatSheet {...props} petName={mirrorPetName} mirror />;
+  return <ChatSheet {...props} petName={texts.mirror.petName} mirror />;
 }
 
 // A screen's chunk that fails to load (offline, or a build that has since been replaced) would

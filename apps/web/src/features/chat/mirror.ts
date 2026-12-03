@@ -1,9 +1,6 @@
 import { texts } from "../../shared";
 import type { MarkWords } from "./AnswerMarks";
 
-/** What the pet is called in the mirror: the Ficha does not carry its name. */
-export const mirrorPetName = texts.mirror.petName;
-
 export interface SheetWords {
   title: string;
   empty: string;
