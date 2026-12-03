@@ -371,5 +371,9 @@ async def test_going_back_to_an_older_ficha_is_a_new_version_not_the_old_row(
     # is not the current any more, so a purge of replaced texts can never take it.
     assert len({one, two, back}) == 3
     assert again == back
+    # The mirror (ADR 0031) finds the latest row with that content, never the old one.
+    async with api.transaction(bruno) as tx:
+        assert await tx.persona_versions.find(pet, first) == back
+        assert await tx.persona_versions.find(pet, rendered("otra")) is None
     numbers = await versions_of(couples, pet)
     assert sorted(numbers) == [1, 2, 3]

@@ -983,6 +983,22 @@ async def test_no_token_reads_the_rendered_ficha(couples: Couples) -> None:
             )
 
 
+async def test_no_token_reads_or_writes_whether_a_ficha_text_was_cleared(
+    couples: Couples,
+) -> None:
+    couple = await couples.create()
+    await add_chat(couples, couple)
+
+    for who in (couple.alice, couple.bruno):
+        for query in (
+            "select count(rendered_purged_at) as value from app.persona_versions",
+            "with u as (update app.persona_versions set rendered_purged_at = now() "
+            "returning 1) select count(*) as value from u",
+        ):
+            with pytest.raises(Exception, match="permission denied"):
+                await as_authenticated(couple.actor(who).claims, query)
+
+
 VERSION = """
 with added as (
   insert into app.persona_versions (couple_id, pet_id, version, rendered, content_hash)
