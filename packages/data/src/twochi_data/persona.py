@@ -89,6 +89,13 @@ update app.persona_traits set deleted_at = $2
 where id = $1 and deleted_at is null
 """
 
+# The policy of the worker's role says the same, with the database's own clock.
+_PURGE = """
+delete from app.persona_traits
+where deleted_at < $1
+returning id
+"""
+
 
 class PostgresPersonaTraitRepository:
     """The Ficha's traits the transaction's actor may see under RLS."""
@@ -105,6 +112,11 @@ class PostgresPersonaTraitRepository:
         """A trait by its id, deleted or not; None if hidden."""
         rows = await self._connection.fetch(_GET, trait_id)
         return _to_trait(rows[0]) if rows else None
+
+    async def purge(self, *, deleted_before: datetime) -> int:
+        """Delete for good the traits deleted before `deleted_before`; how many."""
+        rows = await self._connection.fetch(_PURGE, deleted_before)
+        return len(rows)
 
     async def add(
         self, trait: NewPersonaTrait, *, at: datetime, idempotency_key: str

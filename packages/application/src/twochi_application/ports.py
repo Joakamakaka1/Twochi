@@ -125,6 +125,12 @@ class PersonaTraitRepository(Protocol):
         """A trait by its id, deleted or not; None if hidden."""
         ...
 
+    async def purge(self, *, deleted_before: datetime) -> int:
+        """Delete for good the traits deleted (`deleted_at`) before
+        `deleted_before`, whoever wrote them and whatever their category; how
+        many. For the worker's sweep alone: no person's token deletes a row."""
+        ...
+
     async def add(
         self, trait: NewPersonaTrait, *, at: datetime, idempotency_key: str
     ) -> PersonaTrait | None:
@@ -174,6 +180,11 @@ class StyleSampleRepository(Protocol):
         """A sample by its id, deleted or not; None if hidden."""
         ...
 
+    async def purge(self, *, deleted_before: datetime) -> int:
+        """Delete for good the samples deleted (`deleted_at`) before
+        `deleted_before`; how many. For the worker's sweep alone."""
+        ...
+
     async def add(
         self, sample: NewStyleSample, *, at: datetime, idempotency_key: str
     ) -> StyleSample | None:
@@ -200,8 +211,17 @@ class PersonaVersionRepository(Protocol):
     async def resolve(
         self, pet_id: PetId, rendered: RenderedPersona, *, at: datetime
     ) -> PersonaVersionId:
-        """The version with this content, stored as the pet's next one if new. The pet
-        must be locked, so two turns never number the same version."""
+        """The pet's current version if it has this content, else a new one stored as
+        its next: going back to an older Ficha is a new version, so the current one
+        is always the last. The pet must be locked, so two turns never number the
+        same version."""
+        ...
+
+    async def purge_replaced(self, *, replaced_before: datetime, at: datetime) -> int:
+        """Clear the rendered text of the versions whose next one was born before
+        `replaced_before`, and mark them cleared at `at`; the hash, the token
+        count and the number stay, and the pet's last version is never touched.
+        How many. For the worker's sweep alone: no token reads the text."""
         ...
 
     async def find(

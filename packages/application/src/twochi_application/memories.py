@@ -13,6 +13,7 @@ from decimal import Decimal
 from zoneinfo import ZoneInfo
 
 from twochi_application.actors import SystemActor
+from twochi_application.ficha_purge import purge_ficha
 from twochi_application.jobs import ExtractMemories
 from twochi_application.ports import (
     Clock,
@@ -77,7 +78,8 @@ async def sweep(
 
     The same sweep deletes for good the memories a person forgot more than thirty days
     ago (ADR 0030), after it has enqueued: a purge that fails does not hold the
-    extractions back.
+    extractions back. Then, in a transaction of its own, what was deleted from the
+    Ficha (ADR 0034).
     """
     now = clock.now()
     async with db.transaction(SystemActor("sweep")) as tx:
@@ -91,6 +93,7 @@ async def sweep(
     async with db.transaction(SystemActor("sweep")) as tx:
         purged = await tx.memories.purge(forgotten_before=purge_cutoff(now))
     _log.info("memory sweep: conversations=%d purged=%d", len(due), purged)
+    await purge_ficha(db=db, now=now)
     return len(due)
 
 
