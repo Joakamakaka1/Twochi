@@ -4,7 +4,7 @@ import type { Need, Pet } from "../../shared";
 export interface NeedBar {
   need: Need;
   value: number;
-  // «la pide»: the pet asks for this need.
+  // «pide»: the pet asks for this need.
   asks: boolean;
 }
 

@@ -2,9 +2,16 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import type { RefObject } from "react";
 
-import { errorKind, focusHeading, texts, useApi } from "../../shared";
+import { errorKind, focusHeading, texts, useApi, useNotice } from "../../shared";
 import type { MemoryVisibility } from "../../shared";
-import { forgetMutation, memoriesQuery, visibilityMutation, visibilityNotice, writeFailure } from "./memories";
+import {
+  forgetMutation,
+  forgottenNotice,
+  memoriesQuery,
+  visibilityMutation,
+  visibilityNotice,
+  writeFailure,
+} from "./memories";
 import type { MemoriesState } from "./memories";
 
 /** The screen's reading: the memories, or why there are none yet. */
@@ -30,48 +37,47 @@ export function useMemoriesState(): { state: MemoriesState; retry: () => void } 
 }
 
 /**
- * Sharing a memory, taking it back and forgetting it, one at a time. `notice` is what the API
- * stored, for the status region, and `failure` says why the last change did not save, or null.
- * `forgotten` counts the memories forgotten, for the focus: a forgotten memory's card, and the
- * button that had the focus, are gone.
+ * Sharing a memory, taking it back and forgetting it, one at a time. What the API stored is said
+ * to the app's notice, and `failure` says why the last change did not save, or null. `forgotten`
+ * counts the memories forgotten, for the focus: a forgotten memory's card, and the button that
+ * had the focus, are gone. `petName` is the pet the person cares for, the one that forgets.
  */
-export function useMemoryChanges() {
+export function useMemoryChanges(petName: string | null) {
   const api = useApi();
   const queryClient = useQueryClient();
   const sharing = useMutation(visibilityMutation(api, queryClient));
   const forgetting = useMutation(forgetMutation(api, queryClient));
-  const [notice, setNotice] = useState<string | null>(null);
+  const say = useNotice();
   const [forgotten, setForgotten] = useState(0);
   const { mutate: share, reset: resetSharing } = sharing;
   const { mutate: forget, reset: resetForgetting } = forgetting;
   return {
     change: (id: string, visibility: MemoryVisibility) => {
-      setNotice(null);
+      say(null);
       resetForgetting();
       share(
         { id, visibility },
         {
           onSuccess: (stored) => {
-            setNotice(visibilityNotice(stored.visibility));
+            say(visibilityNotice(stored.visibility));
           },
         },
       );
     },
     forget: (id: string) => {
-      setNotice(null);
+      say(null);
       resetSharing();
       forget(
         { id },
         {
           onSuccess: () => {
-            setNotice(texts.memories.notices.forgotten);
+            say(forgottenNotice(petName));
             setForgotten((count) => count + 1);
           },
         },
       );
     },
     saving: sharing.isPending ? sharing.variables.id : forgetting.isPending ? forgetting.variables.id : null,
-    notice,
     forgotten,
     failure: writeFailure(forgetting.error ?? sharing.error),
   };

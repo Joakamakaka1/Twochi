@@ -468,7 +468,7 @@ function statePhrase(state: BubbleState, spent: boolean, luck: number): string {
 }
 
 /**
- * The need Casa highlights on its rings (and reads out as «la que más pide»): the one the
+ * The need Casa highlights on its rings (and reads out as «es lo que más pide» when several ask): the one the
  * bubble hints at, so the ring and the words agree, whenever that need asks (is under 30);
  * otherwise the one that asks most, or none.
  */

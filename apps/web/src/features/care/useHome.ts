@@ -13,6 +13,14 @@ export function useHome() {
   return useQuery(homeQuery(useApi()));
 }
 
+/**
+ * The name of the pet the person cares for, from Casa's own reading (the one Casa shares), or null
+ * until it is there or while the pet is not born. For the screens that name it without being Casa.
+ */
+export function usePetName(): string | null {
+  return useQuery(homeQuery(useApi())).data?.pet?.name ?? null;
+}
+
 // The clock the bars are drawn at, ticking while Casa is open.
 export function useNow(periodMs: number): Date {
   const [now, setNow] = useState(() => new Date());

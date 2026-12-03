@@ -11,9 +11,10 @@ import {
   PersonaScreen,
   SignOutButton,
   TastesSection,
+  usePetName,
 } from "../features";
 import type { ChatSlot } from "../features";
-import { ApiProvider, texts, useApi, useCloseOnBack } from "../shared";
+import { ApiProvider, NoticeProvider, texts, useApi, useCloseOnBack } from "../shared";
 import type { Screen } from "../shared";
 import styles from "./App.module.css";
 import { BottomBar } from "./BottomBar";
@@ -73,6 +74,12 @@ class ChunkBoundary extends Component<{ children: ReactNode }, { failed: boolean
   }
 }
 
+// Recuerdos names the pet the person cares for, which Casa reads: composed here, as features never
+// read each other's data.
+function MemoriesWithNames() {
+  return <MemoriesScreen petName={usePetName()} />;
+}
+
 // What each screen shows, with «Tus gustos» and the way out inside the Ficha. The Ficha
 // loads on its own the first time it opens.
 function ScreenView({ screen }: { screen: Screen }) {
@@ -91,7 +98,7 @@ function ScreenView({ screen }: { screen: Screen }) {
       return (
         <ChunkBoundary>
           <Suspense fallback={<p>{texts.loading}</p>}>
-            <MemoriesScreen />
+            <MemoriesWithNames />
           </Suspense>
         </ChunkBoundary>
       );
@@ -111,7 +118,10 @@ function Shell() {
         <OfflineNotice />
       </header>
       <main ref={main} className={styles.main}>
-        <ScreenView screen={screen} />
+        {/* One notice for what a screen saves, which goes with the screen. */}
+        <NoticeProvider key={screen}>
+          <ScreenView screen={screen} />
+        </NoticeProvider>
       </main>
       <BottomBar screen={screen} go={go} />
     </div>

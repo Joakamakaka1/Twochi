@@ -145,8 +145,11 @@ export interface SharedRow {
   content: string;
 }
 
-/** The person's own memories, in the order the API gave (newest first), each with its button. */
-export function rowsOfMine(memories: readonly Memory[]): MemoryRow[] {
+/**
+ * The person's own memories, in the order the API gave (newest first), each with its button.
+ * `petName` is the pet they care for, the one that forgets, or null while it is not known.
+ */
+export function rowsOfMine(memories: readonly Memory[], petName: string | null = null): MemoryRow[] {
   return memories.map((each) => ({
     id: each.id,
     content: each.content,
@@ -163,7 +166,7 @@ export function rowsOfMine(memories: readonly Memory[]): MemoryRow[] {
       label: texts.memories.forget,
       name: texts.memories.forgetNamed(each.content),
       question: texts.memories.forgetQuestion(each.content),
-      hint: texts.memories.forgetHint,
+      hint: texts.memories.forgetHint(petName),
     },
   }));
 }
@@ -175,6 +178,11 @@ export function rowsSharedWithMyPet(memories: readonly Memory[]): SharedRow[] {
 /** What the status region says once the change is stored. */
 export function visibilityNotice(visibility: MemoryVisibility): string {
   return visibility === "couple" ? texts.memories.notices.shared : texts.memories.notices.unshared;
+}
+
+/** What the status region says once a memory is forgotten: who no longer remembers it. */
+export function forgottenNotice(petName: string | null): string {
+  return texts.memories.notices.forgotten(petName);
 }
 
 /**
