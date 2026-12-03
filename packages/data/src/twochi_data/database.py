@@ -23,6 +23,7 @@ from twochi_data.memories import PostgresMemoryRepository
 from twochi_data.persona import PostgresPersonaTraitRepository
 from twochi_data.pets import PostgresPetRepository
 from twochi_data.recollections import PostgresRecollectionRepository
+from twochi_data.screenings import PostgresScreeningRepository
 from twochi_data.sessions import PostgresSessionRepository
 from twochi_data.sql import (
     CONNECT_ERRORS,
@@ -48,6 +49,7 @@ class PostgresTransaction:
         self._persona_versions = PostgresPersonaVersionRepository(connection)
         self._chat = PostgresChatRepository(connection)
         self._sessions = PostgresSessionRepository(connection)
+        self._screenings = PostgresScreeningRepository(connection)
         self._history = PostgresMessageHistoryRepository(connection)
         self._memories = PostgresMemoryRepository(connection)
         self._feedback = PostgresFeedbackRepository(connection)
@@ -84,6 +86,10 @@ class PostgresTransaction:
     @property
     def sessions(self) -> PostgresSessionRepository:
         return self._sessions
+
+    @property
+    def screenings(self) -> PostgresScreeningRepository:
+        return self._screenings
 
     @property
     def memories(self) -> PostgresMemoryRepository:
