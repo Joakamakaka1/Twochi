@@ -242,16 +242,17 @@ async def test_a_key_reused_for_another_text_is_refused(
         await turn(db, bruno, couple.pet_of_alice.id, voice, key="m-1", text="Otra")
 
 
-async def test_only_the_caretaker_talks_to_the_pet(
+async def test_only_the_people_of_the_pet_talk_to_it(
     couples: Couples, db: PostgresDatabase
 ) -> None:
     ours = await couples.create()
     theirs = await couples.create()
     voice = FakePetVoice(HELLO)
 
-    # Alice is the person the pet represents: the mirror comes with TWO-70.
+    # Alice, the person the pet represents, has the mirror (TWO-70): another couple's
+    # people have nothing.
     with pytest.raises(PetNotFoundError):
-        await turn(db, ours.actor(ours.alice), ours.pet_of_alice.id, voice)
+        await turn(db, theirs.actor(theirs.alice), ours.pet_of_alice.id, voice)
     with pytest.raises(PetNotFoundError):
         await turn(db, theirs.actor(theirs.bruno), ours.pet_of_alice.id, voice)
     with pytest.raises(PetNotFoundError):

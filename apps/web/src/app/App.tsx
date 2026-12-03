@@ -13,7 +13,7 @@ import {
   TastesSection,
   usePetName,
 } from "../features";
-import type { ChatSlot } from "../features";
+import type { ChatSlot, MirrorSlot } from "../features";
 import { ApiProvider, NoticeProvider, texts, useApi, useCloseOnBack } from "../shared";
 import type { Screen } from "../shared";
 import styles from "./App.module.css";
@@ -44,6 +44,15 @@ function ChatThatBackCloses(props: Parameters<ChatSlot>[0]) {
   // idempotency and its refusals; Casa shows the pet it leaves.
   const care = useMutation(careActionMutation(useApi(), props.petId, useQueryClient()));
   return <ChatSheet {...props} care={care.mutateAsync} />;
+}
+
+// The mirror's chat over the Ficha: the same sheet, with the person's own pet. The server gives
+// it the mirror by who they are; it brings no buttons, so it needs no care route. Back closes it.
+const mirror: MirrorSlot = (props) => <MirrorThatBackCloses {...props} />;
+
+function MirrorThatBackCloses(props: Parameters<MirrorSlot>[0]) {
+  useCloseOnBack(props.onClose);
+  return <ChatSheet {...props} petName={texts.mirror.petName} mirror />;
 }
 
 // A screen's chunk that fails to load (offline, or a build that has since been replaced) would
@@ -90,7 +99,7 @@ function ScreenView({ screen }: { screen: Screen }) {
       return (
         <ChunkBoundary>
           <Suspense fallback={<p>{texts.loading}</p>}>
-            <PersonaScreen tastes={<TastesSection />} signOut={<SignOutButton />} />
+            <PersonaScreen tastes={<TastesSection />} signOut={<SignOutButton />} mirror={mirror} />
           </Suspense>
         </ChunkBoundary>
       );

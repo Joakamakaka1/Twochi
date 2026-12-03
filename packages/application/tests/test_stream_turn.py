@@ -397,17 +397,19 @@ async def test_a_message_still_in_flight_is_refused_before_anything_is_streamed(
     assert len(voice.requests) == 1
 
 
-async def test_only_the_caretaker_opens_a_stream(
+async def test_only_the_people_of_the_pet_open_a_stream(
     couples: Couples, db: PostgresDatabase
 ) -> None:
     couple = await couples.create()
+    stranger = await couples.create()
 
-    with pytest.raises(PetNotFoundError):
-        await open_stream(
-            db,
-            command(couple.actor(couple.alice), couple.pet_of_alice.id),
-            FakePetVoice(HELLO),
-        )
+    for user in (stranger.alice, stranger.bruno):
+        with pytest.raises(PetNotFoundError):
+            await open_stream(
+                db,
+                command(stranger.actor(user), couple.pet_of_alice.id),
+                FakePetVoice(HELLO),
+            )
 
 
 class BrokenStreamVoice:

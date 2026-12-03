@@ -22,6 +22,17 @@ import { usePersona, usePersonaWrites } from "./usePersona";
 
 type Writes = ReturnType<typeof usePersonaWrites>;
 
+/** What the Ficha gives the chat it opens over itself, to try how the pet sounds. */
+export interface MirrorSlotProps {
+  petId: string;
+  /** The button that opened the chat: focus goes back to it when it closes. */
+  opener: HTMLElement | null;
+  onClose: () => void;
+}
+
+/** The mirror's chat over the Ficha, composed in app (a feature never imports another). */
+export type MirrorSlot = (props: MirrorSlotProps) => ReactNode;
+
 // CSS Module classes, some of them only on some states.
 function classes(...names: (string | undefined | false)[]): string {
   return names.filter((name) => typeof name === "string").join(" ");
@@ -52,14 +63,22 @@ function focusById(...ids: string[]) {
 
 // The blocks that wait for /api/personas/me; the others show whatever happens to it.
 function isTraitBlock(block: PanelBlock): boolean {
-  return block !== "missing" && block !== "samples" && block !== "tastes";
+  return block !== "missing" && block !== "mirror" && block !== "samples" && block !== "tastes";
 }
 
 // The Ficha: «Cómo soy yo» and «Cómo te veo». The tastes come composed by app, so this
 // feature never imports the tastes one. They show whatever happens to the traits: only
 // the traits wait for /api/personas/me, with their own loading, failure and retry. The way
-// out of the account closes the screen, also composed by app.
-export function PersonaScreen({ tastes, signOut }: { tastes: ReactNode; signOut: ReactNode }) {
+// out of the account closes the screen, also composed by app. So does the mirror's chat.
+export function PersonaScreen({
+  tastes,
+  signOut,
+  mirror,
+}: {
+  tastes: ReactNode;
+  signOut: ReactNode;
+  mirror?: MirrorSlot | undefined;
+}) {
   const persona = usePersona();
   const writes = usePersonaWrites();
   const [tabId, setTabId] = useState<PersonaTab["id"]>("me");
@@ -85,6 +104,11 @@ export function PersonaScreen({ tastes, signOut }: { tastes: ReactNode; signOut:
   const show = (block: PanelBlock): ReactNode => {
     if (block === "tastes") return tastes;
     if (block === "missing") return missing === null ? null : <MissingView missing={missing} />;
+    // Only once the pet that represents the person is born: there is nothing to try before.
+    if (block === "mirror") {
+      const petId = data?.about_me.pet_id ?? null;
+      return mirror === undefined || petId === null ? null : <MirrorEntry petId={petId} chat={mirror} />;
+    }
     if (data === undefined) {
       return block === pendingBlock ? (
         <TraitsPending failure={persona.isError ? texts.errors[errorKind(persona.error)] : null} retry={() => void persona.refetch()} />
@@ -131,6 +155,38 @@ export function PersonaScreen({ tastes, signOut }: { tastes: ReactNode; signOut:
       </div>
 
       <div className={styles.signOut}>{signOut}</div>
+    </div>
+  );
+}
+
+// «Prueba cómo suenas»: opens the chat with the person's own pet, which the server answers in
+// the mirror. The chat is a modal dialog, so the browser gives the focus back to this button.
+function MirrorEntry({ petId, chat }: { petId: string; chat: MirrorSlot }) {
+  const [opener, setOpener] = useState<HTMLElement | null>(null);
+  const hintId = useId();
+  return (
+    <div className={styles.mirror}>
+      <p id={hintId} className={styles.hint}>
+        {texts.persona.mirror.hint}
+      </p>
+      <button
+        type="button"
+        className={styles.mirrorButton}
+        aria-describedby={hintId}
+        onClick={(event) => {
+          setOpener(event.currentTarget);
+        }}
+      >
+        {texts.persona.mirror.open}
+      </button>
+      {opener !== null &&
+        chat({
+          petId,
+          opener,
+          onClose: () => {
+            setOpener(null);
+          },
+        })}
     </div>
   );
 }

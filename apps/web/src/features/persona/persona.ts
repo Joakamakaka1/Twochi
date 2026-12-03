@@ -370,10 +370,10 @@ export function deleteSampleMutation(api: ApiClient, queryClient: QueryClient) {
 
 // What the Ficha's tabs show, top to bottom (TWO-109). The traits and the samples come
 // first, since they matter most for the pet's voice; the tastes, folded, come after them.
-export type PanelBlock = TraitSection["id"] | "missing" | "samples" | "tastes";
+export type PanelBlock = TraitSection["id"] | "missing" | "mirror" | "samples" | "tastes";
 
 const PANELS: Record<PersonaTab["id"], readonly PanelBlock[]> = {
-  me: ["missing", "mine", "samples", "aboutMeByPartner", "tastes"],
+  me: ["missing", "mirror", "mine", "samples", "aboutMeByPartner", "tastes"],
   partner: ["aboutPartnerByMe", "aboutPartnerByThem"],
 };
 
