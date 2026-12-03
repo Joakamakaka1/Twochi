@@ -6,6 +6,7 @@ first real call is TWO-78's.
 
 from typing import Any
 
+import boto3  # pyright: ignore[reportMissingTypeStubs]
 import pytest
 from botocore.exceptions import (  # pyright: ignore[reportMissingTypeStubs]
     BotoCoreError,
@@ -140,6 +141,22 @@ def test_the_client_goes_to_stockholm_whatever_the_environment_says(
     assert client.meta.config.retries["total_max_attempts"] == 1
 
 
+def test_the_client_leaves_the_credentials_it_found_to_itself(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # boto3's default session keeps the first credentials it finds for every client of
+    # the process: the queue's client, made afterwards, must not sign with these.
+    monkeypatch.setenv("AWS_ACCESS_KEY_ID", "bedrock-key")
+    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "bedrock-secret")
+    bedrock_runtime_client()
+    monkeypatch.setenv("AWS_ACCESS_KEY_ID", "queue-key")
+    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "queue-secret")
+
+    other: Any = boto3.client("sqs", region_name=REGION)  # pyright: ignore[reportUnknownMemberType]
+
+    assert other._request_signer._credentials.access_key == "queue-key"
+
+
 async def test_it_returns_the_scores_of_every_check() -> None:
     answer = benign()
     answer["results"]["promptAttack"]["results"] = [
@@ -193,6 +210,27 @@ async def test_a_kind_of_data_found_many_times_is_one_finding_with_its_count() -
     scores = await BedrockInputScreen(FakeBedrockRuntime(answer)).screen("Hola")
 
     assert scores.pii == (PiiFinding("email", 0.9, 300), PiiFinding("phone", 0.7, 1))
+
+
+async def test_what_the_answer_names_beyond_what_was_asked_is_left_out() -> None:
+    # What is kept is bounded by what is asked for, not by what AWS may add one day.
+    answer = benign()
+    answer["results"]["promptAttack"]["results"].append(
+        {"category": "SOMETHING_NEW", "severityScore": 1.0}
+    )
+    answer["results"]["contentFilter"]["results"].append(
+        {"category": "X" * 5000, "severityScore": 1.0}
+    )
+    answer["results"]["sensitiveInformation"]["results"] = [
+        {"type": "NAME", "confidenceScore": 0.9},
+        {"type": "EMAIL", "confidenceScore": 0.9},
+    ]
+
+    scores = await BedrockInputScreen(FakeBedrockRuntime(answer)).screen("Hola")
+
+    assert "something_new" not in scores.prompt_attack
+    assert len(scores.content) == 5
+    assert scores.pii == (PiiFinding("email", 0.9, 1),)
 
 
 async def test_a_benign_message_has_scores_and_no_findings() -> None:
