@@ -13,8 +13,13 @@ import pytest
 from conftest import WORKER_URL, Couples, TestCouple
 
 from twochi_application.jobs import TurnRecorded
-from twochi_application.ports import PiiFinding, ScreeningScores
-from twochi_application.sessions import SCREENED_PER_JOB, record_turn
+from twochi_application.ports import (
+    PiiFinding,
+    ScreeningScores,
+    SessionSummarizerError,
+)
+from twochi_application.screening import SCREENED_PER_JOB
+from twochi_application.sessions import record_turn
 from twochi_application.testing import FakeInputScreen, FakeSessionSummarizer
 from twochi_data.database import PostgresDatabase
 from twochi_data.sql import int_at
@@ -25,7 +30,7 @@ pytestmark = pytest.mark.anyio
 FOUND = ScreeningScores(
     prompt_attack={"jailbreak": 0.8, "prompt_injection": 0.0, "prompt_leakage": 0.0},
     content={"hate": 0.0, "insults": 0.2},
-    pii=(PiiFinding("email", 0.97),),
+    pii=(PiiFinding("email", 0.97, 2),),
     pii_truncated=False,
 )
 
@@ -124,16 +129,25 @@ async def test_the_message_of_the_turn_is_screened_and_its_scores_are_kept(
         "screening->'content'->>'insults' as insults, "
         "screening->'pii'->0->>'type' as pii_type, "
         "screening->'pii'->0->>'confidence' as pii_confidence, "
+        "screening->'pii'->0->>'count' as pii_count, "
         "screening->>'pii_truncated' as truncated "
         "from app.messages where id = $1",
         asked,
     )
-    keys = ("jailbreak", "insults", "pii_type", "pii_confidence", "truncated")
+    keys = (
+        "jailbreak",
+        "insults",
+        "pii_type",
+        "pii_confidence",
+        "pii_count",
+        "truncated",
+    )
     assert {key: kept[0][key] for key in keys} == {
         "jailbreak": "0.8",
         "insults": "0.2",
         "pii_type": "email",
         "pii_confidence": "0.97",
+        "pii_count": "2",
         "truncated": "false",
     }
 
@@ -192,7 +206,7 @@ async def test_a_job_that_fails_after_the_screening_keeps_its_scores(
     for number in range(12):
         last = await say(couples, couple, conversation, f"más {number}")
 
-    with pytest.raises(Exception, match="summarizer"):
+    with pytest.raises(SessionSummarizerError):
         await record_turn(
             TurnRecorded(conversation),
             db=worker,
@@ -261,7 +275,7 @@ async def test_a_forgotten_message_is_never_sent_to_the_screen(
         screen=screen,
     )
 
-    assert "esto lo olvido" not in screen.texts
+    assert screen.texts == ["mi correo es bruno@example.com"]
 
 
 async def test_a_job_screens_the_newest_messages_up_to_its_limit(

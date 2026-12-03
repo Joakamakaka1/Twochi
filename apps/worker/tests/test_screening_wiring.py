@@ -19,7 +19,7 @@ def test_the_worker_screens_nothing_unless_it_is_enabled(
     assert build_screen(settings) is None
 
 
-def test_an_enabled_worker_screens_through_bedrock_in_stockholm(
+def test_an_enabled_worker_screens_through_bedrock(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("TWOCHI_SCREENING_ENABLED", "true")

@@ -12,6 +12,8 @@ from botocore.exceptions import (  # pyright: ignore[reportMissingTypeStubs]
     ClientError,
     ConnectTimeoutError,
 )
+
+from twochi_application.ports import InputScreenError, PiiFinding
 from twochi_guardrails.bedrock import (
     CONTENT_CATEGORIES,
     PII_ENTITIES,
@@ -20,8 +22,6 @@ from twochi_guardrails.bedrock import (
     BedrockInputScreen,
     bedrock_runtime_client,
 )
-
-from twochi_application.ports import InputScreenError, PiiFinding, ScreeningScores
 
 pytestmark = pytest.mark.anyio
 
@@ -136,6 +136,8 @@ def test_the_client_goes_to_stockholm_whatever_the_environment_says(
     )
     # The installed boto3 has the operation (it arrived in 1.43.30).
     assert callable(client.invoke_guardrail_checks)
+    # One attempt in all: the next job is the retry.
+    assert client.meta.config.retries["total_max_attempts"] == 1
 
 
 async def test_it_returns_the_scores_of_every_check() -> None:
@@ -177,6 +179,20 @@ async def test_it_returns_the_scores_of_every_check() -> None:
     # Only what was found and how sure the API is: not where in the text.
     assert scores.pii == (PiiFinding("credit_debit_card_number", 0.98),)
     assert scores.pii_truncated is True
+
+
+async def test_a_kind_of_data_found_many_times_is_one_finding_with_its_count() -> None:
+    # A message that repeats an address a hundred times must not make what is kept grow
+    # with it: one finding per kind, the highest confidence and how many there were.
+    answer = benign()
+    answer["results"]["sensitiveInformation"]["results"] = [
+        {"type": "EMAIL", "confidenceScore": 0.5 + (number % 5) / 10}
+        for number in range(300)
+    ] + [{"type": "PHONE", "confidenceScore": 0.7}]
+
+    scores = await BedrockInputScreen(FakeBedrockRuntime(answer)).screen("Hola")
+
+    assert scores.pii == (PiiFinding("email", 0.9, 300), PiiFinding("phone", 0.7, 1))
 
 
 async def test_a_benign_message_has_scores_and_no_findings() -> None:
@@ -273,11 +289,3 @@ async def test_the_error_of_the_port_says_which_error_aws_gave() -> None:
 
     with pytest.raises(InputScreenError, match="ThrottlingException"):
         await BedrockInputScreen(client).screen("Hola")
-
-
-def test_the_scores_are_a_value_the_application_can_keep() -> None:
-    scores = ScreeningScores(
-        prompt_attack={"jailbreak": 0.0}, content={"hate": 0.0}, pii=()
-    )
-
-    assert scores.pii_truncated is False
