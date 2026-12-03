@@ -833,6 +833,67 @@ class SessionSummarizer(Protocol):
 
 
 @dataclass(frozen=True, slots=True)
+class PiiFinding:
+    """A kind of personal data the screening found in a message and how sure it is,
+    from 0 to 1. Not where in the text, and never the text itself."""
+
+    type: str
+    confidence: float
+
+
+@dataclass(frozen=True, slots=True)
+class ScreeningScores:
+    """What the screening of a message measured: how strongly it matches each prompt
+    attack and each harmful category, from 0 to 1, and the personal data it found. Only
+    numbers and names: the message is not in it. It decides nothing (shadow mode)."""
+
+    prompt_attack: Mapping[str, float]
+    content: Mapping[str, float]
+    pii: tuple[PiiFinding, ...]
+    # More personal data was found than the service reports.
+    pii_truncated: bool = False
+
+
+class InputScreenError(TwochiError):
+    """The screening gave no scores. Its adapter translates the provider's errors to
+    it, and none of them carries the text."""
+
+
+class InputScreen(Protocol):
+    """Screens what a person said: across the network, to a third party, and it can
+    fail. Bedrock Guardrails is on the other side, in Stockholm (spec TWO-60,
+    «Guardrails y mensajería»). It only measures: nothing is blocked on its answer."""
+
+    async def screen(self, text: str) -> ScreeningScores:
+        """The scores of the message; InputScreenError if none came."""
+        ...
+
+
+@dataclass(frozen=True, slots=True)
+class UnscreenedMessage:
+    """A message of the person that holds no screening yet."""
+
+    id: int
+    text: str
+
+
+class ScreeningRepository(Protocol):
+    """The scores of the shadow screening, for the worker's jobs only."""
+
+    async def unscreened(
+        self, conversation_id: ConversationId, *, limit: int
+    ) -> tuple[UnscreenedMessage, ...]:
+        """The newest `limit` messages of the person in the conversation that were not
+        forgotten and hold no screening yet, newest first."""
+        ...
+
+    async def store(self, message_id: int, scores: ScreeningScores) -> bool:
+        """Keep the scores in the message if it still has none; False, and nothing
+        stored, if it has (another job came first)."""
+        ...
+
+
+@dataclass(frozen=True, slots=True)
 class ExtractionMessage:
     """A message of the conversation as the extractor reads it, with when it was said
     in the couple's time zone."""
@@ -973,6 +1034,9 @@ class Transaction(Protocol):
 
     @property
     def sessions(self) -> SessionRepository: ...
+
+    @property
+    def screenings(self) -> ScreeningRepository: ...
 
     @property
     def memories(self) -> MemoryRepository: ...
