@@ -41,6 +41,24 @@ EXTRACTION_LINE_OVERHEAD = 64
 # How long a memory the person forgot is kept, retired and unread, before the
 # worker deletes it for good.
 FORGET_GRACE = timedelta(days=30)
+# What the pet recalls in a turn (Datos y vectores, «Recuperación»): the nearest
+# memories the database hands over, the weights of the score (a starting point, to be
+# tuned with the evals), the half-life of recency, the similarity under which a memory
+# is not recalled at all, and how many reach the prompt. Better none than a wrong one.
+RECALL_CANDIDATES = 30
+RECALL_LIMIT = 8
+RECALL_MIN_SIMILARITY = 0.3
+SIMILARITY_WEIGHT = 0.6
+RECENCY_WEIGHT = 0.25
+IMPORTANCE_WEIGHT = 0.15
+RECENCY_HALF_LIFE_DAYS = 30
+# What the query asks the embedder: the message and, before it, the end of the pet's
+# previous turn, which is what makes sense of a reply such as «sí, ese». No more than
+# this many characters of the pet's words, so that its voice never drowns the message.
+RECALL_PET_TURN_LIMIT = 300
+# The embedder has this long to give the query's vector; past it the turn goes on with
+# no memories, since the pet answers within 25 seconds and nothing here may hold it.
+RECALL_QUERY_TIMEOUT = timedelta(seconds=2)
 
 
 class MemoryKind(StrEnum):
@@ -322,3 +340,93 @@ def purge_cutoff(now: datetime) -> datetime:
     """The moment before which a forgotten memory is deleted for good: only those
     forgotten more than `FORGET_GRACE` ago."""
     return now - FORGET_GRACE
+
+
+@dataclass(frozen=True, slots=True)
+class RecallCandidate:
+    """A memory near what was asked, as the database hands it over: the cosine
+    similarity to the query comes already computed. `remembered_at` is when the memory
+    happened, or when it was told if it says no date. `retired` is set when it was
+    replaced or forgotten."""
+
+    id: MemoryId
+    pet_id: PetId
+    speaker: UserId | None
+    visibility: Visibility
+    content: str
+    similarity: float
+    importance: int
+    remembered_at: datetime
+    retired: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class Recalled:
+    """A memory chosen for the prompt: `rank` counts from 1, the best first, and `score`
+    is what put it there."""
+
+    id: MemoryId
+    content: str
+    rank: int
+    score: float
+    similarity: float
+
+
+def recall_query(message: str, previous_turn: str | None) -> str:
+    """What the embedder is asked for: the end of the pet's previous turn, if there
+    was one, and the person's message after it."""
+    if not previous_turn:
+        return message
+    return f"{previous_turn[-RECALL_PET_TURN_LIMIT:].strip()}\n{message}"
+
+
+def recallable_by(
+    person: UserId, pet_id: PetId, candidates: Sequence[RecallCandidate]
+) -> tuple[RecallCandidate, ...]:
+    """The candidates the voice may be given when `person` talks to the pet (criterion
+    16): active memories of that pet that the person told or that are shared with the
+    couple, never what the other one kept private. The query that fetched them already
+    narrows them to this; the code checks it again, because what reaches a prompt is
+    the code's to decide, not the query's."""
+    return tuple(
+        candidate
+        for candidate in candidates
+        if candidate.pet_id == pet_id
+        and not candidate.retired
+        and (candidate.visibility is Visibility.COUPLE or candidate.speaker == person)
+    )
+
+
+def _score(candidate: RecallCandidate, now: datetime) -> float:
+    # What happened ahead of the day it is told (a plan) counts as of today.
+    days = max((now - candidate.remembered_at).total_seconds() / 86_400, 0.0)
+    return (
+        SIMILARITY_WEIGHT * candidate.similarity
+        + RECENCY_WEIGHT * 0.5 ** (days / RECENCY_HALF_LIFE_DAYS)
+        + IMPORTANCE_WEIGHT * candidate.importance / IMPORTANCE_RANGE[1]
+    )
+
+
+def rank(candidates: Sequence[RecallCandidate], now: datetime) -> tuple[Recalled, ...]:
+    """The memories that reach the prompt: those at least `RECALL_MIN_SIMILARITY`
+    similar, scored by similarity, recency and importance, the best `RECALL_LIMIT`
+    first. A score never makes up for a memory that is not about what was said."""
+    scored = [
+        (_score(candidate, now), candidate)
+        for candidate in candidates
+        if candidate.similarity >= RECALL_MIN_SIMILARITY
+    ]
+    # Equal scores: the more recent first, and the id so that the order is the same
+    # whichever way the candidates came.
+    scored.sort(key=lambda item: (item[1].remembered_at, str(item[1].id)), reverse=True)
+    scored.sort(key=lambda item: item[0], reverse=True)
+    return tuple(
+        Recalled(
+            id=candidate.id,
+            content=candidate.content,
+            rank=position,
+            score=score,
+            similarity=candidate.similarity,
+        )
+        for position, (score, candidate) in enumerate(scored[:RECALL_LIMIT], start=1)
+    )
