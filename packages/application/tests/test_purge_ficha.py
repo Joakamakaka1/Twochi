@@ -126,3 +126,56 @@ async def test_the_sweep_can_be_repeated(
     await run_sweep(worker)
 
     assert await traits_left(couples, couple) == {recent, active}
+
+
+async def add_sample(
+    couples: Couples, couple: TestCouple, *, deleted: int | None = None
+) -> UUID:
+    """A style sample of Alice's, deleted `deleted` days before `NOW`."""
+    rows = await couples.admin.fetch(
+        "insert into app.style_samples (couple_id, pet_id, author_user_id, content, "
+        "idempotency_key, deleted_at) values ($1, $2, $3, 'jajaja vale', $4, $5) "
+        "returning id",
+        couple.id,
+        couple.pet_of_alice.id,
+        couple.alice,
+        f"k-{uuid4()}",
+        days_ago(deleted),
+    )
+    return UUID(str(rows[0]["id"]))
+
+
+async def samples_left(couples: Couples, couple: TestCouple) -> set[UUID]:
+    rows = await couples.admin.fetch(
+        "select id from app.style_samples where couple_id = $1", couple.id
+    )
+    return {UUID(str(row["id"])) for row in rows}
+
+
+async def test_the_sweep_deletes_the_samples_deleted_31_days_ago_and_not_29(
+    couples: Couples, worker: PostgresDatabase
+) -> None:
+    couple = await couples.create()
+    await add_sample(couples, couple, deleted=31)
+    recent = await add_sample(couples, couple, deleted=29)
+    edge = await add_sample(couples, couple, deleted=30)
+    active = await add_sample(couples, couple)
+
+    await run_sweep(worker)
+
+    assert await samples_left(couples, couple) == {recent, edge, active}
+
+
+async def test_the_sweep_deletes_the_samples_of_every_couple_and_can_be_repeated(
+    couples: Couples, worker: PostgresDatabase
+) -> None:
+    ours, theirs = await couples.create(), await couples.create()
+    await add_sample(couples, ours, deleted=40)
+    await add_sample(couples, theirs, deleted=40)
+    still = await add_sample(couples, theirs)
+
+    await run_sweep(worker)
+    await run_sweep(worker)
+
+    assert await samples_left(couples, ours) == set()
+    assert await samples_left(couples, theirs) == {still}
