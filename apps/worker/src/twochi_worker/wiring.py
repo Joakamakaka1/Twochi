@@ -11,8 +11,10 @@ from twochi_agent.haiku_memory_extractor import HaikuMemoryExtractor
 from twochi_agent.haiku_session_summarizer import HaikuSessionSummarizer
 from twochi_agent.voyage_embedder import VoyageEmbedder
 from twochi_application.memories import sweep
+from twochi_application.ports import InputScreen
 from twochi_data.database import PostgresDatabase
 from twochi_domain.errors import TwochiError
+from twochi_guardrails.bedrock import BedrockInputScreen, bedrock_runtime_client
 from twochi_messaging.sqs import SqsClient, SqsJobQueue, sqs_client
 from twochi_worker.handler import handle_body
 
@@ -42,6 +44,9 @@ class WorkerSettings(BaseSettings):
     voyage_api_key: SecretStr | None = Field(
         default=None, validation_alias="VOYAGE_API_KEY"
     )
+    # Whether to screen what people say with Bedrock Guardrails, in shadow. Off until
+    # the worker's role may call it (TWO-78); locally it needs real AWS credentials.
+    screening_enabled: bool = False
     # Seconds between sweeps; only a local run changes it, to see memories sooner.
     sweep_every_seconds: float = SWEEP_EVERY_SECONDS
 
@@ -70,6 +75,13 @@ class Worker:
     database: PostgresDatabase
 
 
+def build_screen(settings: WorkerSettings) -> InputScreen | None:
+    """The screen of the messages of the person, or None while screening is off."""
+    if not settings.screening_enabled:
+        return None
+    return BedrockInputScreen(bedrock_runtime_client())
+
+
 def build_worker() -> Worker:
     """Read the settings and build the worker. Without its settings it stops at once,
     saying which: what is queued stays queued."""
@@ -94,6 +106,7 @@ def build_worker() -> Worker:
     extractor = HaikuMemoryExtractor(api_key)
     embedder = VoyageEmbedder(voyage_key)
     clock = SystemClock()
+    screen = build_screen(settings)
     client = sqs_client(read_timeout=_READ_TIMEOUT_SECONDS)
     queue = SqsJobQueue(client, queue_url)
 
@@ -105,6 +118,7 @@ def build_worker() -> Worker:
             extractor=extractor,
             embedder=embedder,
             clock=clock,
+            screen=screen,
         )
 
     async def run_sweep() -> int:

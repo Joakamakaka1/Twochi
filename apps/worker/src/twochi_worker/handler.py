@@ -10,6 +10,7 @@ from twochi_application.ports import (
     Clock,
     Database,
     Embedder,
+    InputScreen,
     MemoryExtractor,
     SessionSummarizer,
 )
@@ -27,10 +28,12 @@ async def handle_body(
     extractor: MemoryExtractor,
     embedder: Embedder,
     clock: Clock,
+    screen: InputScreen | None = None,
 ) -> None:
     """Run the job the body carries. A body that is no job is dropped, with a warning
     that never repeats it: no retry makes it one, and failing would loop it forever. A
-    job that fails raises, and the queue shows it again."""
+    job that fails raises, and the queue shows it again. Without a `screen`, the
+    messages of the person are not screened."""
     try:
         job = decode_job(body)
     except UnknownJobError:
@@ -38,7 +41,7 @@ async def handle_body(
         return
     match job:
         case TurnRecorded():
-            await record_turn(job, db=db, summarizer=summarizer)
+            await record_turn(job, db=db, summarizer=summarizer, screen=screen)
         case ExtractMemories():
             await extract_memories(
                 job, db=db, extractor=extractor, embedder=embedder, clock=clock
