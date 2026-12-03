@@ -53,6 +53,13 @@ update app.style_samples set deleted_at = $2
 where id = $1 and deleted_at is null
 """
 
+# The policy of the worker's role says the same, with the database's own clock.
+_PURGE = """
+delete from app.style_samples
+where deleted_at < $1
+returning id
+"""
+
 # Through the function scoped to the caretaker and the render (ADR 0018): the only
 # query that sees the samples of someone else, and only to render the Ficha.
 _FOR_TURN = f"select {_COLUMNS} from app.style_samples_for_turn($1)"  # noqa: S608
@@ -98,6 +105,11 @@ class PostgresStyleSampleRepository:
         status = await self._connection.execute(_DELETE, sample_id, at)
         # asyncpg returns the command tag, such as `UPDATE 1`.
         return status != "UPDATE 0"
+
+    async def purge(self, *, deleted_before: datetime) -> int:
+        """Delete for good the samples deleted before `deleted_before`; how many."""
+        rows = await self._connection.fetch(_PURGE, deleted_before)
+        return len(rows)
 
     async def for_turn(self, pet_id: PetId) -> Sequence[StyleSample]:
         """The pet's samples, only for its caretaker and only to render the Ficha for

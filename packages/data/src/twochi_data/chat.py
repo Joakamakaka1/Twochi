@@ -165,9 +165,22 @@ where m.id = $1 and m.status = 'pending'
   and not exists (select 1 from app.messages r where r.reply_to = m.id)
 """
 
+# The pet's current Ficha is its last version: going back to an older text is a new
+# version, not that row again, so a version is replaced the day the next is born.
+_LAST_VERSION = """
+select v.id, v.content_hash from app.persona_versions v
+where v.pet_id = $1
+order by v.version desc
+limit 1
+"""
+
+# A Ficha that came back is stored once per time it came back: the latest is the one
+# the mirror cites.
 _VERSION_OF = """
 select v.id from app.persona_versions v
 where v.pet_id = $1 and v.content_hash = $2
+order by v.version desc
+limit 1
 """
 
 # Numbered after the pet's last version. The turn holds the pet's lock, so two turns
@@ -182,6 +195,24 @@ select p.couple_id, p.id,
 from app.pets p
 where p.id = $1
 returning id
+"""
+
+
+# Only the text goes: the hash, the token count and the number stay, so the messages
+# that cite a version stay whole. A version is replaced when the next one is born; the
+# last one has no next and is never touched. The policy of the worker's role says the
+# same, with the database's own clock.
+_CLEAR = """
+update app.persona_versions v
+set rendered = null, rendered_purged_at = $2
+where v.rendered_purged_at is null
+  and (
+    select n.created_at from app.persona_versions n
+    where n.pet_id = v.pet_id and n.version > v.version
+    order by n.version
+    limit 1
+  ) < $1
+returning v.id
 """
 
 
@@ -359,12 +390,14 @@ class PostgresPersonaVersionRepository:
     async def resolve(
         self, pet_id: PetId, rendered: RenderedPersona, *, at: datetime
     ) -> PersonaVersionId:
-        """The version with this content, stored as the pet's next one if new."""
-        rows = await self._connection.fetch(_VERSION_OF, pet_id, rendered.content_hash)
-        if not rows:
-            rows = await self._connection.fetch(
-                _ADD_VERSION, pet_id, rendered.text, rendered.content_hash, at
-            )
+        """The pet's current version if it has this content, else a new one stored as
+        its next."""
+        last = await self._connection.fetch(_LAST_VERSION, pet_id)
+        if last and text_at(last[0], "content_hash") == rendered.content_hash:
+            return PersonaVersionId(uuid_at(last[0], "id"))
+        rows = await self._connection.fetch(
+            _ADD_VERSION, pet_id, rendered.text, rendered.content_hash, at
+        )
         return PersonaVersionId(uuid_at(rows[0], "id"))
 
     async def find(
@@ -373,6 +406,12 @@ class PostgresPersonaVersionRepository:
         """The version with this content if it is already stored, or None."""
         rows = await self._connection.fetch(_VERSION_OF, pet_id, rendered.content_hash)
         return PersonaVersionId(uuid_at(rows[0], "id")) if rows else None
+
+    async def purge_replaced(self, *, replaced_before: datetime, at: datetime) -> int:
+        """Clear the text of the versions replaced before `replaced_before`; how
+        many."""
+        rows = await self._connection.fetch(_CLEAR, replaced_before, at)
+        return len(rows)
 
 
 def _actions_json(turn: Turn) -> str:
