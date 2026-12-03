@@ -606,7 +606,7 @@ async def test_a_record_dated_ahead_never_pins_the_access_of_a_memory_in_the_fut
     couples: Couples, db: PostgresDatabase
 ) -> None:
     # The insert may carry a `created_at`; the access it stamps on the memory never goes
-    # past the database's now, since `greatest` would keep a future date for good.
+    # more than a day past the database's now, since `greatest` would keep it for good.
     couple = await couples.create()
     pet, bruno = couple.pet_of_alice.id, couple.bruno
     memory = await add_memory(
@@ -621,7 +621,8 @@ async def test_a_record_dated_ahead_never_pins_the_access_of_a_memory_in_the_fut
         )
 
     rows = await couples.admin.fetch(
-        "select last_accessed_at <= now() as not_ahead, access_count "
+        "select last_accessed_at <= now() + interval '1 day' as not_ahead, "
+        "access_count "
         "from app.memories where id = $1",
         memory,
     )

@@ -91,8 +91,9 @@ grant insert (
 -- cannot write these columns of `memories`, and a memory the partner shared is not
 -- the reader's to update, so the insert above does it: `security definer`, only for the
 -- memory of the row that was just inserted, and only these two columns. The moment is
--- the row's `created_at` but never later than now: a writer that sets it ahead would
--- pin the memory's `last_accessed_at` there for good, since `greatest` never goes back.
+-- the row's `created_at` but never more than a day past now (a margin for clocks): a
+-- writer that sets it further ahead would pin the memory's `last_accessed_at` there for
+-- good, since `greatest` never goes back.
 create function app.stamp_memory_access()
 returns trigger
 language plpgsql
@@ -101,7 +102,9 @@ set search_path = ''
 as $$
 begin
   update app.memories
-  set last_accessed_at = greatest(last_accessed_at, least(new.created_at, now())),
+  set last_accessed_at = greatest(
+        last_accessed_at, least(new.created_at, now() + interval '1 day')
+      ),
       access_count = access_count + 1
   where id = new.memory_id;
   return null;
