@@ -14,6 +14,7 @@ from datetime import datetime
 from twochi_data.sql import (
     Connection,
     Row,
+    bool_at,
     float_at,
     int_at,
     moment_at,
@@ -27,9 +28,11 @@ from twochi_domain.memory import RecallCandidate, Recalled, Visibility
 # The speaker's own memories and those shared with the couple, active and of the pet:
 # what the policies say, said again, since this is what reaches a prompt. The query
 # comes as text, `[0.1,...]`, which asyncpg sends as is and pgvector reads. When a
-# memory happened is what its date says, or when it was told if it says none.
+# memory happened is what its date says, or when it was told if it says none. `retired`
+# is selected though the filter leaves out what it marks: the code checks it again.
 _NEAREST = """
 select id, pet_id, speaker_user_id, visibility, content, importance,
+       (deleted_at is not null or superseded_by is not null) as retired,
        coalesce(occurred_at, created_at) as remembered_at,
        1 - (embedding operator(extensions.<=>) $3::text::extensions.vector)
          as similarity
@@ -122,4 +125,5 @@ def _candidate(row: Row) -> RecallCandidate:
         similarity=float_at(row, "similarity"),
         importance=int_at(row, "importance"),
         remembered_at=moment_at(row, "remembered_at"),
+        retired=bool_at(row, "retired"),
     )

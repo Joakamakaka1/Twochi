@@ -600,3 +600,29 @@ async def test_the_memories_of_a_purge_take_their_records_with_them(
         couple.id,
     )
     assert int_at(rows[0], "n") == 0
+
+
+async def test_a_record_dated_ahead_never_pins_the_access_of_a_memory_in_the_future(
+    couples: Couples, db: PostgresDatabase
+) -> None:
+    # The insert may carry a `created_at`; the access it stamps on the memory never goes
+    # past the database's now, since `greatest` would keep a future date for good.
+    couple = await couples.create()
+    pet, bruno = couple.pet_of_alice.id, couple.bruno
+    memory = await add_memory(
+        couples, couple, pet=pet, speaker=bruno, content="a", similarity=0.9
+    )
+    asked, _ = await asked_and_answered(couples, couple, pet=pet, user=bruno)
+    ahead = datetime.now(UTC) + timedelta(days=3650)
+
+    async with db.transaction(couple.actor(bruno)) as tx:
+        await tx.recall.record(
+            asked, bruno, [Recalled(memory, "a", 1, 0.9, 0.9)], at=ahead
+        )
+
+    rows = await couples.admin.fetch(
+        "select last_accessed_at <= now() as not_ahead, access_count "
+        "from app.memories where id = $1",
+        memory,
+    )
+    assert (rows[0]["not_ahead"], int_at(rows[0], "access_count")) == (True, 1)
