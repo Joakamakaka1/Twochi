@@ -1,13 +1,15 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ACTIVITIES, FOODS, phrases, texts } from "../../shared";
 import type { CareAction, CareActionResult, Home, Mood, Need, Pet } from "../../shared";
-import { BUBBLE_MS, bubbleId, bubbleSituation, chooseBubble, seeingStreak, sayingDue, spoken } from "./bubble";
+import { BUBBLE_MS, bubbleId, bubbleSituation, chooseBubble, seeingStreak, sayingDue, spoken, streakShown } from "./bubble";
 import type { BubbleState, LastOutcome, StreakSaying, StreakTold } from "./bubble";
 import { NEEDS, needBars } from "./needBars";
 import { streakMemory } from "./streakMemory";
 import { seeStreak } from "./streakMoment";
 import type { Discovered } from "./tray";
+import { hearing, newSaid, streakRead } from "./usePetBubble";
+import type { Said } from "./usePetBubble";
 
 // TWO-122 (second half): the pet says the streak's moments. The device's local time, as the
 // day parts read it.
@@ -408,5 +410,205 @@ describe("when a moment of the streak counts as said", () => {
 
       expect(said).toBe(sayingDue(saying, now, false));
     }
+  });
+});
+
+// TWO-133: a session of Casa as the hook lives it, with a fake clock. Casa's clock ticks each
+// second (useNow), a read of the streak and a care go through the hook's own reducers, and
+// what the bubble shows is what Casa remembers as said.
+describe("a session of Casa: the streak is said after the last care, and once it is seen", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(NOON);
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  const RAISED = { pet: "affection", feed: "hunger" } as const;
+  const resultOf = (action: keyof typeof RAISED): CareActionResult => ({
+    applied: true,
+    rejection: null,
+    deltas: { [RAISED[action]]: 10 },
+    reaction: null,
+    sickness: null,
+    pet: petOf({}),
+  });
+
+  function openCasa(first: Partial<Streak>) {
+    const kept = new Map<string, string>();
+    const memory = streakMemory("pet-1", {
+      getItem: (key) => kept.get(key) ?? null,
+      setItem: (key, value) => void kept.set(key, value),
+    });
+    const opened = Date.now();
+    let clock = opened;
+    let nextTick = opened + 1000;
+    let said: Said = newSaid();
+    let careFailed = false;
+    const stateNow = () => stateOf({ saying: said.told.saying ?? undefined, now: clock, careFailed });
+    // After each render the hook remembers what the bubble shows of the streak (useStreakSaid).
+    const render = () => {
+      const shown = streakShown(stateNow(), said.last);
+      if (shown !== null) memory.add(shown.kind, Date.now());
+    };
+    const read = (streak: Partial<Streak>) => {
+      said = streakRead(said, streakOf(streak), Date.now(), memory, clock);
+      render();
+    };
+    // The first read comes a few milliseconds after the clock's first value, in the same render.
+    vi.advanceTimersByTime(5);
+    read(first);
+    return {
+      read,
+      care: (action: keyof typeof RAISED) => {
+        said = hearing(said, action, resultOf(action), Date.now());
+        render();
+      },
+      // Moves on to `ms` after Casa opened, ticking the clock each second on the way.
+      goTo: (ms: number) => {
+        while (nextTick <= opened + ms) {
+          vi.setSystemTime(nextTick);
+          clock = nextTick;
+          nextTick += 1000;
+          render();
+        }
+        vi.setSystemTime(opened + ms);
+      },
+      // A care that fails shows its error until it is tried again.
+      failing: (failed: boolean) => {
+        careFailed = failed;
+        render();
+      },
+      says: () => chooseBubble(stateNow(), said.last, FIRST),
+      saidOf: (kind: StreakSaying["kind"]) => memory.has(kind, Date.now()),
+    };
+  }
+
+  const waiting = { current: 4, best: 4, today: "you_missing" } as const;
+  const counted = { current: 5, best: 5, today: "counted" } as const;
+
+  it("says it after the last care when another one comes while it waits, and remembers it only then", () => {
+    const casa = openCasa(waiting);
+    casa.goTo(500);
+    casa.care("pet");
+    casa.goTo(600);
+    casa.read(counted);
+    casa.goTo(3000);
+    expect(casa.says()).toBe(phrases.applied.pet[0]);
+    casa.goTo(3200);
+    casa.care("feed");
+    casa.goTo(3300);
+    casa.read({ ...counted });
+    expect(casa.says()).toBe(phrases.applied.feed[0]);
+
+    // The feeding's words end at 7.2 s; the streak was not on screen, so it is not said yet.
+    casa.goTo(7000);
+    expect(casa.says()).toBe(phrases.applied.feed[0]);
+    expect(casa.saidOf("counted")).toBe(false);
+
+    casa.goTo(8000);
+    expect(casa.says()).toContain("contamos");
+    expect(casa.saidOf("counted")).toBe(true);
+    // Its 4 seconds whole: from 7.2 to 11.2.
+    casa.goTo(11_000);
+    expect(casa.says()).toContain("contamos");
+    casa.goTo(12_000);
+    expect(phrases.moods.normal).toContain(casa.says());
+  });
+
+  it("goes back to wait, for its 4 seconds whole, when a care comes while it is being said", () => {
+    const casa = openCasa(waiting);
+    casa.goTo(500);
+    casa.care("pet");
+    casa.goTo(600);
+    casa.read(counted);
+    casa.goTo(5000);
+    expect(casa.says()).toContain("contamos");
+
+    casa.goTo(6500);
+    casa.care("feed");
+    casa.goTo(10_000);
+    expect(casa.says()).toBe(phrases.applied.feed[0]);
+    // The feeding ends at 10.5 s: the streak again until 14.5 s.
+    casa.goTo(11_000);
+    expect(casa.says()).toContain("contamos");
+    casa.goTo(14_000);
+    expect(casa.says()).toContain("contamos");
+    casa.goTo(15_000);
+    expect(phrases.moods.normal).toContain(casa.says());
+  });
+
+  it("does not say it again for a care that comes once it was said", () => {
+    const casa = openCasa(waiting);
+    casa.goTo(500);
+    casa.care("pet");
+    casa.goTo(600);
+    casa.read(counted);
+    casa.goTo(5000);
+    expect(casa.says()).toContain("contamos");
+    casa.goTo(9000);
+    expect(phrases.moods.normal).toContain(casa.says());
+
+    casa.goTo(9500);
+    casa.care("feed");
+    casa.goTo(14_000);
+    expect(phrases.moods.normal).toContain(casa.says());
+    expect(casa.saidOf("counted")).toBe(true);
+  });
+
+  it("says the streak that ended first thing on opening Casa, for its 4 seconds, with no phrase before", () => {
+    const casa = openCasa({ current: 0, best: 5, ended: 5, to_beat: 5 });
+
+    expect(phrases.streak.ended).toContain(casa.says());
+    expect(casa.saidOf("ended")).toBe(true);
+    for (const ms of [1000, 2000, 3000]) {
+      casa.goTo(ms);
+      expect(phrases.streak.ended).toContain(casa.says());
+    }
+    casa.goTo(4000);
+    expect(phrases.moods.normal).toContain(casa.says());
+  });
+
+  it("is not remembered while the bubble shows a failed care's error, but when it is shown after it", () => {
+    const casa = openCasa(waiting);
+    casa.goTo(500);
+    casa.care("pet");
+    casa.goTo(600);
+    casa.read(counted);
+    // The streak is due from 4.5 s to 8.5 s; a failure holds the bubble from 4.6 s to 7 s.
+    casa.goTo(4600);
+    casa.failing(true);
+    casa.goTo(6000);
+    expect(phrases.careTrouble).toContain(casa.says());
+    expect(casa.saidOf("counted")).toBe(false);
+
+    casa.goTo(7000);
+    casa.failing(false);
+    expect(casa.says()).toContain("contamos");
+    expect(casa.saidOf("counted")).toBe(true);
+  });
+
+  it("does not take the bubble from a care whose words are still on the clock Casa shows", () => {
+    const care = outcome("pet", NOON);
+    const told = reading({ ...waiting });
+    const read = streakRead(
+      { ...newSaid(), last: care, told },
+      streakOf(counted),
+      NOON + BUBBLE_MS + 300,
+      streakMemory("pet-1", null),
+      NOON + BUBBLE_MS - 300,
+    );
+
+    // The care ended 300 ms ago by the read's time, but Casa still shows it: the streak
+    // begins with the read, after the care's words, not on top of them.
+    expect(read.told.saying?.at).toBe(NOON + BUBBLE_MS + 300);
+  });
+
+  it("begins at the clock Casa shows when it is a moment behind the read, not when it is a page that was not ticking", () => {
+    const ended = streakOf({ current: 0, best: 5, ended: 5, to_beat: 5 });
+
+    expect(seeingStreak(NOTHING, ended, NOON + 5, { clock: NOON }).saying?.at).toBe(NOON);
+    expect(seeingStreak(NOTHING, ended, NOON + 5000, { clock: NOON }).saying?.at).toBe(NOON + 4000);
   });
 });

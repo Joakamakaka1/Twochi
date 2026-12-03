@@ -52,8 +52,9 @@ export interface BubbleState {
 /**
  * What the pet says of the streak, and when it begins saying it: today has just counted, the
  * record was just beaten, or the streak ended yesterday (with the days it lasted). `readAt`
- * is when Casa read it; `at`, when the pet begins to say it, is that moment or, if a care's
- * words are still on screen, when they end (`seeingStreak`).
+ * is when Casa read it, or when the last care it had to wait for came; `at`, when the pet
+ * begins to say it, is the moment Casa shows or, if a care's words are still on screen, when
+ * they end (`seeingStreak`, `waitingFor`).
  */
 export interface StreakSaying {
   kind: NonNullable<StreakMoment> | "ended";
@@ -64,11 +65,13 @@ export interface StreakSaying {
 
 /**
  * What a read of the streak has besides the streak: `after`, when the words of the care in
- * course end, which the streak waits for; and `alreadySaid`, whether a moment was said
- * already (before Casa mounted again), which is not said twice.
+ * course end, which the streak waits for; `clock`, the time Casa is showing, which ticks
+ * once a second, so it may be a moment behind the read; and `alreadySaid`, whether a moment
+ * was said already (before Casa mounted again), which is not said twice.
  */
 export interface StreakReading {
   after?: number | undefined;
+  clock?: number | undefined;
   alreadySaid?: ((kind: StreakSaying["kind"]) => boolean) | undefined;
 }
 
@@ -85,6 +88,16 @@ function endedSaying(before: StreakSeen | null, { streak }: StreakSeen, readAt: 
   return isNew && streak.ended > 0 && streak.current === 0 ? { kind: "ended", days: streak.ended, at, readAt } : null;
 }
 
+// Casa's clock ticks each second, so what it shows is at most this far behind a read. Further
+// behind it is a page that was not ticking (a hidden tab): the clock is not to be trusted.
+const CLOCK_SLACK_MS = 1000;
+
+// When a moment with no care to wait for begins: at the time Casa shows, which is the first
+// thing the person sees, even when that is a moment before the read; not before the slack.
+function beginsAt(readAt: number, clock: number | undefined): number {
+  return Math.max(readAt - CLOCK_SLACK_MS, Math.min(readAt, clock ?? readAt));
+}
+
 /**
  * What Casa knows after reading the streak at `at`: the streak seen by `seeStreak`, the very
  * function the badge pulses with, so a moment is the same moment for both and counts once,
@@ -96,23 +109,35 @@ export function seeingStreak(
   told: StreakTold,
   streak: Home["streak"],
   readAt: number,
-  { after = 0, alreadySaid }: StreakReading = {},
+  { after, clock, alreadySaid }: StreakReading = {},
 ): StreakTold {
   const seen = seeStreak(told.seen, streak);
   if (seen === told.seen) return told;
   const moment = seen.moment;
-  const at = Math.max(readAt, after);
+  const at = after === undefined ? beginsAt(readAt, clock) : Math.max(readAt, after);
   const saying: StreakSaying | null =
     moment === null ? endedSaying(told.seen, seen, readAt, at) : { kind: moment, days: streak.current, at, readAt };
   return { seen, saying: saying !== null && alreadySaid?.(saying.kind) !== true ? saying : told.saying };
 }
 
 /**
+ * `told` once `outcome` (a care's, or tickles) has come: a saying still to be said, or being
+ * said, waits for its words and then has its 4 seconds whole (and gives the bubble up to it
+ * meanwhile: `readAt` moves to the outcome). One whose time is over is not said again.
+ */
+export function waitingFor(told: StreakTold, outcome: LastOutcome): StreakTold {
+  const { saying } = told;
+  if (saying === null || outcome.at >= saying.at + BUBBLE_MS) return told;
+  return {
+    ...told,
+    saying: { ...saying, at: Math.max(saying.at, outcome.at + BUBBLE_MS), readAt: Math.max(saying.readAt, outcome.at) },
+  };
+}
+
+/**
  * Whether the pet says the streak's `saying` at `now`: for its 4 seconds from the moment it
  * begins, which is after the care it came from (the streak is read after the care that made
- * it, so that care says its words first). A sleeping pet does not say it. It is the moment
- * a saying counts as said, so one that is never due (asleep, or left before it began) is
- * said another time.
+ * it, so that care says its words first). A sleeping pet does not say it.
  */
 export function sayingDue(saying: StreakSaying, now: number, asleep: boolean): boolean {
   return !asleep && now >= saying.at && now < saying.at + BUBBLE_MS;
@@ -124,6 +149,17 @@ function currentSaying(state: BubbleState, outcome: LastOutcome | null): StreakS
   const { saying, now } = state;
   if (saying === undefined || !sayingDue(saying, now, state.pet.asleep)) return null;
   return outcome === null || saying.readAt >= outcome.at ? saying : null;
+}
+
+/**
+ * The streak's saying that the bubble is showing at `state.now`, as `chooseBubble` decides
+ * it, or null. It is the moment a saying counts as said, so one that never reaches the
+ * bubble (the pet asleep, a failed care's error in the way, a care that came after it, or
+ * left before it began) is said another time.
+ */
+export function streakShown(state: BubbleState, last: LastOutcome | null): StreakSaying | null {
+  if (state.careFailed && !state.pet.asleep) return null;
+  return currentSaying(state, currentOutcome(last, state.now));
 }
 
 /**

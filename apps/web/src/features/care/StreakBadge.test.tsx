@@ -52,6 +52,23 @@ describe("StreakBadge", () => {
     expect(html).not.toContain("A por otra racha");
   });
 
+  it("shows no record for the streak that just ended when it was the best the couple ever had", () => {
+    const html = badge({ current: 0, best: 7, ended: 7, to_beat: 7 });
+
+    expect(html).toContain("Se acabó la racha de 7 días · ¡a por otra!");
+    expect(html).not.toContain("récord");
+  });
+
+  it("shows the record of an ended streak only when it is more than the one that ended", () => {
+    expect(badge({ current: 0, best: 8, ended: 7 })).toContain("¡a por otra! · récord 8");
+    expect(badge({ current: 0, best: 6, ended: 6 })).not.toContain("récord");
+  });
+
+  it("keeps comparing the record with the current streak, not the one that ended, while one is going", () => {
+    expect(badge({ current: 2, best: 7, ended: 7, today: "counted" })).toContain("récord 7");
+    expect(badge({ current: 7, best: 7, ended: 7, today: "counted" })).not.toContain("récord");
+  });
+
   it("says the day, not the days, for an ended streak of one", () => {
     expect(badge({ current: 0, best: 1, ended: 1 })).toContain("Se acabó la racha de 1 día ·");
   });
