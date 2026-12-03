@@ -40,9 +40,15 @@ from twochi_application.persona import (
     delete_persona_trait,
 )
 from twochi_application.ports import MessageRole, PetVoice, VoiceFailure
-from twochi_application.testing import FakeJobQueue, FakePetVoice, FixedClock
+from twochi_application.testing import (
+    FakeEmbedder,
+    FakeJobQueue,
+    FakePetVoice,
+    FixedClock,
+    embedding_of,
+)
 from twochi_data.database import PostgresDatabase
-from twochi_data.sql import Row
+from twochi_data.sql import Row, vector_literal
 from twochi_domain.catalog import FoodKey
 from twochi_domain.chat import CONVERSATION_IDLE, ChatMode
 from twochi_domain.feedback import FeedbackVerdict
@@ -661,3 +667,69 @@ async def test_a_stranger_has_neither_the_chat_nor_the_mirror(
 
     assert voice.requests == []
     assert await conversations_of(couples, ours) == []
+
+
+async def test_the_mirror_recalls_nothing_and_never_asks_the_embedder(
+    couples: Couples, db: PostgresDatabase
+) -> None:
+    # A memory as near as can be, on the very pet the mirror talks to and shared with
+    # the couple: even then the person it represents hears none of it, nothing is
+    # embedded, read or recorded, and the memory is left as it was (TWO-75, ADR 0032).
+    couple = await couples.create()
+    pet = couple.pet_of_alice.id
+    said = "Hola, ¿te acuerdas de mi perro?"
+    stored = await couples.admin.fetch(
+        "insert into app.memories (couple_id, pet_id, speaker_user_id, visibility, "
+        "kind, content, content_hash, importance, embedding, embedding_model, "
+        "extraction_version) "
+        "values ($1, $2, $3, 'couple', 'fact', $4, md5($4), 5, "
+        "$5::text::extensions.vector, 'fake-embed', 'test') returning id",
+        couple.id,
+        pet,
+        couple.bruno,
+        said,
+        vector_literal(embedding_of(said)),
+    )
+    memory = stored[0]["id"]
+    embedder = FakeEmbedder()
+    voice = FakePetVoice(HELLO)
+
+    for stream in (False, True):
+        command = TakeTurn(
+            actor=couple.actor(couple.alice),
+            pet_id=pet,
+            client_message_id=str(uuid4()),
+            text=said,
+        )
+        if stream:
+            events = [
+                event
+                async for event in await stream_turn(
+                    command,
+                    db=db,
+                    voice=voice,
+                    queue=FakeJobQueue(),
+                    clock=FixedClock(T0),
+                    embedder=embedder,
+                )
+            ]
+            assert isinstance(events[-1], TurnEnd)
+        else:
+            await take_turn(
+                command,
+                db=db,
+                voice=voice,
+                queue=FakeJobQueue(),
+                clock=FixedClock(T0),
+                embedder=embedder,
+            )
+
+    assert [request.memories for request in voice.requests] == [(), ()]
+    assert embedder.queries == []
+    assert await rows(couples, "select 1 from app.memory_retrievals") == []
+    (state,) = await rows(
+        couples,
+        "select access_count, last_accessed_at from app.memories where id = $1",
+        memory,
+    )
+    assert (state["access_count"], state["last_accessed_at"]) == (0, None)

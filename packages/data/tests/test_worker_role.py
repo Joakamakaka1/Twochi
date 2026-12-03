@@ -688,3 +688,46 @@ async def test_deleting_a_memory_takes_the_ones_it_replaced_with_it(
     )
     # What the forgotten one replaced would otherwise come back as active.
     assert [uuid_at(row, "id") for row in left] == [other]
+
+
+async def test_deleting_a_forgotten_memory_takes_the_records_that_cite_it(
+    couples: Couples, worker: Connection
+) -> None:
+    # `memory_retrievals` cites the memory with `on delete cascade` (TWO-75): the
+    # worker has no permission on that table, and the purge still leaves no record of
+    # what the pet once recalled, neither of the memory it deletes nor of the one it
+    # replaced.
+    couple = await couples.create()
+    conversation, asked, _ = await conversation_with_messages(couples, couple)
+    _, current = await stored_memory(couples, worker, couple)
+    _, other = await stored_memory(couples, worker, couple)
+    answer = await couples.admin.fetch(
+        "insert into app.messages (couple_id, conversation_id, user_id, role, "
+        "content, emotion, animation, reply_to) "
+        "values ($1, $2, $3, 'pet', '¡Hola!', 'happy', 'happy', $4) returning id",
+        couple.id,
+        conversation,
+        couple.bruno,
+        asked,
+    )
+    for rank, memory in enumerate((current, other), start=1):
+        await couples.admin.execute(
+            "insert into app.memory_retrievals (couple_id, message_id, memory_id, "
+            "user_id, rank, score, similarity) values ($1, $2, $3, $4, $5, 0.8, 0.8)",
+            couple.id,
+            int_at(answer[0], "id"),
+            memory,
+            couple.bruno,
+            rank,
+        )
+    await couples.admin.execute(
+        "update app.memories set deleted_at = now() where id = $1", current
+    )
+
+    deleted = await worker.execute("delete from app.memories where id = $1", current)
+
+    assert deleted == "DELETE 1"
+    left = await couples.admin.fetch(
+        "select memory_id from app.memory_retrievals where couple_id = $1", couple.id
+    )
+    assert [uuid_at(row, "memory_id") for row in left] == [other]
