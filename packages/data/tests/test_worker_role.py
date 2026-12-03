@@ -709,22 +709,23 @@ async def test_deleting_a_memory_takes_the_ones_it_replaced_with_it(
     assert [uuid_at(row, "id") for row in left] == [other]
 
 
-# What the Ficha's owner deleted (TWO-81): the worker deletes a trait or a sample thirty
+# What the Ficha's owner deleted (TWO-81): the code purges a trait or a sample thirty
 # days after it was deleted, and clears the text of a rendered Ficha thirty days after
-# another one replaced it. The role never reads their content and the policies say the
-# thirty days themselves, so a sweep with a wrong clock cannot delete early.
+# another one replaced it. The role holds the same rule with a day of margin, as for
+# the memories (TWO-134): from the 29th day on and not a minute earlier, so a clock of
+# the job that is off cannot delete early. It never reads their content.
 
-Maker = Callable[[Couples, TestCouple, int | None], Awaitable[UUID]]
+Maker = Callable[[Couples, TestCouple, float | None], Awaitable[UUID]]
 
 
 async def ficha_trait(
-    couples: Couples, couple: TestCouple, deleted_days_ago: int | None
+    couples: Couples, couple: TestCouple, deleted_days_ago: float | None
 ) -> UUID:
     rows = await couples.admin.fetch(
         "insert into app.persona_traits (couple_id, pet_id, author_user_id, "
         "perspective, category, content, idempotency_key, deleted_at) "
         "values ($1, $2, $3, 'self', 'sensitive', 'Su despido', $4, "
-        "now() - make_interval(days => $5)) returning id",
+        "now() - make_interval(secs => $5 * 86400)) returning id",
         couple.id,
         couple.pet_of_alice.id,
         couple.alice,
@@ -735,12 +736,12 @@ async def ficha_trait(
 
 
 async def ficha_sample(
-    couples: Couples, couple: TestCouple, deleted_days_ago: int | None
+    couples: Couples, couple: TestCouple, deleted_days_ago: float | None
 ) -> UUID:
     rows = await couples.admin.fetch(
         "insert into app.style_samples (couple_id, pet_id, author_user_id, content, "
         "idempotency_key, deleted_at) values ($1, $2, $3, 'jajaja vale', $4, "
-        "now() - make_interval(days => $5)) returning id",
+        "now() - make_interval(secs => $5 * 86400)) returning id",
         couple.id,
         couple.pet_of_alice.id,
         couple.alice,
@@ -751,7 +752,7 @@ async def ficha_sample(
 
 
 async def ficha_versions(
-    couples: Couples, couple: TestCouple, born_days_ago: list[int]
+    couples: Couples, couple: TestCouple, born_days_ago: list[float]
 ) -> list[UUID]:
     """The pet's Fichas, oldest first, each born that many days ago."""
     ids: list[UUID] = []
@@ -760,7 +761,7 @@ async def ficha_versions(
             "insert into app.persona_versions (couple_id, pet_id, version, rendered, "
             "content_hash, created_at) values ($1, $2, $3::int, 'Evita: su despido', "
             "encode(sha256(convert_to($4::text || $3::int::text, 'UTF8')), 'hex'), "
-            "now() - make_interval(days => $5)) returning id",
+            "now() - make_interval(secs => $5 * 86400)) returning id",
             couple.id,
             couple.pet_of_alice.id,
             number,
@@ -779,17 +780,19 @@ OWNED = [("persona_traits", ficha_trait), ("style_samples", ficha_sample)]
 
 
 @pytest.mark.parametrize(("table", "make"), OWNED)
-async def test_it_deletes_what_was_deleted_31_days_ago_and_nothing_younger(
+async def test_it_deletes_what_was_deleted_from_the_29th_day_and_nothing_younger(
     couples: Couples, worker: Connection, table: str, make: Maker
 ) -> None:
     couple = await couples.create()
     old = await make(couples, couple, 31)
-    recent = await make(couples, couple, 29)
+    margin = await make(couples, couple, 29.5)
+    recent = await make(couples, couple, 28)
     yesterday = await make(couples, couple, 1)
     active = await make(couples, couple, None)
     statement = f"delete from app.{table} where id = $1"  # noqa: S608
 
     assert await worker.execute(statement, old) == "DELETE 1"
+    assert await worker.execute(statement, margin) == "DELETE 1"
     for row in (recent, yesterday, active):
         assert await worker.execute(statement, row) == "DELETE 0"
 
@@ -800,7 +803,7 @@ async def test_one_statement_for_several_rows_deletes_only_the_due_ones(
 ) -> None:
     couple = await couples.create()
     active = await make(couples, couple, None)
-    recent = await make(couples, couple, 29)
+    recent = await make(couples, couple, 28)
     old = await make(couples, couple, 40)
 
     deleted = await worker.fetch(
@@ -846,12 +849,13 @@ async def test_it_changes_no_trait_or_sample_in_any_way(
             await worker.execute(statement, old)
 
 
-async def test_it_clears_the_text_of_a_replaced_ficha_only_thirty_days_after(
+async def test_it_clears_the_text_of_a_ficha_replaced_from_the_29th_day_on(
     couples: Couples, worker: Connection
 ) -> None:
     couple = await couples.create()
-    # Born 60, 31 and 29 days ago: the first was replaced 31 days ago, the second 29.
-    first, second, current = await ficha_versions(couples, couple, [60, 31, 29])
+    # Born 60, 29.5 and 28 days ago: the first was replaced 29.5 days ago, the second
+    # 28.
+    first, second, current = await ficha_versions(couples, couple, [60, 29.5, 28])
 
     assert await worker.execute(CLEAR, first) == "UPDATE 1"
     assert await worker.execute(CLEAR, second) == "UPDATE 0"
