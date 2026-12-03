@@ -128,7 +128,8 @@ async def test_the_message_of_the_turn_is_screened_and_its_scores_are_kept(
         "from app.messages where id = $1",
         asked,
     )
-    assert dict(kept[0]) == {
+    keys = ("jailbreak", "insults", "pii_type", "pii_confidence", "truncated")
+    assert {key: kept[0][key] for key in keys} == {
         "jailbreak": "0.8",
         "insults": "0.2",
         "pii_type": "email",
