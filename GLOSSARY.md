@@ -175,6 +175,9 @@ La memoria que resume en dos a cuatro frases de qué se habló en una conversaci
 **Recuerdos** (la pantalla, `Recollections`):
 La pantalla donde cada persona ve las memorias que la mascota que cuida guarda de lo que le contó, para compartirlas u olvidarlas, y en solo lectura lo que su pareja compartió con su propia mascota.
 
+**Recordar** (`recall`, `RecallCandidate`, `Recalled`):
+Lo que hace la mascota en cada turno del chat normal: busca entre las memorias que puede leer quien le habla las más cercanas a lo que dice (30), las puntúa por parecido, recencia e importancia y se queda con como mucho 8, que entran al prompt como datos. Queda anotado qué memorias se le dieron a cada respuesta (`memory_retrievals`), y solo lo ve quien envió el mensaje. Si no hay ninguna lo bastante parecida, o el servicio de vectores falla, el turno sigue sin recuerdos. El modo espejo no recuerda.
+
 **Olvidar** (`forget`):
 Que la persona le pida a la mascota que deje de saber una memoria que ella contó («Olvida esto» en Recuerdos). La memoria se retira y deja de leerla también la pareja si la había compartido; con ella se retiran los mensajes de los que salió (`forgotten_at`), las demás memorias que los citan y el resumen de esa conversación. Los mensajes siguen en el historial de quien los escribió. A los 30 días el barrido borra de verdad toda memoria retirada, también las que descarta la extracción (**purga**). Solo lo decide quien la contó.
 
