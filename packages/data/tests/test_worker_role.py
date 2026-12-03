@@ -690,9 +690,10 @@ async def test_deleting_a_memory_takes_the_ones_it_replaced_with_it(
     assert [uuid_at(row, "id") for row in left] == [other]
 
 
-# What was forgotten stays out of the worker's reach until the purge may take it
-# (TWO-134). The code purges after 30 days; the role lets it see and delete a retired
-# memory from 29 on, a day of margin for a clock that is off, and not a minute earlier.
+# The purge may not take what was just retired (TWO-134). The code purges after 30 days;
+# the role deletes a retired memory from the 29th day on, a day of margin for a clock
+# that is off, and not a minute earlier. It still reads what was retired, as the
+# extraction needs to (ADR 0030, «La purga»).
 
 
 async def retired_memory(
@@ -708,28 +709,15 @@ async def retired_memory(
     return memory
 
 
-async def test_it_reads_a_kept_memory_as_always(
-    couples: Couples, worker: Connection
-) -> None:
-    couple = await couples.create()
-    _, memory = await stored_memory(couples, worker, couple)
-
-    rows = await worker.fetch("select content from app.memories where id = $1", memory)
-
-    assert len(rows) == 1
-
-
 @pytest.mark.parametrize("days", [0, 10, 28])
-async def test_it_neither_reads_nor_deletes_what_was_forgotten_less_than_29_days_ago(
+async def test_it_does_not_delete_what_was_retired_less_than_29_days_ago(
     couples: Couples, worker: Connection, days: int
 ) -> None:
     couple = await couples.create()
     memory = await retired_memory(couples, worker, couple, days=days)
 
-    rows = await worker.fetch("select content from app.memories where id = $1", memory)
     deleted = await worker.execute("delete from app.memories where id = $1", memory)
 
-    assert rows == []
     assert deleted == "DELETE 0"
     left = await couples.admin.fetch(
         "select id from app.memories where id = $1", memory
@@ -738,24 +726,36 @@ async def test_it_neither_reads_nor_deletes_what_was_forgotten_less_than_29_days
 
 
 @pytest.mark.parametrize("days", [30, 31, 90])
-async def test_it_reads_and_deletes_what_was_forgotten_long_enough_ago(
+async def test_it_deletes_what_was_retired_long_enough_ago(
     couples: Couples, worker: Connection, days: int
 ) -> None:
     couple = await couples.create()
     memory = await retired_memory(couples, worker, couple, days=days)
 
-    rows = await worker.fetch("select content from app.memories where id = $1", memory)
     deleted = await worker.execute("delete from app.memories where id = $1", memory)
 
-    assert len(rows) == 1
     assert deleted == "DELETE 1"
+
+
+@pytest.mark.parametrize("days", [0, 10, 31])
+async def test_it_still_reads_what_was_retired_as_the_extraction_needs(
+    couples: Couples, worker: Connection, days: int
+) -> None:
+    # The deduplication by hash reads retired memories, and retiring one writes a row
+    # that the role must still see: the read policy stays as it is (ADR 0030).
+    couple = await couples.create()
+    memory = await retired_memory(couples, worker, couple, days=days)
+
+    rows = await worker.fetch("select content from app.memories where id = $1", memory)
+
+    assert len(rows) == 1
 
 
 async def test_a_new_memory_with_the_hash_of_one_forgotten_a_few_days_ago_is_not_stored(
     couples: Couples, worker: Connection
 ) -> None:
-    # The role cannot see the forgotten memory, but the unique key still does: the
-    # insert of the extraction meets it, does nothing and fails nothing.
+    # The unique key keeps what was forgotten from coming back: the insert of the
+    # extraction meets it, does nothing and fails nothing.
     couple = await couples.create()
     memory = await retired_memory(couples, worker, couple, days=10)
     (row,) = await couples.admin.fetch(
