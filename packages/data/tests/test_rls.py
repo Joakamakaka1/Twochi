@@ -2405,3 +2405,69 @@ async def test_a_message_forgotten_by_any_means_marks_its_conversation(
     )[0]
     assert row["summary"] is None
     assert bool_at(row, "marked")
+
+
+# The purge of what the Ficha's owner deleted (TWO-81) is the worker's alone: not even
+# the author of a trait or a sample, nor the caretaker, can delete a row, however old.
+
+
+@pytest.mark.parametrize(
+    "table", ["persona_traits", "style_samples", "persona_versions"]
+)
+async def test_no_token_deletes_a_row_of_the_ficha_not_even_one_due_for_the_purge(
+    couples: Couples, table: str
+) -> None:
+    couple = await couples.create()
+    await couples.admin.execute(
+        "insert into app.persona_traits (couple_id, pet_id, author_user_id, "
+        "perspective, category, content, idempotency_key, deleted_at) "
+        "values ($1, $2, $3, 'self', 'likes', 'Odia el cilantro', 'k-1', "
+        "now() - interval '40 days')",
+        couple.id,
+        couple.pet_of_alice.id,
+        couple.alice,
+    )
+    await couples.admin.execute(
+        "insert into app.style_samples (couple_id, pet_id, author_user_id, content, "
+        "idempotency_key, deleted_at) values ($1, $2, $3, 'jajaja vale', 'k-1', "
+        "now() - interval '40 days')",
+        couple.id,
+        couple.pet_of_alice.id,
+        couple.alice,
+    )
+    await couples.admin.execute(
+        "insert into app.persona_versions (couple_id, pet_id, version, rendered, "
+        "content_hash, created_at) values ($1, $2, $3, 'Ficha', repeat($4, 64), "
+        "now() - interval '40 days')",
+        couple.id,
+        couple.pet_of_alice.id,
+        1,
+        "a",
+    )
+    await couples.admin.execute(
+        "insert into app.persona_versions (couple_id, pet_id, version, rendered, "
+        "content_hash) values ($1, $2, 2, 'Ficha nueva', repeat('b', 64))",
+        couple.id,
+        couple.pet_of_alice.id,
+    )
+
+    for person in (couple.alice, couple.bruno):
+        connection = await connect(ADMIN_URL)
+        try:
+            async with connection.transaction():
+                await connection.execute("set local role authenticated")
+                await connection.execute(
+                    "select set_config('request.jwt.claims', $1, true)",
+                    json.dumps(dict(couple.actor(person).claims)),
+                )
+                with pytest.raises(Exception, match="permission denied"):
+                    await connection.execute(
+                        f"delete from app.{table}"  # noqa: S608 - fixed table names
+                    )
+        finally:
+            await connection.close()
+    left = await couples.admin.fetch(
+        f"select count(*) as value from app.{table} where couple_id = $1",  # noqa: S608
+        couple.id,
+    )
+    assert int_at(left[0], "value") >= 1

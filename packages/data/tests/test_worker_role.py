@@ -3,7 +3,7 @@ need (TWO-69; Datos y vectores, «Acceso»): no `BYPASSRLS`, policies of its own
 nothing else in the database.
 """
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from uuid import UUID, uuid4
 
 import pytest
@@ -30,6 +30,17 @@ READ_COLUMNS = {
     ("app.pets", "represents_user_id"),
     ("app.profiles", "user_id"),
     ("app.profiles", "display_name"),
+    # The ids and the dates a purge needs to find what it deletes or clears, never
+    # a trait's, a sample's or a Ficha's text (TWO-81).
+    ("app.persona_traits", "id"),
+    ("app.persona_traits", "deleted_at"),
+    ("app.style_samples", "id"),
+    ("app.style_samples", "deleted_at"),
+    ("app.persona_versions", "id"),
+    ("app.persona_versions", "pet_id"),
+    ("app.persona_versions", "version"),
+    ("app.persona_versions", "created_at"),
+    ("app.persona_versions", "rendered_purged_at"),
 }
 MEMORY_INSERTS = {
     "couple_id",
@@ -58,6 +69,8 @@ WRITES = {
     ("conversations", "extraction_failures"),
     ("conversations", "extraction_failed_at"),
     *(("memories", column) for column in MEMORY_INSERTS | MEMORY_UPDATES),
+    ("persona_versions", "rendered"),
+    ("persona_versions", "rendered_purged_at"),
 }
 DENIED = r"permission denied|must be|not permitted"
 PRIVILEGES = (
@@ -161,7 +174,9 @@ async def test_it_holds_privileges_only_on_its_tables_and_columns(
             if bool_at(allowed[0], "held"):
                 held.add((text_at(table, "name"), privilege))
     assert held == {(f"app.{table}", "select") for table in READS} | {
-        ("app.memories", "delete")
+        ("app.memories", "delete"),
+        ("app.persona_traits", "delete"),
+        ("app.style_samples", "delete"),
     }
 
     columns = await worker.fetch(
@@ -278,9 +293,10 @@ async def test_it_writes_only_the_summary_of_a_conversation(
     "statement",
     [
         "select asleep from app.pets",
-        "select count(*) from app.persona_traits",
-        "select count(*) from app.style_samples",
-        "select count(*) from app.persona_versions",
+        "select content from app.persona_traits",
+        "select content from app.style_samples",
+        "select rendered from app.persona_versions",
+        "select content_hash from app.persona_versions",
         "select quiet_hours_start from app.profiles",
         "select created_at from app.couples",
         "select count(*) from app.pet_events",
@@ -688,3 +704,208 @@ async def test_deleting_a_memory_takes_the_ones_it_replaced_with_it(
     )
     # What the forgotten one replaced would otherwise come back as active.
     assert [uuid_at(row, "id") for row in left] == [other]
+
+
+# What the Ficha's owner deleted (TWO-81): the worker deletes a trait or a sample thirty
+# days after it was deleted, and clears the text of a rendered Ficha thirty days after
+# another one replaced it. The role never reads their content and the policies say the
+# thirty days themselves, so a sweep with a wrong clock cannot delete early.
+
+Maker = Callable[[Couples, TestCouple, int | None], Awaitable[UUID]]
+
+
+async def ficha_trait(
+    couples: Couples, couple: TestCouple, deleted_days_ago: int | None
+) -> UUID:
+    rows = await couples.admin.fetch(
+        "insert into app.persona_traits (couple_id, pet_id, author_user_id, "
+        "perspective, category, content, idempotency_key, deleted_at) "
+        "values ($1, $2, $3, 'self', 'sensitive', 'Su despido', $4, "
+        "now() - make_interval(days => $5)) returning id",
+        couple.id,
+        couple.pet_of_alice.id,
+        couple.alice,
+        f"k-{uuid4()}",
+        deleted_days_ago,
+    )
+    return uuid_at(rows[0], "id")
+
+
+async def ficha_sample(
+    couples: Couples, couple: TestCouple, deleted_days_ago: int | None
+) -> UUID:
+    rows = await couples.admin.fetch(
+        "insert into app.style_samples (couple_id, pet_id, author_user_id, content, "
+        "idempotency_key, deleted_at) values ($1, $2, $3, 'jajaja vale', $4, "
+        "now() - make_interval(days => $5)) returning id",
+        couple.id,
+        couple.pet_of_alice.id,
+        couple.alice,
+        f"k-{uuid4()}",
+        deleted_days_ago,
+    )
+    return uuid_at(rows[0], "id")
+
+
+async def ficha_versions(
+    couples: Couples, couple: TestCouple, born_days_ago: list[int]
+) -> list[UUID]:
+    """The pet's Fichas, oldest first, each born that many days ago."""
+    ids: list[UUID] = []
+    for number, days in enumerate(born_days_ago, start=1):
+        rows = await couples.admin.fetch(
+            "insert into app.persona_versions (couple_id, pet_id, version, rendered, "
+            "content_hash, created_at) values ($1, $2, $3::int, 'Evita: su despido', "
+            "encode(sha256(convert_to($4::text || $3::int::text, 'UTF8')), 'hex'), "
+            "now() - make_interval(days => $5)) returning id",
+            couple.id,
+            couple.pet_of_alice.id,
+            number,
+            str(uuid4()),
+            days,
+        )
+        ids.append(uuid_at(rows[0], "id"))
+    return ids
+
+
+CLEAR = (
+    "update app.persona_versions set rendered = null, rendered_purged_at = now() "
+    "where id = $1"
+)
+OWNED = [("persona_traits", ficha_trait), ("style_samples", ficha_sample)]
+
+
+@pytest.mark.parametrize(("table", "make"), OWNED)
+async def test_it_deletes_what_was_deleted_31_days_ago_and_nothing_younger(
+    couples: Couples, worker: Connection, table: str, make: Maker
+) -> None:
+    couple = await couples.create()
+    old = await make(couples, couple, 31)
+    recent = await make(couples, couple, 29)
+    yesterday = await make(couples, couple, 1)
+    active = await make(couples, couple, None)
+    statement = f"delete from app.{table} where id = $1"  # noqa: S608
+
+    assert await worker.execute(statement, old) == "DELETE 1"
+    for row in (recent, yesterday, active):
+        assert await worker.execute(statement, row) == "DELETE 0"
+
+
+@pytest.mark.parametrize(("table", "make"), OWNED)
+async def test_a_condition_of_its_own_does_not_widen_what_it_may_delete(
+    couples: Couples, worker: Connection, table: str, make: Maker
+) -> None:
+    couple = await couples.create()
+    await make(couples, couple, None)
+    await make(couples, couple, 29)
+    old = await make(couples, couple, 40)
+
+    deleted = await worker.fetch(
+        f"delete from app.{table} where couple_id = $1 returning id",  # noqa: S608
+        couple.id,
+    )
+
+    assert [uuid_at(row, "id") for row in deleted] == [old]
+
+
+@pytest.mark.parametrize(("table", "make"), OWNED)
+async def test_it_sees_only_the_ids_of_what_it_may_delete_never_the_content(
+    couples: Couples, worker: Connection, table: str, make: Maker
+) -> None:
+    couple = await couples.create()
+    due = await make(couples, couple, 31)
+    active = await make(couples, couple, None)
+
+    seen = await worker.fetch(
+        f"select id from app.{table} where id = any($1::uuid[])",  # noqa: S608
+        [due, active],
+    )
+
+    assert [uuid_at(row, "id") for row in seen] == [due]
+    for column in ("content", "author_user_id", "pet_id", "couple_id"):
+        with pytest.raises(Exception, match="permission denied"):
+            await worker.fetch(f"select {column} from app.{table}")  # noqa: S608
+
+
+@pytest.mark.parametrize(("table", "make"), OWNED)
+async def test_it_changes_no_trait_or_sample_in_any_way(
+    couples: Couples, worker: Connection, table: str, make: Maker
+) -> None:
+    couple = await couples.create()
+    old = await make(couples, couple, 40)
+
+    for statement in (
+        f"update app.{table} set deleted_at = null where id = $1",  # noqa: S608
+        f"update app.{table} set content = 'x' where id = $1",  # noqa: S608
+        f"insert into app.{table} select * from app.{table} where id = $1",  # noqa: S608
+    ):
+        with pytest.raises(Exception, match="permission denied"):
+            await worker.execute(statement, old)
+
+
+async def test_it_clears_the_text_of_a_replaced_ficha_only_thirty_days_after(
+    couples: Couples, worker: Connection
+) -> None:
+    couple = await couples.create()
+    # Born 60, 31 and 29 days ago: the first was replaced 31 days ago, the second 29.
+    first, second, current = await ficha_versions(couples, couple, [60, 31, 29])
+
+    assert await worker.execute(CLEAR, first) == "UPDATE 1"
+    assert await worker.execute(CLEAR, second) == "UPDATE 0"
+    assert await worker.execute(CLEAR, current) == "UPDATE 0"
+    # Once is enough: a cleared one is not touched again.
+    assert await worker.execute(CLEAR, first) == "UPDATE 0"
+
+
+async def test_it_never_clears_the_ficha_in_use_however_old_it_is(
+    couples: Couples, worker: Connection
+) -> None:
+    couple = await couples.create()
+    (only,) = await ficha_versions(couples, couple, [300])
+
+    changed = await worker.execute(CLEAR, only)
+
+    assert changed == "UPDATE 0"
+    kept = await couples.admin.fetch(
+        "select rendered from app.persona_versions where id = $1", only
+    )
+    assert kept[0]["rendered"] == "Evita: su despido"
+
+
+async def test_it_can_clear_a_ficha_text_and_do_nothing_else_to_it(
+    couples: Couples, worker: Connection
+) -> None:
+    couple = await couples.create()
+    old, _ = await ficha_versions(couples, couple, [90, 40])
+
+    for statement in (
+        "update app.persona_versions set content_hash = repeat('a', 64) where id = $1",
+        "update app.persona_versions set token_count = 1 where id = $1",
+        "update app.persona_versions set version = 9 where id = $1",
+        "delete from app.persona_versions where id = $1",
+    ):
+        with pytest.raises(Exception, match="permission denied"):
+            await worker.execute(statement, old)
+    # It cannot rewrite the text instead of clearing it.
+    with pytest.raises(Exception, match=r"row-level security|violates check"):
+        await worker.execute(
+            "update app.persona_versions set rendered = 'otro texto' where id = $1", old
+        )
+    # What it clears, it clears for good: it cannot put a text back or unmark it.
+    await worker.execute(CLEAR, old)
+    for statement in (
+        "update app.persona_versions set rendered = 'volvió' where id = $1",
+        "update app.persona_versions set rendered_purged_at = null where id = $1",
+    ):
+        assert await worker.execute(statement, old) == "UPDATE 0"
+
+
+async def test_it_never_reads_the_text_of_a_rendered_ficha(
+    couples: Couples, worker: Connection
+) -> None:
+    couple = await couples.create()
+    await ficha_versions(couples, couple, [90, 40])
+
+    for column in ("rendered", "content_hash", "token_count", "couple_id"):
+        with pytest.raises(Exception, match="permission denied"):
+            await worker.fetch(f"select {column} from app.persona_versions")  # noqa: S608
