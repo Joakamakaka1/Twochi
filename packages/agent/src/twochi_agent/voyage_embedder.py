@@ -1,7 +1,9 @@
-"""The embedder's real model: Voyage's `voyage-4-large` over its HTTP API. It runs in
-the worker with nobody waiting: a failure is a failure of the job and the queue gives it
-its next try, so there are no retries here. An error carries only its reason, never the
-text that was sent, the key or the provider's words, which can repeat either.
+"""The embedder's real model: Voyage's `voyage-4-large` over its HTTP API. Documents are
+embedded in the worker with nobody waiting: a failure is a failure of the job and the
+queue gives it its next try, so there are no retries here. A turn's query is embedded in
+the API with the pet's answer waiting: it has two seconds, and a failure is no memories
+for that turn. An error carries only its reason, never the text that was sent, the key
+or the provider's words, which can repeat either.
 """
 
 import asyncio
@@ -14,7 +16,7 @@ from typing import cast
 import httpx2
 
 from twochi_application.ports import EmbedderError, EmbeddingReply
-from twochi_domain.memory import EMBEDDING_DIMENSIONS
+from twochi_domain.memory import EMBEDDING_DIMENSIONS, RECALL_QUERY_TIMEOUT
 
 __all__ = ["DIMENSIONS", "MODEL", "VoyageEmbedder"]
 
@@ -27,18 +29,21 @@ _MILLION = Decimal(1_000_000)
 
 
 class VoyageEmbedder:
-    """The `Embedder` port on Voyage: documents in one batch, at the model's default
-    1024 dimensions."""
+    """The `Embedder` port on Voyage: documents in one batch and a turn's query alone,
+    at the model's default 1024 dimensions. A query has its own, much shorter time: the
+    pet's answer waits for it."""
 
     def __init__(
         self,
         api_key: str,
         *,
         timeout: timedelta = timedelta(seconds=20),
+        query_timeout: timedelta = RECALL_QUERY_TIMEOUT,
         http_client: httpx2.AsyncClient | None = None,
     ) -> None:
         self._api_key = api_key
         self._timeout = timeout.total_seconds()
+        self._query_timeout = query_timeout.total_seconds()
         self._client = http_client or httpx2.AsyncClient()
 
     async def embed_documents(self, texts: Sequence[str]) -> EmbeddingReply:
@@ -46,15 +51,25 @@ class VoyageEmbedder:
         come."""
         if not texts:
             return EmbeddingReply((), MODEL, 0, Decimal(0))
+        return await self._embed(texts, "document", self._timeout)
+
+    async def embed_query(self, text: str) -> EmbeddingReply:
+        """The vector of one text as a search; EmbedderError if it did not come in
+        time."""
+        return await self._embed([text], "query", self._query_timeout)
+
+    async def _embed(
+        self, texts: Sequence[str], input_type: str, limit: float
+    ) -> EmbeddingReply:
         try:
-            async with asyncio.timeout(self._timeout):
+            async with asyncio.timeout(limit):
                 response = await self._client.post(
                     _URL,
                     headers={"Authorization": f"Bearer {self._api_key}"},
                     json={
                         "input": list(texts),
                         "model": MODEL,
-                        "input_type": "document",
+                        "input_type": input_type,
                         "output_dimension": DIMENSIONS,
                         "truncation": False,
                     },

@@ -6,6 +6,7 @@ these protocols instead.
 """
 
 import ssl
+from collections.abc import Sequence
 from contextlib import AbstractAsyncContextManager
 from datetime import UTC, datetime
 from importlib.resources import files
@@ -116,6 +117,12 @@ async def connect(dsn: str, *, require_tls: bool = False) -> Connection:
         ssl=supabase_tls() if require_tls else None,
     )
     return _AsyncpgConnection(connection)
+
+
+def vector_literal(vector: Sequence[float]) -> str:
+    """The text form pgvector reads, `[0.1,0.2,...]`: asyncpg has no codec for the type,
+    and the worker's role cannot name it to cast."""
+    return "[" + ",".join(repr(x) for x in vector) + "]"
 
 
 def uuid_at(row: Row, key: str) -> UUID:

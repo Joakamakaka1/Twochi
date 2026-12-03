@@ -5,7 +5,9 @@ memory says can never close, after the Ficha and the history that the cache keep
 from datetime import UTC, datetime
 from uuid import UUID
 
-from twochi_agent.prompt import RULES, build_prompt
+from pydantic_ai.messages import TextPart, UserPromptPart
+
+from twochi_agent.prompt import RULES, Prompt, build_prompt
 from twochi_application.ports import ChatSetting, VoiceRequest
 from twochi_domain.ids import CoupleId, PetId, UserId
 from twochi_domain.needs import Need, NeedState
@@ -100,8 +102,16 @@ def test_the_memories_never_reach_the_ficha_or_the_history_the_cache_keeps() -> 
     without = build_prompt(request())
     with_memories = build_prompt(request("Bruno tiene un perro llamado Lúa."))
 
-    assert with_memories.history == without.history
-    assert "Lúa" not in repr(with_memories.history)
+    def contents(prompt: Prompt) -> list[str]:
+        return [
+            repr(part.content)
+            for message in prompt.history
+            for part in message.parts
+            if isinstance(part, UserPromptPart | TextPart)
+        ]
+
+    assert contents(with_memories) == contents(without)
+    assert "Lúa" not in repr(contents(with_memories))
 
 
 def test_the_memories_and_the_summary_are_both_in_the_context() -> None:

@@ -62,7 +62,8 @@ async def add_memory(
         "embedding_model, extraction_version, deleted_at, created_at) "
         "values ($1, $2, $3, $4, 'fact', $5, md5($5), $6, $7, "
         "$8::text::extensions.vector, 'test-model', 'test', "
-        "case when $9::boolean then $10 end, $10) returning id",
+        "case when $9::boolean then $10::timestamptz end, $10::timestamptz) "
+        "returning id",
         couple.id,
         pet,
         speaker,
@@ -314,7 +315,7 @@ async def test_the_memories_of_another_pet_are_never_found(
         )
 
     assert other not in [m.id for m in found]
-    assert found == ()
+    assert list(found) == []
 
 
 async def test_another_couples_memories_are_never_found(
@@ -336,7 +337,7 @@ async def test_another_couples_memories_are_never_found(
             theirs.pet_of_alice.id, ours.bruno, QUERY, limit=30
         )
 
-    assert found == ()
+    assert list(found) == []
 
 
 async def test_a_token_without_the_second_factor_finds_nothing(
@@ -351,7 +352,7 @@ async def test_a_token_without_the_second_factor_finds_nothing(
     async with db.transaction(couple.actor(bruno, aal="aal1")) as tx:
         found = await tx.recall.nearest(pet, bruno, QUERY, limit=30)
 
-    assert found == ()
+    assert list(found) == []
 
 
 # What the pet was given ---------------------------------------------------------------
@@ -383,7 +384,8 @@ async def test_the_recalled_memories_are_recorded_with_their_rank_and_score(
 
     rows = await couples.admin.fetch(
         "select memory_id, message_id, rank, score, similarity, user_id, couple_id, "
-        "created_at from app.memory_retrievals order by rank"
+        "created_at from app.memory_retrievals where couple_id = $1 order by rank",
+        couple.id,
     )
     assert [uuid_at(r, "memory_id") for r in rows] == [first, second]
     assert {int_at(r, "message_id") for r in rows} == {answer}

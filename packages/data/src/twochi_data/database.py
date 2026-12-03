@@ -22,6 +22,7 @@ from twochi_data.history import PostgresMessageHistoryRepository
 from twochi_data.memories import PostgresMemoryRepository
 from twochi_data.persona import PostgresPersonaTraitRepository
 from twochi_data.pets import PostgresPetRepository
+from twochi_data.recall import PostgresRecallRepository
 from twochi_data.recollections import PostgresRecollectionRepository
 from twochi_data.sessions import PostgresSessionRepository
 from twochi_data.sql import (
@@ -52,6 +53,7 @@ class PostgresTransaction:
         self._memories = PostgresMemoryRepository(connection)
         self._feedback = PostgresFeedbackRepository(connection)
         self._recollections = PostgresRecollectionRepository(connection)
+        self._recall = PostgresRecallRepository(connection)
 
     @property
     def pets(self) -> PostgresPetRepository:
@@ -100,6 +102,10 @@ class PostgresTransaction:
     @property
     def recollections(self) -> PostgresRecollectionRepository:
         return self._recollections
+
+    @property
+    def recall(self) -> PostgresRecallRepository:
+        return self._recall
 
 
 class PostgresDatabase:

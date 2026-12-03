@@ -29,6 +29,8 @@ from twochi_domain.memory import (
     KeptMemory,
     MemoryCandidate,
     MemoryChoice,
+    RecallCandidate,
+    Recalled,
     StoredMemory,
     Visibility,
 )
@@ -373,6 +375,9 @@ class VoiceRequest:
     setting: ChatSetting
     # What the conversation said before the history's first message, if it was folded.
     summary: str | None = None
+    # What the pet recalls of other conversations, the best first: only memories the
+    # speaker may read, which the prompt gives as data.
+    memories: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -749,6 +754,33 @@ class MemoryRepository(Protocol):
         ...
 
 
+class RecallRepository(Protocol):
+    """The memories a turn may recall, as the person of the transaction reads them, and
+    the record of those it was given. The vector and the sources stay out."""
+
+    async def nearest(
+        self, pet_id: PetId, speaker: UserId, query: Sequence[float], *, limit: int
+    ) -> Sequence[RecallCandidate]:
+        """The `limit` active memories of the pet that `speaker` may read (their own
+        and those shared with the couple) nearest to `query` by cosine similarity,
+        nearest first."""
+        ...
+
+    async def record(
+        self,
+        asked: int,
+        user: UserId,
+        recalled: Sequence[Recalled],
+        *,
+        at: datetime,
+    ) -> None:
+        """Record that the pet's answer to the message `asked` was given these
+        memories, and mark them as accessed at `at`. A memory that is no longer active
+        or readable by the person (forgotten while the pet answered) is left out, and
+        recording the same answer again changes nothing."""
+        ...
+
+
 class RecollectionRepository(Protocol):
     """The memories as the person of the transaction may read them (the Recuerdos
     screen): what they told the pet and what their partner shared, never what the
@@ -938,6 +970,12 @@ class Embedder(Protocol):
         EmbedderError if they did not come."""
         ...
 
+    async def embed_query(self, text: str) -> EmbeddingReply:
+        """The vector of one text as a search: what a turn asks the memories. It has
+        a couple of seconds to come (`RECALL_QUERY_TIMEOUT`), since the pet's answer
+        waits for it; EmbedderError if it did not."""
+        ...
+
 
 class Transaction(Protocol):
     """The repositories bound to one open transaction."""
@@ -971,6 +1009,9 @@ class Transaction(Protocol):
 
     @property
     def recollections(self) -> RecollectionRepository: ...
+
+    @property
+    def recall(self) -> RecallRepository: ...
 
     @property
     def history(self) -> MessageHistoryRepository: ...

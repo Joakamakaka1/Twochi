@@ -27,6 +27,7 @@ from twochi_data.sql import (
     optional_moment_at,
     text_at,
     uuid_at,
+    vector_literal,
 )
 from twochi_domain.chat import ChatMode
 from twochi_domain.ids import (
@@ -283,7 +284,7 @@ class PostgresMemoryRepository:
             memory.occurred_at,
             write.conversation_id,
             list(candidate.source_message_ids),
-            _literal(memory.embedding),
+            vector_literal(memory.embedding),
             write.embedding_model,
             write.extraction_version,
             write.at,
@@ -305,12 +306,6 @@ def _message(row: Row) -> TalkMessage:
         text=text_at(row, "content"),
         created_at=moment_at(row, "created_at"),
     )
-
-
-def _literal(vector: Sequence[float]) -> str:
-    """The text form pgvector reads: asyncpg has no codec for the type, and the worker's
-    role cannot name it to cast."""
-    return "[" + ",".join(repr(x) for x in vector) + "]"
 
 
 def _vector(text: str) -> tuple[float, ...]:
