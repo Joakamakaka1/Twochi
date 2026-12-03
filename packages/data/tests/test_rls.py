@@ -2405,3 +2405,54 @@ async def test_a_message_forgotten_by_any_means_marks_its_conversation(
     )[0]
     assert row["summary"] is None
     assert bool_at(row, "marked")
+
+
+# The shadow screening of a message (TWO-73): the scores of what a person said are the
+# worker's to write, once. A token, the person's own included, writes none.
+
+
+@pytest.mark.parametrize("url", [ADMIN_URL, API_URL])
+@pytest.mark.parametrize("person", ["alice", "bruno"])
+async def test_no_token_writes_the_screening_of_a_message(
+    couples: Couples, url: str, person: str
+) -> None:
+    couple = await couples.create()
+    conversation, said, _ = await add_exchange(couples, couple)
+    claims = couple.actor(getattr(couple, person)).claims
+
+    for statement, args in (
+        ("update app.messages set screening = '{}'::jsonb where id = $1", (said,)),
+        (
+            "insert into app.messages (couple_id, conversation_id, user_id, role, "
+            "content, status, client_message_id, screening) "
+            "values ($1, $2, $3, 'user', 'Hola', 'pending', 'm-screened', '{}'::jsonb)",
+            (couple.id, conversation, couple.bruno),
+        ),
+    ):
+        connection = await connect(url)
+        try:
+            async with connection.transaction():
+                await connection.execute("set local role authenticated")
+                await connection.execute(
+                    "select set_config('request.jwt.claims', $1, true)",
+                    json.dumps(dict(claims)),
+                )
+                with pytest.raises(Exception, match="permission denied"):
+                    await connection.execute(statement, *args)
+        finally:
+            await connection.close()
+
+
+async def test_the_screening_of_a_message_is_read_only_by_who_said_it(
+    couples: Couples,
+) -> None:
+    couple = await couples.create()
+    _, said, _ = await add_exchange(couples, couple)
+    await couples.admin.execute(
+        "update app.messages set screening = '{\"content\": {}}'::jsonb where id = $1",
+        said,
+    )
+    read = "select count(*) as value from app.messages where screening is not null"
+
+    assert await as_authenticated(couple.actor(couple.bruno).claims, read) == 1
+    assert await as_authenticated(couple.actor(couple.alice).claims, read) == 0

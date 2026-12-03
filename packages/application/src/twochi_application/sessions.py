@@ -1,7 +1,8 @@
 """The rolling summary of a conversation (GLOSSARY.md, «Resumen de sesión»), a job of
 the worker: after each answered turn, once more than twelve answered messages are left
 out of the summary, the six oldest are folded into it. Repeating the job folds nothing
-twice."""
+twice. The same job also screens what the person said (`twochi_application.screening`).
+"""
 
 import logging
 
@@ -9,27 +10,39 @@ from twochi_application.actors import SystemActor
 from twochi_application.jobs import TurnRecorded
 from twochi_application.ports import (
     Database,
+    InputScreen,
     SessionSummarizer,
     SessionSummarizerError,
     SummaryRequest,
 )
+from twochi_application.screening import screen_messages
 from twochi_domain.chat import UNSUMMARIZED_LIMIT, fold_size, usable_summary
 
 _log = logging.getLogger(__name__)
 
 
 async def record_turn(
-    job: TurnRecorded, *, db: Database, summarizer: SessionSummarizer
+    job: TurnRecorded,
+    *,
+    db: Database,
+    summarizer: SessionSummarizer,
+    screen: InputScreen | None = None,
 ) -> bool:
-    """Fold the oldest messages of the conversation into its summary if enough wait
-    for it; whether it did.
+    """Screen in shadow the messages of the person that nobody screened, then fold the
+    oldest messages of the conversation into its summary if enough wait for it; whether
+    it folded.
 
-    The summarizer answers with no transaction open. Two workers may fold the same
-    messages at once: the second one's store finds the summary moved on and changes
-    nothing. A summary the code cannot use is never stored, and neither is one of a
-    conversation where something was forgotten meanwhile: it could carry it.
+    The screen and the summarizer answer with no transaction open. Two workers may fold
+    the same messages at once: the second one's store finds the summary moved on and
+    changes nothing. A summary the code cannot use is never stored, and neither is one
+    of a conversation where something was forgotten meanwhile: it could carry it.
+
+    Without a `screen` nothing is screened. A screening that fails never stops the job:
+    it is noted, without the text, and the message waits for the next job.
     """
     actor = SystemActor("record_turn")
+    if screen is not None:
+        await screen_messages(job.conversation_id, actor=actor, db=db, screen=screen)
     async with db.transaction(actor) as tx:
         # One past the limit tells whether more than that wait.
         state = await tx.sessions.unsummarized(

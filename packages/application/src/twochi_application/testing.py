@@ -18,10 +18,12 @@ from twochi_application.ports import (
     EmbeddingReply,
     ExtractionReply,
     ExtractionRequest,
+    InputScreenError,
     MemoryExtractorError,
     PetVoiceError,
     ReconcileReply,
     ReconcileRequest,
+    ScreeningScores,
     SessionSummarizerError,
     SummaryReply,
     SummaryRequest,
@@ -170,6 +172,29 @@ class FakeSessionSummarizer:
         if self.fail:
             raise SessionSummarizerError("the summarizer failed")
         return SummaryReply(summary=self.summary, model=self.model, usage=self.usage)
+
+
+@dataclass(slots=True)
+class FakeInputScreen:
+    """A screen that answers fixed scores, or fails when set to, and keeps every text
+    it was given."""
+
+    scores: ScreeningScores = field(
+        default_factory=lambda: ScreeningScores(
+            prompt_attack={"jailbreak": 0.0, "prompt_injection": 0.0},
+            content={"hate": 0.0},
+            pii=(),
+        )
+    )
+    fail: bool = False
+    texts: list[str] = field(default_factory=list[str])
+
+    async def screen(self, text: str) -> ScreeningScores:
+        """The fixed scores; InputScreenError if set to fail."""
+        self.texts.append(text)
+        if self.fail:
+            raise InputScreenError("the screen failed")
+        return self.scores
 
 
 @dataclass(slots=True)

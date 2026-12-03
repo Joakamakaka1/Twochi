@@ -16,6 +16,7 @@ from twochi_application.chat import TakeTurn, take_turn
 from twochi_application.jobs import ExtractMemories, TurnRecorded
 from twochi_application.testing import (
     FakeEmbedder,
+    FakeInputScreen,
     FakeMemoryExtractor,
     FakePetVoice,
     FakeSessionSummarizer,
@@ -133,6 +134,50 @@ async def test_a_turn_reaches_the_worker_through_sqs_and_folds_the_summary(
     assert await summary_of(couples, couple) == "Hablaron de muchas cosas."
     # The message is deleted once handled: nothing comes back.
     assert await poll_once(queue.client, queue.url, handle, wait_seconds=0) == 0
+
+
+async def test_a_turn_reaches_the_worker_through_sqs_and_its_message_is_screened(
+    couples: Couples,
+    queue: TestQueue,
+    api: PostgresDatabase,
+    worker: PostgresDatabase,
+) -> None:
+    couple = await couples.create()
+    await take_turn(
+        TakeTurn(
+            actor=couple.actor(couple.bruno),
+            pet_id=couple.pet_of_alice.id,
+            client_message_id="m-new",
+            text="¿Y ahora?",
+        ),
+        db=api,
+        voice=FakePetVoice(HELLO),
+        queue=SqsJobQueue(queue.client, queue.url),
+        clock=FixedClock(T0),
+    )
+    screen = FakeInputScreen()
+
+    async def handle(body: str) -> None:
+        await handle_body(
+            body,
+            db=worker,
+            summarizer=FakeSessionSummarizer(),
+            extractor=FakeMemoryExtractor(),
+            embedder=FakeEmbedder(),
+            clock=FixedClock(T0),
+            screen=screen,
+        )
+
+    handled = await poll_once(queue.client, queue.url, handle, wait_seconds=2)
+
+    assert handled == 1
+    assert screen.texts == ["¿Y ahora?"]
+    rows = await couples.admin.fetch(
+        "select count(*) as n from app.messages "
+        "where couple_id = $1 and screening is not null",
+        couple.id,
+    )
+    assert int_at(rows[0], "n") == 1
 
 
 async def test_a_message_the_handler_fails_on_comes_back_for_another_try(

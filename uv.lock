@@ -1231,12 +1231,14 @@ name = "twochi-guardrails"
 version = "0.1.0"
 source = { editable = "packages/guardrails" }
 dependencies = [
+    { name = "boto3" },
     { name = "twochi-application" },
     { name = "twochi-domain" },
 ]
 
 [package.metadata]
 requires-dist = [
+    { name = "boto3", specifier = ">=1.44.3" },
     { name = "twochi-application", editable = "packages/application" },
     { name = "twochi-domain", editable = "packages/domain" },
 ]

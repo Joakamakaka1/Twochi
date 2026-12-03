@@ -57,6 +57,8 @@ WRITES = {
     ("conversations", "extraction_version"),
     ("conversations", "extraction_failures"),
     ("conversations", "extraction_failed_at"),
+    # The shadow screening of what a person said (TWO-73).
+    ("messages", "screening"),
     *(("memories", column) for column in MEMORY_INSERTS | MEMORY_UPDATES),
 }
 DENIED = r"permission denied|must be|not permitted"
@@ -783,3 +785,106 @@ async def test_a_new_memory_with_the_hash_of_one_forgotten_a_few_days_ago_is_not
     )
 
     assert inserted == []
+
+
+# The shadow screening (TWO-73): the scores of what a person said, written once, never
+# of a forgotten message or of the pet's own answer, and never anything else of it.
+
+SCORES = (
+    '{"prompt_attack": {"jailbreak": 0.8}, "content": {"hate": 0.0}, '
+    '"pii": [], "pii_truncated": false}'
+)
+SCREEN = "update app.messages set screening = $2::jsonb where id = $1"
+
+
+async def exchange_of(
+    couples: Couples, couple: TestCouple
+) -> tuple[ConversationId, int, int]:
+    """A conversation with a message of Bruno and the pet's answer to it."""
+    conversation, said, _ = await conversation_with_messages(couples, couple)
+    rows = await couples.admin.fetch(
+        "insert into app.messages (couple_id, conversation_id, user_id, role, content, "
+        "reply_to, emotion, animation, model) "
+        "values ($1, $2, $3, 'pet', 'Hola', $4, 'happy', 'happy', 'm') returning id",
+        couple.id,
+        conversation,
+        couple.bruno,
+        said,
+    )
+    return conversation, said, int_at(rows[0], "id")
+
+
+async def test_it_writes_the_screening_of_a_message_of_the_person_once(
+    couples: Couples, worker: Connection
+) -> None:
+    couple = await couples.create()
+    _, said, _ = await exchange_of(couples, couple)
+
+    first = await worker.execute(SCREEN, said, SCORES)
+    again = await worker.execute(SCREEN, said, '{"content": {"hate": 1.0}}')
+
+    assert first == "UPDATE 1"
+    assert again == "UPDATE 0"
+    rows = await couples.admin.fetch(
+        "select screening->'prompt_attack'->>'jailbreak' as jailbreak "
+        "from app.messages where id = $1",
+        said,
+    )
+    assert rows[0]["jailbreak"] == "0.8"
+
+
+async def test_it_screens_no_answer_of_the_pet_and_no_forgotten_message(
+    couples: Couples, worker: Connection
+) -> None:
+    couple = await couples.create()
+    conversation, _, answered = await exchange_of(couples, couple)
+    forgotten = (
+        await couples.admin.fetch(
+            "select id from app.messages where conversation_id = $1 "
+            "and forgotten_at is not null",
+            conversation,
+        )
+    )[0]
+
+    assert await worker.execute(SCREEN, answered, SCORES) == "UPDATE 0"
+    assert await worker.execute(SCREEN, int_at(forgotten, "id"), SCORES) == "UPDATE 0"
+    rows = await couples.admin.fetch(
+        "select count(*) as n from app.messages where screening is not null "
+        "and conversation_id = $1",
+        conversation,
+    )
+    assert int_at(rows[0], "n") == 0
+
+
+@pytest.mark.parametrize("scores", ["[]", "1", '"x"', "null"])
+async def test_the_screening_is_an_object_or_nothing(
+    couples: Couples, worker: Connection, scores: str
+) -> None:
+    couple = await couples.create()
+    _, said, _ = await exchange_of(couples, couple)
+
+    with pytest.raises(Exception, match="violates check constraint"):
+        await worker.execute(SCREEN, said, scores)
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        "update app.messages set content = 'x', screening = '{}'::jsonb "
+        "where conversation_id = $1",
+        "update app.messages set status = 'done' where conversation_id = $1",
+        "update app.messages set cost_usd = 0 where conversation_id = $1",
+        "insert into app.messages (couple_id, conversation_id, user_id, role, "
+        "content, status, client_message_id, screening) "
+        "select couple_id, id, user_id, 'user', 'x', 'done', 'w', '{}'::jsonb "
+        "from app.conversations where id = $1",
+    ],
+)
+async def test_the_screening_is_the_only_column_of_a_message_it_writes(
+    couples: Couples, worker: Connection, statement: str
+) -> None:
+    couple = await couples.create()
+    conversation, _, _ = await exchange_of(couples, couple)
+
+    with pytest.raises(Exception, match="permission denied"):
+        await worker.execute(statement, conversation)
