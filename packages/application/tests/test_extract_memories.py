@@ -1236,7 +1236,8 @@ async def test_a_re_extraction_does_not_recover_what_was_forgotten(
             memory_candidate("Bruno tiene un perro llamado Rex.", chat.said[:1]),
             memory_candidate("Bruno tiene un examen mañana.", chat.said[1:]),
         ],
-        episode="Bruno habló de Rex y de su examen.",
+        # The extractor read what is left, so its episode says nothing of the dog.
+        episode="Bruno habló de su examen.",
     )
 
     assert await run(worker, chat.id, extractor)
@@ -1254,7 +1255,7 @@ async def test_a_re_extraction_does_not_recover_what_was_forgotten(
     }
     assert contents == {
         "Bruno tiene un examen mañana.",
-        "Bruno habló de Rex y de su examen.",
+        "Bruno habló de su examen.",
     }
     assert chat.said[0] not in await sources_of_kept(couples, chat)
 

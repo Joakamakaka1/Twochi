@@ -3,13 +3,14 @@ person who told a memory forgets it, and with it the messages it came from, the
 memories that cite them and the rolling summary that may carry them. The messages stay
 in their history. Nobody forgets what they did not tell."""
 
+import asyncio
 from collections.abc import AsyncIterator, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
 import pytest
-from conftest import API_URL, Couples, TestCouple
+from conftest import ADMIN_URL, API_URL, Couples, TestCouple
 
 from twochi_application.actors import UserActor
 from twochi_application.history import list_messages
@@ -21,7 +22,7 @@ from twochi_application.recollections import (
 )
 from twochi_application.testing import FixedClock
 from twochi_data.database import PostgresDatabase
-from twochi_data.sql import bool_at, int_at
+from twochi_data.sql import Connection, bool_at, connect, int_at
 from twochi_domain.ids import ConversationId, MemoryId, UserId
 
 pytestmark = pytest.mark.anyio
@@ -118,12 +119,14 @@ async def keep(
     visibility: str = "speaker",
     kind: str = "fact",
     superseded: bool = False,
+    connection: Connection | None = None,
 ) -> MemoryId:
-    """A memory of Bruno about Alice's pet that cites these messages as its source."""
+    """A memory of Bruno about Alice's pet that cites these messages as its source,
+    written by the admin or, if given, by that connection."""
     who = speaker or couple.bruno
     pet = couple.pet_of_alice.id if who == couple.bruno else couple.pet_of_bruno.id
     memory = MemoryId(uuid4())
-    await couples.admin.execute(
+    await (connection or couples.admin).execute(
         "insert into app.memories (id, couple_id, pet_id, speaker_user_id, "
         "visibility, kind, content, content_hash, importance, source_conversation_id, "
         "source_message_ids, embedding, embedding_model, extraction_version) "
@@ -466,3 +469,178 @@ async def test_a_token_without_the_second_factor_forgets_nothing(
         await forget(db, couple.actor(couple.bruno, aal="aal1"), memory)
 
     assert not await deleted(couples, memory)
+
+
+# A memory the extraction dropped (action «delete», ADR 0026) is retired but was not
+# forgotten by the person: pressing «Olvida esto» on it, from a list read before, must
+# still forget what it came from.
+
+
+async def discard(couples: Couples, memory: MemoryId) -> None:
+    await couples.admin.execute(
+        "update app.memories set deleted_at = now() where id = $1", memory
+    )
+
+
+async def deleted_at(couples: Couples, memory: MemoryId) -> datetime:
+    rows = await couples.admin.fetch(
+        "select deleted_at from app.memories where id = $1", memory
+    )
+    stamp = rows[0]["deleted_at"]
+    assert isinstance(stamp, datetime)
+    return stamp
+
+
+async def test_a_memory_the_extraction_discarded_is_still_forgotten_with_what_cites_it(
+    couples: Couples, db: PostgresDatabase
+) -> None:
+    couple = await couples.create()
+    chat = await chat_of(couples, couple, 2, summary=True)
+    dropped = await keep(couples, couple, chat, [chat.said[0]], "Ana está embarazada.")
+    shared = await keep(
+        couples,
+        couple,
+        chat,
+        [chat.said[0]],
+        "Ana espera un bebé.",
+        visibility="couple",
+    )
+    await discard(couples, dropped)
+    stamp = await deleted_at(couples, dropped)
+    bruno = couple.actor(couple.bruno)
+
+    await forget(db, bruno, dropped)
+
+    assert await forgotten(couples, [chat.said[0], chat.answered[0]]) == [True, True]
+    assert await forgotten(couples, [chat.said[1], chat.answered[1]]) == [False] * 2
+    assert await deleted(couples, shared)
+    assert (await list_recollections(bruno, db=db)).mine == ()
+    assert (
+        await list_recollections(couple.actor(couple.alice), db=db)
+    ).shared_with_my_pet == ()
+    assert await summary_of(couples, chat) is None
+    # The memory was already retired: its moment stays, and a second press is the same.
+    assert await deleted_at(couples, dropped) == stamp
+    await forget(db, bruno, dropped)
+    assert await deleted_at(couples, dropped) == stamp
+
+
+async def test_the_other_person_forgets_nothing_through_a_discarded_memory(
+    couples: Couples, db: PostgresDatabase
+) -> None:
+    couple = await couples.create()
+    chat = await chat_of(couples, couple, 1, summary=True)
+    dropped = await keep(couples, couple, chat, [chat.said[0]], "De Bruno.")
+    sibling = await keep(couples, couple, chat, [chat.said[0]], "Más de Bruno.")
+    await discard(couples, dropped)
+
+    with pytest.raises(MemoryNotFoundError):
+        await forget(db, couple.actor(couple.alice), dropped)
+
+    assert not await deleted(couples, sibling)
+    assert await forgotten(couples, [chat.said[0], chat.answered[0]]) == [False] * 2
+    assert await summary_of(couples, chat) == "Contó cosas."
+
+
+async def test_a_memory_replaced_before_the_forgetting_starts_is_not_forgotten(
+    couples: Couples, db: PostgresDatabase
+) -> None:
+    couple = await couples.create()
+    chat = await chat_of(couples, couple, 1)
+    old = await keep(couples, couple, chat, [chat.said[0]], "Vieja.", superseded=True)
+    bruno = couple.actor(couple.bruno)
+
+    # What the use case does after its own read, when another conversation replaced
+    # the memory in between: the data layer says there is nothing to forget.
+    async with db.transaction(bruno) as tx:
+        found = await tx.recollections.forget(old, bruno.user_id)
+
+    assert not found
+    assert not await deleted(couples, old)
+    assert await forgotten(couples, [chat.said[0], chat.answered[0]]) == [False] * 2
+
+
+async def blocked_by(holder: Connection) -> None:
+    """Wait until a session waits on a lock `holder` holds: the race is set. It asks
+    from another session, since a transaction sees the activity it first read."""
+    pid = int_at((await holder.fetch("select pg_backend_pid() as pid"))[0], "pid")
+    watcher = await connect(ADMIN_URL)
+    try:
+        async with asyncio.timeout(10):
+            while True:
+                rows = await watcher.fetch(
+                    "select count(*) as value from pg_stat_activity "
+                    "where $1 = any(pg_blocking_pids(pid))",
+                    pid,
+                )
+                if int_at(rows[0], "value") >= 1:
+                    return
+                await asyncio.sleep(0.01)
+    finally:
+        await watcher.close()
+
+
+async def test_a_memory_replaced_while_the_forgetting_waits_is_not_forgotten(
+    couples: Couples, db: PostgresDatabase
+) -> None:
+    couple = await couples.create()
+    chat = await chat_of(couples, couple, 1)
+    old = await keep(couples, couple, chat, [chat.said[0]], "Embarazada.")
+    newer = await keep(couples, couple, None, [], "Ya no.")
+    holder = await connect(ADMIN_URL)
+    try:
+        async with holder.transaction():
+            # Another conversation's extraction is replacing the memory: it holds it.
+            await holder.execute(
+                "select 1 from app.memories where id = $1 for update", old
+            )
+            pending = asyncio.ensure_future(forget(db, couple.actor(couple.bruno), old))
+            await blocked_by(holder)
+            await holder.execute(
+                "update app.memories set superseded_by = $2 where id = $1", old, newer
+            )
+        # The forgetting read the memory as active; once it can see it, it is replaced.
+        with pytest.raises(MemoryNotFoundError):
+            await pending
+    finally:
+        await holder.close()
+
+    assert not await deleted(couples, old)
+    assert not await deleted(couples, newer)
+    assert await forgotten(couples, [chat.said[0], chat.answered[0]]) == [False] * 2
+
+
+async def test_what_the_extraction_stores_while_the_forgetting_waits_is_retired_too(
+    couples: Couples, db: PostgresDatabase
+) -> None:
+    couple = await couples.create()
+    chat = await chat_of(couples, couple, 2)
+    told = await keep(couples, couple, chat, [chat.said[0]], "Tiene un perro.")
+    holder = await connect(ADMIN_URL)
+    try:
+        async with holder.transaction():
+            # The extraction of the conversation holds it while it writes (ADR 0026),
+            # and stores a memory that cites the same message.
+            await holder.execute(
+                "select 1 from app.conversations where id = $1 for update", chat.id
+            )
+            stored = await keep(
+                couples,
+                couple,
+                chat,
+                [chat.said[0]],
+                "Su perro se llama Rex.",
+                connection=holder,
+            )
+            pending = asyncio.ensure_future(
+                forget(db, couple.actor(couple.bruno), told)
+            )
+            await blocked_by(holder)
+        await pending
+    finally:
+        await holder.close()
+
+    # The forgetting waited for the extraction to commit, and so it saw what it stored.
+    assert await deleted(couples, told)
+    assert await deleted(couples, stored)
+    assert await forgotten(couples, [chat.said[0], chat.answered[0]]) == [True, True]

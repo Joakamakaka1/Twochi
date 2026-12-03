@@ -490,6 +490,7 @@ UPDATABLE_COLUMNS = {
     "persona_traits": {"content", "is_active", "deleted_at"},
     "style_samples": {"deleted_at"},
     "conversations": {"last_message_at"},
+    "memories": {"visibility", "deleted_at"},
     "messages": {"status", "forgotten_at"},
     "feedback": {"verdict", "note", "updated_at"},
 }
