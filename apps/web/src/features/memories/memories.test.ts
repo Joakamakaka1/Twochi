@@ -5,6 +5,7 @@ import { ApiError, AUTH_HEADER, createApi, NetworkError, SCREENS, pathFor, scree
 import type { Memories, Memory } from "../../shared";
 import {
   forgetMutation,
+  forgottenNotice,
   MEMORIES_KEY,
   readMemories,
   rowsOfMine,
@@ -195,7 +196,7 @@ describe("visibilityNotice", () => {
 describe("writeFailure", () => {
   it("says the memory is gone when the API does not know it for the caller", () => {
     expect(writeFailure(new ApiError(404, "not_found"))).toBe(
-      "Esa memoria ya no está disponible para cambiarla. La lista se ha actualizado.",
+      "Ese recuerdo ya no está disponible para cambiarlo. La lista se ha actualizado.",
     );
   });
 
@@ -339,6 +340,24 @@ describe("rowsOfMine, forgetting", () => {
         hint: expect.stringContaining("tu pareja tampoco lo verá") as unknown,
       },
     ]);
+  });
+});
+
+// TWO-132: the pet that forgets is the one the person cares for, said by its name.
+describe("rowsOfMine, naming the pet", () => {
+  it("says the pet's name in what forgetting does, or the one they care for when the name is not known", () => {
+    const named = rowsOfMine([memory(FIRST, "Tiene un perro.")], "Bru");
+    const unnamed = rowsOfMine([memory(FIRST, "Tiene un perro.")], null);
+
+    expect(named[0]?.forget.hint).toMatch(/^Bru dejará de recordarlo, /);
+    expect(unnamed[0]?.forget.hint).toMatch(/^La mascota que cuidas dejará de recordarlo, /);
+  });
+});
+
+describe("forgottenNotice", () => {
+  it("says who no longer remembers it", () => {
+    expect(forgottenNotice("Bru")).toBe("Bru ya no lo recuerda.");
+    expect(forgottenNotice(null)).toBe("La mascota que cuidas ya no lo recuerda.");
   });
 });
 

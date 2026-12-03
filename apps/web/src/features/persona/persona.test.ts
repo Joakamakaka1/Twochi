@@ -12,6 +12,7 @@ import {
   deleteSampleMutation,
   deleteTraitMutation,
   draftProblem,
+  editorFocus,
   missingForVoice,
   panelBlocks,
   PERSONA_KEY,
@@ -737,12 +738,43 @@ describe("tabAfterKey", () => {
 
 describe("savedNotice", () => {
   it("says what was saved, with the text, for every write of the Ficha", () => {
-    expect(savedNotice("traitAdded", "Odia el cilantro")).toBe("Rasgo añadido: «Odia el cilantro»");
-    expect(savedNotice("traitEdited", "Odia el cilantro")).toBe("Rasgo guardado: «Odia el cilantro»");
-    expect(savedNotice("traitDeleted", "Odia el cilantro")).toBe("Rasgo borrado: «Odia el cilantro»");
-    expect(savedNotice("traitOn", "Canta en la ducha")).toBe("Tu mascota usará «Canta en la ducha»");
-    expect(savedNotice("traitOff", "Canta en la ducha")).toBe("Tu mascota ya no usará «Canta en la ducha»");
-    expect(savedNotice("sampleAdded", "jajaja vale")).toBe("Muestra añadida: «jajaja vale»");
-    expect(savedNotice("sampleDeleted", "jajaja vale")).toBe("Muestra borrada: «jajaja vale»");
+    expect(savedNotice("traitAdded", "Odia el cilantro")).toBe("Rasgo añadido: Odia el cilantro");
+    expect(savedNotice("traitEdited", "Odia el cilantro")).toBe("Rasgo guardado: Odia el cilantro");
+    expect(savedNotice("traitDeleted", "Odia el cilantro")).toBe("Rasgo borrado: Odia el cilantro");
+    expect(savedNotice("traitOn", "Canta en la ducha")).toBe("Tu mascota usará: Canta en la ducha");
+    expect(savedNotice("traitOff", "Canta en la ducha")).toBe("Tu mascota ya no usará: Canta en la ducha");
+    expect(savedNotice("sampleAdded", "jajaja vale")).toBe("Muestra añadida: jajaja vale");
+    expect(savedNotice("sampleDeleted", "jajaja vale")).toBe("Muestra borrada: jajaja vale");
+  });
+
+  // The text is the person's own and may carry guillemets: wrapping it in another pair nested them.
+  it("never nests quotation marks around a text that has its own", () => {
+    const said = savedNotice("traitAdded", "Dice «vamos a ver» antes de opinar de algo");
+
+    expect(said).toBe("Rasgo añadido: Dice «vamos a ver» antes de opinar de algo");
+    expect(said.match(/«/g)).toHaveLength(1);
+    expect(said).not.toMatch(/«[^»]*«/);
+  });
+
+  it("keeps a long text short enough for the notice, ending in an ellipsis", () => {
+    const said = savedNotice("sampleAdded", "a".repeat(300));
+
+    expect(Array.from(said).length).toBeLessThan(100);
+    expect(said.endsWith("…")).toBe(true);
+  });
+});
+
+describe("editorFocus", () => {
+  it("takes the focus to the field when «Editar» opens the editor", () => {
+    expect(editorFocus(false, true)).toBe("field");
+  });
+
+  it("gives the focus back to «Editar» when «Guardar» or «Cancelar» close the editor", () => {
+    expect(editorFocus(true, false)).toBe("edit");
+  });
+
+  it("moves nothing while the editor stays as it is, so a trait never steals the focus on its first paint", () => {
+    expect(editorFocus(false, false)).toBeNull();
+    expect(editorFocus(true, true)).toBeNull();
   });
 });

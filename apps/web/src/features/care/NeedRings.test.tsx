@@ -35,6 +35,30 @@ describe("NeedRings", () => {
     expect(highlighted(html)[0]).toContain(texts.care.needs.fun);
   });
 
+  // TWO-132: with a sick pet four rings ask at once, and only one of them says it asks the most.
+  it("says «pide» on every ring that asks and «es lo que más pide» on one only, when several ask", () => {
+    const sick = bars({ hunger: 10, energy: 12, hygiene: 14, affection: 16 });
+    const html = renderToStaticMarkup(<NeedRings bars={sick} hinted="hunger" />);
+
+    expect(html.split(`>${texts.care.asksFor}<`)).toHaveLength(5);
+    expect(html.split(texts.care.asksForMost)).toHaveLength(2);
+    expect(highlighted(html)).toHaveLength(1);
+    expect(highlighted(html)[0]).toContain(texts.care.asksForMost);
+  });
+
+  it("does not say «lo que más pide» when only one asks: it asks, and there is nothing to compare with", () => {
+    const html = renderToStaticMarkup(<NeedRings bars={bars({ affection: 12 })} hinted="affection" />);
+
+    expect(html).not.toContain(texts.care.asksForMost);
+    expect(html.split(`>${texts.care.asksFor}<`)).toHaveLength(2);
+    expect(highlighted(html)).toHaveLength(1);
+  });
+
+  it("reads the same for «Cariño» as for «Hambre»: no article that agrees with one of them", () => {
+    expect(texts.care.asksForMost).not.toMatch(/^(la|el) /);
+    expect(`${texts.care.needs.affection} ${texts.care.asksForMost}`).toBe("Cariño es lo que más pide");
+  });
+
   it("highlights nothing when it is told none", () => {
     const html = renderToStaticMarkup(<NeedRings bars={asking} hinted={null} />);
 

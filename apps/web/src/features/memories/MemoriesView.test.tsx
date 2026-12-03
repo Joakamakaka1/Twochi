@@ -20,13 +20,13 @@ const memories: Memories = {
 
 function markup(
   state: MemoriesState,
-  extra: { saving?: string | null; notice?: string | null; failure?: string | null } = {},
+  extra: { saving?: string | null; failure?: string | null; petName?: string | null } = {},
 ) {
   return renderToStaticMarkup(
     <MemoriesView
       state={state}
+      petName={extra.petName ?? null}
       saving={extra.saving ?? null}
-      notice={extra.notice ?? null}
       failure={extra.failure ?? null}
       onToggle={() => undefined}
       onForget={() => undefined}
@@ -38,13 +38,12 @@ function markup(
 const ready: MemoriesState = { kind: "ready", memories };
 
 describe("the Recuerdos screen", () => {
-  it("has its heading and an always present status region, which is where changes are announced", () => {
+  it("has its heading, so focus has somewhere to land", () => {
     for (const state of [{ kind: "loading" }, ready] as const) {
       const html = markup(state);
 
       expect(html).toContain("<h1");
       expect(html).toContain("Recuerdos");
-      expect(html).toMatch(/<[^>]*role="status"[^>]*>/);
     }
   });
 
@@ -70,12 +69,14 @@ describe("the Recuerdos screen", () => {
     expect(html).toMatch(/<button[^>]*aria-disabled="true"[^>]*>Reintentar/);
   });
 
-  it("shows the two lists, each under its own heading", () => {
-    const html = markup(ready);
+  it("shows the two lists, each under its own heading, the first with the name of the pet they care for", () => {
+    const html = markup(ready, { petName: "Bru" });
 
-    expect(html).toContain("Lo que recuerda de ti");
-    expect(html).toContain("Lo que tu pareja comparte con tu mascota");
-    expect(html.indexOf("Lo que recuerda de ti")).toBeLessThan(html.indexOf("Lo que tu pareja comparte con tu mascota"));
+    expect(html).toContain("Lo que le has contado a Bru");
+    expect(html).toContain("Lo que tu pareja ha compartido con tu mascota");
+    expect(html.indexOf("Lo que le has contado a Bru")).toBeLessThan(
+      html.indexOf("Lo que tu pareja ha compartido con tu mascota"),
+    );
     expect(html.match(/<h2/g)).toHaveLength(2);
     expect(html).toContain("Tiene un perro.");
     expect(html).toContain("Es alérgico al polen.");
@@ -106,9 +107,9 @@ describe("the Recuerdos screen", () => {
   });
 
   it("explains an empty list instead of leaving a blank", () => {
-    const html = markup({ kind: "ready", memories: { mine: [], shared_with_my_pet: [] } });
+    const html = markup({ kind: "ready", memories: { mine: [], shared_with_my_pet: [] } }, { petName: "Bru" });
 
-    expect(html).toContain("Todavía no recuerda nada de lo que le has contado. Cuando charles con la mascota que cuidas");
+    expect(html).toContain("Bru todavía no recuerda nada de lo que le has contado. Cuando charles con Bru");
     expect(html).toContain("Tu pareja aún no ha compartido nada con tu mascota.");
     expect(html.match(/<h2/g)).toHaveLength(2);
   });
@@ -136,10 +137,24 @@ describe("the Recuerdos screen", () => {
     expect(html).not.toContain("aria-busy");
   });
 
-  it("announces the change in the status region and shows a failed write as an alert", () => {
-    const html = markup(ready, { notice: "Compartido con tu pareja.", failure: "Algo ha fallado. Inténtalo de nuevo." });
+  it("shows a failed write as an alert; what was saved is said by the shell's own notice", () => {
+    const html = markup(ready, { failure: "Algo ha fallado. Inténtalo de nuevo." });
 
-    expect(html).toMatch(/role="status"[^>]*>Compartido con tu pareja\./);
     expect(html).toMatch(/role="alert"[^>]*>Algo ha fallado/);
+    expect(html).not.toContain('role="status"');
+  });
+
+  it("does not call a screen of recuerdos «memoria», nor the pet they care for «tu mascota»", () => {
+    const html = markup(ready, { petName: "Bru" });
+
+    expect(html).not.toContain("memoria");
+    expect(html.match(/tu mascota/g)).toHaveLength(2);
+    expect(html).toContain("Bru guarda lo que le has contado");
+  });
+
+  it("falls back to the pet they care for while the name is not known", () => {
+    const html = markup(ready);
+
+    expect(html).toContain("Lo que le has contado a la mascota que cuidas");
   });
 });
