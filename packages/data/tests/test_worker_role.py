@@ -792,17 +792,17 @@ async def test_it_deletes_what_was_deleted_31_days_ago_and_nothing_younger(
 
 
 @pytest.mark.parametrize(("table", "make"), OWNED)
-async def test_a_condition_of_its_own_does_not_widen_what_it_may_delete(
+async def test_one_statement_for_several_rows_deletes_only_the_due_ones(
     couples: Couples, worker: Connection, table: str, make: Maker
 ) -> None:
     couple = await couples.create()
-    await make(couples, couple, None)
-    await make(couples, couple, 29)
+    active = await make(couples, couple, None)
+    recent = await make(couples, couple, 29)
     old = await make(couples, couple, 40)
 
     deleted = await worker.fetch(
-        f"delete from app.{table} where couple_id = $1 returning id",  # noqa: S608
-        couple.id,
+        f"delete from app.{table} where id = any($1::uuid[]) returning id",  # noqa: S608
+        [active, recent, old],
     )
 
     assert [uuid_at(row, "id") for row in deleted] == [old]
