@@ -417,3 +417,64 @@ async def test_the_prompt_never_hears_a_forgotten_message(
     assert heard[:3] == ["pregunta 1", "respuesta 2", "pregunta 3"]
     assert "respuesta 1" not in heard
     assert "pregunta 2" not in heard
+
+
+# What the person forgot (TWO-124): the summary never carries it, even when it is
+# forgotten while the summarizer is working.
+
+
+async def test_a_message_forgotten_while_the_summarizer_works_is_in_no_summary(
+    couples: Couples, worker: PostgresDatabase
+) -> None:
+    couple = await couples.create()
+    conversation, ids = await conversation_of(couples, couple, 7)
+
+    async def person_forgets() -> None:
+        await couples.admin.execute(
+            "update app.messages set forgotten_at = now() where id = $1", ids[0]
+        )
+
+    summarizer = FakeSessionSummarizer(
+        summary="Bruno contó cosas.", during_summarize=person_forgets
+    )
+
+    folded = await record_turn(
+        TurnRecorded(conversation), db=worker, summarizer=summarizer
+    )
+
+    # What was read is not what is there any more: nothing is stored.
+    assert folded is False
+    assert await summary_of(couples, conversation) == (None, None)
+
+    again = FakeSessionSummarizer(summary="Bruno contó otras cosas.")
+    assert await record_turn(TurnRecorded(conversation), db=worker, summarizer=again)
+
+    (request,) = again.requests
+    assert "pregunta 1" not in [line.text for line in request.lines]
+    assert (await summary_of(couples, conversation))[0] == "Bruno contó otras cosas."
+
+
+async def test_a_summary_forgotten_with_a_message_is_rebuilt_without_it(
+    couples: Couples, worker: PostgresDatabase
+) -> None:
+    couple = await couples.create()
+    conversation, ids = await conversation_of(couples, couple, 7)
+    await record_turn(
+        TurnRecorded(conversation),
+        db=worker,
+        summarizer=FakeSessionSummarizer(summary="Contó que odia el mar."),
+    )
+    assert (await summary_of(couples, conversation))[0] == "Contó que odia el mar."
+
+    # The person forgets what the first message said: the summary that may have it goes.
+    await couples.admin.execute(
+        "update app.messages set forgotten_at = now() where id = $1", ids[0]
+    )
+
+    assert await summary_of(couples, conversation) == (None, None)
+    rebuilt = FakeSessionSummarizer(summary="Contó otra cosa.")
+    assert await record_turn(TurnRecorded(conversation), db=worker, summarizer=rebuilt)
+    (request,) = rebuilt.requests
+    # It starts again from the messages, not from the summary that was dropped.
+    assert request.summary is None
+    assert "pregunta 1" not in [line.text for line in request.lines]

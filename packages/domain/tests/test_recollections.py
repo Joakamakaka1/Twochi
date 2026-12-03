@@ -3,16 +3,20 @@ share a memory: what the pet they care for keeps of what they told it, and what 
 partner shared with their own pet. Never the partner's private memories, whatever the
 query that fetched them returned."""
 
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 from twochi_domain.ids import MemoryId, PetId, UserId
 from twochi_domain.memory import (
+    FORGET_GRACE,
     KeptMemory,
     MemoryKind,
     Recollections,
     Visibility,
     may_change_visibility,
+    may_forget,
+    purge_cutoff,
     recollections_of,
 )
 
@@ -167,3 +171,57 @@ def test_a_memory_with_no_speaker_is_nobodys_to_change() -> None:
     )
 
     assert not may_change_visibility(orphan, BRUNO)
+
+
+def test_only_who_told_a_memory_may_forget_it() -> None:
+    private = memory("Privada.", speaker=BRUNO, pet=PET_OF_ALICE)
+    shared = memory(
+        "Compartida.", speaker=BRUNO, pet=PET_OF_ALICE, visibility=Visibility.COUPLE
+    )
+
+    assert may_forget(private, BRUNO)
+    assert may_forget(shared, BRUNO)
+    # Not the partner, who reads the shared one but did not tell it.
+    assert not may_forget(private, ALICE)
+    assert not may_forget(shared, ALICE)
+
+
+def test_a_retired_memory_is_not_forgotten_again() -> None:
+    retired = memory("Retirada.", speaker=BRUNO, pet=PET_OF_ALICE, retired=True)
+
+    assert not may_forget(retired, BRUNO)
+
+
+def test_a_memory_the_extraction_dropped_may_still_be_forgotten_by_who_told_it() -> (
+    None
+):
+    dropped = replace(
+        memory("Descartada.", speaker=BRUNO, pet=PET_OF_ALICE, retired=True),
+        dropped=True,
+    )
+
+    assert may_forget(dropped, BRUNO)
+    assert not may_forget(dropped, ALICE)
+    # Once what it came from is forgotten it is not dropped any more: it is forgotten.
+    assert not may_forget(replace(dropped, dropped=False, forgotten=True), BRUNO)
+
+
+def test_a_memory_with_no_speaker_is_nobodys_to_forget() -> None:
+    orphan = KeptMemory(
+        id=MemoryId(uuid4()),
+        pet_id=PET_OF_ALICE,
+        speaker=None,
+        visibility=Visibility.SPEAKER,
+        kind=MemoryKind.FACT,
+        content="Sin dueño.",
+        occurred_at=None,
+        created_at=NOW,
+        retired=False,
+    )
+
+    assert not may_forget(orphan, BRUNO)
+
+
+def test_what_was_forgotten_is_purged_after_thirty_days() -> None:
+    assert timedelta(days=30) == FORGET_GRACE
+    assert purge_cutoff(NOW) == NOW - timedelta(days=30)

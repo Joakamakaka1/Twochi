@@ -600,6 +600,10 @@ class SessionState:
 
     summary: str | None
     through_message_id: int | None
+    # The moment something of the conversation was last forgotten, as it was read: a
+    # fold stores only if it is still that, so a message forgotten meanwhile is in no
+    # summary.
+    last_forgotten_at: datetime | None
     messages: tuple[SessionMessage, ...]
 
 
@@ -620,10 +624,12 @@ class SessionRepository(Protocol):
         summary: str,
         through_message_id: int,
         after_message_id: int | None,
+        last_forgotten_at: datetime | None,
     ) -> bool:
         """Store the summary, now covering up to `through_message_id`, if it still
-        covered up to `after_message_id` (another worker may have folded meanwhile);
-        False, and nothing stored, if not."""
+        covered up to `after_message_id` (another worker may have folded meanwhile) and
+        nothing was forgotten of the conversation since `last_forgotten_at`; False, and
+        nothing stored, if not."""
         ...
 
 
@@ -653,6 +659,8 @@ class MemoryTalk:
     partner_name: str
     timezone: str
     last_message_at: datetime
+    # The moment something of it was last forgotten, as it was read.
+    last_forgotten_at: datetime | None
     extracted: bool
     messages: tuple[TalkMessage, ...]
 
@@ -673,13 +681,15 @@ class NewMemory:
 class MemoryWrite:
     """What the extraction of a conversation changes, all or nothing: the memories it
     writes (private to `speaker`), the ones it retires and the mark that the
-    conversation is done. `last_message_at` is the one it read the conversation at."""
+    conversation is done. `last_message_at` and `last_forgotten_at` are the ones it read
+    the conversation at."""
 
     conversation_id: ConversationId
     couple_id: CoupleId
     pet_id: PetId
     speaker: UserId
     last_message_at: datetime
+    last_forgotten_at: datetime | None
     memories: tuple[NewMemory, ...]
     deletions: tuple[MemoryId, ...]
     embedding_model: str
@@ -726,10 +736,16 @@ class MemoryRepository(Protocol):
         ...
 
     async def store(self, write: MemoryWrite) -> bool:
-        """Write everything in one go, if the conversation is still as it was read and
-        not marked; False, and nothing written, if not. A memory whose hash the pet
-        already has is not written twice, and a memory retired or replaced meanwhile is
-        left as it is."""
+        """Write everything in one go, if the conversation is still as it was read (no
+        new message, nothing forgotten) and not marked; False, and nothing written, if
+        not. A memory whose hash the pet already has is not written twice, and a memory
+        retired or replaced meanwhile is left as it is."""
+        ...
+
+    async def purge(self, *, forgotten_before: datetime) -> int:
+        """Delete for good the memories retired (`deleted_at`) before
+        `forgotten_before`, forgotten by a person or dropped by the extraction, and with
+        them the ones they replaced; how many it deleted directly."""
         ...
 
 
@@ -752,6 +768,14 @@ class RecollectionRepository(Protocol):
     ) -> KeptMemory | None:
         """Change who reads a memory that `speaker` told and that is still active, and
         return it as stored; None, and nothing changed, if there is no such memory."""
+        ...
+
+    async def forget(self, memory_id: MemoryId, speaker: UserId) -> bool:
+        """Forget a memory that `speaker` told and that is not forgotten yet: retire it,
+        take it back from the couple and mark the messages it came from, with the pet's
+        answers to them, as forgotten; retire every memory of theirs that cites one of
+        those messages, and drop the summary of their conversation. All or nothing;
+        False, and nothing changed, if there is no such memory."""
         ...
 
 

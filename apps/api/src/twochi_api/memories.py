@@ -11,7 +11,10 @@ from uuid import UUID
 from pydantic import BaseModel
 
 from twochi_application.actors import UserActor
-from twochi_application.recollections import ChangeMemoryVisibility
+from twochi_application.recollections import (
+    ChangeMemoryVisibility,
+    ForgetMemory,
+)
 from twochi_domain.ids import MemoryId
 from twochi_domain.memory import KeptMemory, Recollections, Visibility
 
@@ -67,3 +70,8 @@ def visibility_command(
     return ChangeMemoryVisibility(
         actor=actor, memory_id=MemoryId(memory_id), visibility=body.visibility
     )
+
+
+def forget_command(actor: UserActor, memory_id: UUID) -> ForgetMemory:
+    """Map the request to the use case's command."""
+    return ForgetMemory(actor=actor, memory_id=MemoryId(memory_id))

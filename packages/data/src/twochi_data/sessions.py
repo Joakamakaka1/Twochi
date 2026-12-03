@@ -3,6 +3,8 @@ returns application types. The worker's role (migration 20261201170200) reads
 conversations and the messages that were not forgotten, and writes only the summary.
 """
 
+from datetime import datetime
+
 from twochi_application.ports import (
     HistoryLine,
     MessageRole,
@@ -13,13 +15,14 @@ from twochi_data.sql import (
     Connection,
     int_at,
     optional_int_at,
+    optional_moment_at,
     optional_text_at,
     text_at,
 )
 from twochi_domain.ids import ConversationId
 
 _STATE = """
-select c.summary, c.summary_through_message_id
+select c.summary, c.summary_through_message_id, c.last_forgotten_at
 from app.conversations c
 where c.id = $1
 """
@@ -41,11 +44,15 @@ limit $3
 """
 
 # The summary moves only from where the caller read it: another worker's fold, which
-# came first, leaves nothing to change.
+# came first, leaves nothing to change. Neither does it if something of the conversation
+# was forgotten since: the messages read may include it, and the trigger of the
+# forgetting has dropped the summary the fold was building on.
 _FOLD = """
 update app.conversations
 set summary = $2, summary_through_message_id = $3
-where id = $1 and summary_through_message_id is not distinct from $4::bigint
+where id = $1
+  and summary_through_message_id is not distinct from $4::bigint
+  and last_forgotten_at is not distinct from $5::timestamptz
 """
 
 
@@ -70,6 +77,7 @@ class PostgresSessionRepository:
         return SessionState(
             summary=optional_text_at(found[0], "summary"),
             through_message_id=through,
+            last_forgotten_at=optional_moment_at(found[0], "last_forgotten_at"),
             messages=tuple(
                 SessionMessage(
                     id=int_at(row, "id"),
@@ -88,10 +96,16 @@ class PostgresSessionRepository:
         summary: str,
         through_message_id: int,
         after_message_id: int | None,
+        last_forgotten_at: datetime | None,
     ) -> bool:
         """Store the summary, now covering up to `through_message_id`, if it still
         covered up to `after_message_id`; False, and nothing stored, if not."""
         status = await self._connection.execute(
-            _FOLD, conversation_id, summary, through_message_id, after_message_id
+            _FOLD,
+            conversation_id,
+            summary,
+            through_message_id,
+            after_message_id,
+            last_forgotten_at,
         )
         return status != "UPDATE 0"
