@@ -83,8 +83,9 @@ def bedrock_runtime_client() -> BedrockRuntimeClient:
     open_client: Any = boto3.client  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType]
     config = Config(
         connect_timeout=2,
-        read_timeout=10,
-        retries={"max_attempts": 1},
+        read_timeout=8,
+        # One attempt in all: `max_attempts` would count the retries, not the attempts.
+        retries={"total_max_attempts": 1},
         ignore_configured_endpoint_urls=True,
     )
     client: BedrockRuntimeClient = open_client(
@@ -175,10 +176,16 @@ def _severities(check: object) -> dict[str, float]:
 
 
 def _findings(check: object) -> tuple[PiiFinding, ...]:
-    return tuple(
-        PiiFinding(_name(entry.get("type")), _score(entry.get("confidenceScore")))
-        for entry in _entries(check)
-    )
+    """One finding per kind of data, whatever the number of times it appears: what is
+    kept stays small however much the message repeats."""
+    highest: dict[str, float] = {}
+    counts: dict[str, int] = {}
+    for entry in _entries(check):
+        kind = _name(entry.get("type"))
+        confidence = _score(entry.get("confidenceScore"))
+        highest[kind] = max(confidence, highest.get(kind, 0.0))
+        counts[kind] = counts.get(kind, 0) + 1
+    return tuple(PiiFinding(kind, highest[kind], counts[kind]) for kind in highest)
 
 
 def _truncated(check: object) -> bool:

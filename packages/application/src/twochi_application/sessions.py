@@ -1,7 +1,8 @@
-"""What the worker does after each answered turn (`TurnRecorded`): it screens in shadow
-what the person said, and it keeps the conversation's rolling summary (GLOSSARY.md,
-«Resumen de sesión»): once more than twelve answered messages are left out of it, the
-six oldest are folded into it. Repeating the job screens and folds nothing twice."""
+"""The rolling summary of a conversation (GLOSSARY.md, «Resumen de sesión»), a job of
+the worker: after each answered turn, once more than twelve answered messages are left
+out of the summary, the six oldest are folded into it. Repeating the job folds nothing
+twice. The same job also screens what the person said (`twochi_application.screening`).
+"""
 
 import logging
 
@@ -10,18 +11,14 @@ from twochi_application.jobs import TurnRecorded
 from twochi_application.ports import (
     Database,
     InputScreen,
-    InputScreenError,
     SessionSummarizer,
     SessionSummarizerError,
     SummaryRequest,
 )
+from twochi_application.screening import screen_messages
 from twochi_domain.chat import UNSUMMARIZED_LIMIT, fold_size, usable_summary
 
 _log = logging.getLogger(__name__)
-
-# The messages of the person that one job screens, the newest first: the turn that
-# just ended always among them, and a job never costs more than this many calls.
-SCREENED_PER_JOB = 5
 
 
 async def record_turn(
@@ -45,7 +42,7 @@ async def record_turn(
     """
     actor = SystemActor("record_turn")
     if screen is not None:
-        await _screen_messages(job, db=db, screen=screen)
+        await screen_messages(job.conversation_id, actor=actor, db=db, screen=screen)
     async with db.transaction(actor) as tx:
         # One past the limit tells whether more than that wait.
         state = await tx.sessions.unsummarized(
@@ -77,26 +74,3 @@ async def record_turn(
             after_message_id=state.through_message_id,
             last_forgotten_at=state.last_forgotten_at,
         )
-
-
-async def _screen_messages(
-    job: TurnRecorded, *, db: Database, screen: InputScreen
-) -> None:
-    """Keep the scores of the messages of the person that hold none. It only measures:
-    a failure is noted with the id of the message and the name of the error, never
-    what was said."""
-    actor = SystemActor("record_turn")
-    async with db.transaction(actor) as tx:
-        messages = await tx.screenings.unscreened(
-            job.conversation_id, limit=SCREENED_PER_JOB
-        )
-    for message in messages:
-        try:
-            scores = await screen.screen(message.text)
-        except InputScreenError as error:
-            _log.warning(
-                "input screening failed: message=%d error=%s", message.id, error
-            )
-            continue
-        async with db.transaction(actor) as tx:
-            await tx.screenings.store(message.id, scores)

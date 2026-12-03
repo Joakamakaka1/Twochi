@@ -153,6 +153,10 @@ El resumen rodante de una conversación, que sustituye en el prompt a los mensaj
 **Frase fija** (`fallback`):
 Lo que dice la mascota cuando el turno no sale (el modelo falla, tarda o rechaza, o se alcanza un tope): una frase escrita de antemano, una por caso, que no cambia nada del juego.
 
+**Cribado en sombra** (`screening`, puerto `InputScreen`):
+La medición que hace el worker de lo que dijo una persona, con Guardrails de Bedrock en Estocolmo: una puntuación por categoría de ataque de prompt y de contenido, y los tipos de datos personales que encontró. Se guarda en el mensaje, solo con nombres y números, y nunca bloquea ni cambia el turno ([ADR 0033](docs/adr/0033-the-shadow-screening-of-messages-by-the-worker.md)).
+_Evitar_: filtro, moderación
+
 **«Eso no lo diría»** (`feedback`, `not_me`):
 La marca que pone una persona en una respuesta de la mascota que no suena a su persona, con una nota opcional. Su contraria es «me encanta» (`love_it`). Cada una queda como un caso para las evals y solo la ve quien la marcó.
 

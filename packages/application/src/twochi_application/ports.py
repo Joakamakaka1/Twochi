@@ -834,11 +834,13 @@ class SessionSummarizer(Protocol):
 
 @dataclass(frozen=True, slots=True)
 class PiiFinding:
-    """A kind of personal data the screening found in a message and how sure it is,
-    from 0 to 1. Not where in the text, and never the text itself."""
+    """A kind of personal data the screening found in a message: the highest confidence
+    of any of its findings, from 0 to 1, and how many there were. Not where in the text,
+    and never the text itself."""
 
     type: str
     confidence: float
+    count: int = 1
 
 
 @dataclass(frozen=True, slots=True)
@@ -887,9 +889,9 @@ class ScreeningRepository(Protocol):
         forgotten and hold no screening yet, newest first."""
         ...
 
-    async def store(self, message_id: int, scores: ScreeningScores) -> bool:
-        """Keep the scores in the message if it still has none; False, and nothing
-        stored, if it has (another job came first)."""
+    async def store(self, message_id: int, scores: ScreeningScores) -> None:
+        """Keep the scores in the message if it still has none; nothing changes if it
+        has (another job came first)."""
         ...
 
 

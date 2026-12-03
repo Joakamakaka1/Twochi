@@ -47,13 +47,12 @@ class PostgresScreeningRepository:
             for row in rows
         )
 
-    async def store(self, message_id: int, scores: ScreeningScores) -> bool:
-        """Keep the scores in the message if it still has none; False, and nothing
-        stored, if it has."""
-        status = await self._connection.execute(
+    async def store(self, message_id: int, scores: ScreeningScores) -> None:
+        """Keep the scores in the message if it still has none; nothing changes if it
+        has."""
+        await self._connection.execute(
             _STORE, message_id, json.dumps(_scores_json(scores))
         )
-        return status != "UPDATE 0"
 
 
 def _scores_json(scores: ScreeningScores) -> dict[str, object]:
@@ -62,7 +61,11 @@ def _scores_json(scores: ScreeningScores) -> dict[str, object]:
         "prompt_attack": dict(scores.prompt_attack),
         "content": dict(scores.content),
         "pii": [
-            {"type": finding.type, "confidence": finding.confidence}
+            {
+                "type": finding.type,
+                "confidence": finding.confidence,
+                "count": finding.count,
+            }
             for finding in scores.pii
         ],
         "pii_truncated": scores.pii_truncated,
