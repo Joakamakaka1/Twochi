@@ -5,7 +5,7 @@ from collections.abc import Mapping
 from uuid import UUID
 
 import pytest
-from conftest import ADMIN_URL, API_URL, Couples, TestCouple
+from conftest import ADMIN_URL, API_URL, WORKER_URL, Couples, TestCouple
 
 from twochi_data.sql import Connection, bool_at, connect, int_at, text_at, uuid_at
 from twochi_domain.ids import UserId
@@ -26,6 +26,7 @@ TABLES = [
     "messages",
     "feedback",
     "memories",
+    "memory_retrievals",
 ]
 
 # Local Supabase's superuser (fixed local credentials, never a deployed database).
@@ -88,8 +89,18 @@ async def add_event(couples: Couples, couple: TestCouple) -> None:
     # A style sample is read by its author alone: Bruno's own, on his pet.
     await add_sample(couples, couple, by_alice=False)
     # A memory is read by who told it: Bruno's, on the pet he cares for.
-    await add_memory(
+    memory = await add_memory(
         couples, couple, speaker=couple.bruno, content="Bruno tiene un perro."
+    )
+    # What the pet was given in a turn is read by who sent the message: Bruno.
+    await couples.admin.execute(
+        "insert into app.memory_retrievals "
+        "(couple_id, message_id, memory_id, user_id, rank, score, similarity) "
+        "select $1, id, $2, $3, 1, 0.8, 0.7 from app.messages "
+        "where couple_id = $1 and role = 'pet'",
+        couple.id,
+        memory,
+        couple.bruno,
     )
 
 
@@ -100,10 +111,13 @@ async def add_memory(
     speaker: UUID,
     content: str,
     visibility: str = "speaker",
+    pet_id: UUID | None = None,
 ) -> UUID:
     """A memory on the pet the speaker cares for (Alice's pet is Bruno's to care for and
-    the other way round), with a vector of equal parts."""
-    pet = couple.pet_of_alice.id if speaker == couple.bruno else couple.pet_of_bruno.id
+    the other way round), or on `pet_id`, with a vector of equal parts."""
+    pet = pet_id or (
+        couple.pet_of_alice.id if speaker == couple.bruno else couple.pet_of_bruno.id
+    )
     rows = await couples.admin.fetch(
         "insert into app.memories (couple_id, pet_id, speaker_user_id, visibility, "
         "kind, content, content_hash, importance, embedding, embedding_model, "
@@ -454,6 +468,9 @@ GRANTS = {
     # reads it (`visibility`, TWO-76) and that it is forgotten (`deleted_at`, TWO-124):
     # the worker writes the memory itself (TWO-72).
     "memories": {"SELECT", "UPDATE"},
+    # What the pet was given in a turn: the person's token inserts it, in their own
+    # name, and never changes or deletes it (TWO-75).
+    "memory_retrievals": {"SELECT", "INSERT"},
 }
 
 PRIVILEGES = ["SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE"]
@@ -2299,3 +2316,338 @@ async def test_a_message_forgotten_by_any_means_marks_its_conversation(
     )[0]
     assert row["summary"] is None
     assert bool_at(row, "marked")
+
+
+# What the pet was given in a turn (TWO-75). A record is private to who sent the message
+# it belongs to: it is inserted by them, in their own name, for a pet's answer in their
+# own normal conversation and for a memory they may read, active and of that pet. Nobody
+# changes or deletes it, and its insert is what marks a memory as accessed.
+
+RECORD = """
+with added as (
+  insert into app.memory_retrievals
+    (couple_id, message_id, memory_id, user_id, rank, score, similarity)
+  values ($1, $2, $3, $4, $5, 0.8, 0.7)
+  returning 1
+)
+select count(*) as value from added
+"""
+
+
+async def recall_scene(couples: Couples, couple: TestCouple) -> tuple[int, int, UUID]:
+    """Bruno's conversation with Alice's pet, with a memory of his on that pet: the ids
+    of his message, of the pet's answer and of the memory."""
+    message, answer = await add_unmarked_chat(couples, couple)
+    memory = await add_memory(couples, couple, speaker=couple.bruno, content="Perro.")
+    return message, answer, memory
+
+
+async def record_as_bruno(
+    couple: TestCouple, answer: int, memory: UUID, rank: int = 1
+) -> object:
+    return await as_authenticated(
+        couple.actor(couple.bruno).claims,
+        RECORD,
+        couple.id,
+        answer,
+        memory,
+        couple.bruno,
+        rank,
+    )
+
+
+async def test_only_who_sent_the_message_reads_what_the_pet_was_given(
+    couples: Couples,
+) -> None:
+    couple = await couples.create()
+    _, answer, memory = await recall_scene(couples, couple)
+    await record_as_bruno(couple, answer, memory)
+    # Even when the memory is shared with the couple, what the pet was given is not.
+    await couples.admin.execute(
+        "update app.memories set visibility = 'couple' where id = $1", memory
+    )
+    query = "select count(*) as value from app.memory_retrievals"
+
+    for url in (ADMIN_URL, API_URL):
+        assert (
+            await as_authenticated(couple.actor(couple.alice).claims, query, url=url)
+            == 0
+        )
+        assert (
+            await as_authenticated(couple.actor(couple.bruno).claims, query, url=url)
+            == 1
+        )
+
+
+async def test_a_person_records_a_memory_for_the_pets_answer_to_them(
+    couples: Couples,
+) -> None:
+    couple = await couples.create()
+    _, answer, memory = await recall_scene(couples, couple)
+
+    assert await record_as_bruno(couple, answer, memory) == 1
+
+
+async def test_a_person_records_a_memory_the_other_one_shared_with_the_couple(
+    couples: Couples,
+) -> None:
+    couple = await couples.create()
+    _, answer, _ = await recall_scene(couples, couple)
+    shared = await add_memory(
+        couples,
+        couple,
+        speaker=couple.alice,
+        content="Plan.",
+        visibility="couple",
+        pet_id=couple.pet_of_alice.id,
+    )
+
+    assert await record_as_bruno(couple, answer, shared) == 1
+
+
+async def test_nobody_records_for_an_answer_that_is_not_theirs(
+    couples: Couples,
+) -> None:
+    ours = await couples.create()
+    theirs = await couples.create()
+    _, answer, memory = await recall_scene(couples, ours)
+    alice = ours.actor(ours.alice).claims
+    stranger = theirs.actor(theirs.bruno).claims
+
+    # The other person of the couple and another couple's, in their own name and in
+    # Bruno's, whose answer it is.
+    for claims, couple, user in (
+        (alice, ours, ours.alice),
+        (alice, ours, ours.bruno),
+        (stranger, theirs, theirs.bruno),
+        (stranger, ours, ours.bruno),
+    ):
+        with pytest.raises(Exception, match="row-level security"):
+            await as_authenticated(claims, RECORD, couple.id, answer, memory, user, 1)
+
+
+async def test_nobody_records_in_the_name_of_the_other_person(
+    couples: Couples,
+) -> None:
+    couple = await couples.create()
+    _, answer, memory = await recall_scene(couples, couple)
+
+    with pytest.raises(Exception, match="row-level security"):
+        await as_authenticated(
+            couple.actor(couple.bruno).claims,
+            RECORD,
+            couple.id,
+            answer,
+            memory,
+            couple.alice,
+            1,
+        )
+
+
+async def test_only_a_pets_answer_has_records(couples: Couples) -> None:
+    couple = await couples.create()
+    own_message, _, memory = await recall_scene(couples, couple)
+
+    with pytest.raises(Exception, match="row-level security"):
+        await record_as_bruno(couple, own_message, memory)
+
+
+async def test_a_mirror_answer_never_has_records(couples: Couples) -> None:
+    couple = await couples.create()
+    answer = await add_mirror_answer(couples, couple)
+    memory = await add_memory(
+        couples,
+        couple,
+        speaker=couple.bruno,
+        content="Compartida.",
+        visibility="couple",
+        pet_id=couple.pet_of_alice.id,
+    )
+
+    with pytest.raises(Exception, match="row-level security"):
+        await as_authenticated(
+            couple.actor(couple.alice).claims,
+            RECORD,
+            couple.id,
+            answer,
+            memory,
+            couple.alice,
+            1,
+        )
+
+
+async def test_nobody_records_a_memory_they_may_not_read(couples: Couples) -> None:
+    couple = await couples.create()
+    _, answer, _ = await recall_scene(couples, couple)
+    private = await add_memory(
+        couples,
+        couple,
+        speaker=couple.alice,
+        content="Privada de Alice.",
+        pet_id=couple.pet_of_alice.id,
+    )
+
+    with pytest.raises(Exception, match="row-level security"):
+        await record_as_bruno(couple, answer, private)
+
+
+async def test_nobody_records_a_memory_of_another_pet(couples: Couples) -> None:
+    couple = await couples.create()
+    _, answer, _ = await recall_scene(couples, couple)
+    elsewhere = await add_memory(
+        couples,
+        couple,
+        speaker=couple.bruno,
+        content="De la otra mascota.",
+        pet_id=couple.pet_of_bruno.id,
+    )
+
+    with pytest.raises(Exception, match="row-level security"):
+        await record_as_bruno(couple, answer, elsewhere)
+
+
+@pytest.mark.parametrize(
+    "retire",
+    [
+        "update app.memories set deleted_at = now() where id = $1",
+        "update app.memories set superseded_by = (select id from app.memories "
+        "where id <> $1 limit 1) where id = $1",
+    ],
+)
+async def test_nobody_records_a_retired_memory(couples: Couples, retire: str) -> None:
+    couple = await couples.create()
+    _, answer, memory = await recall_scene(couples, couple)
+    await add_memory(couples, couple, speaker=couple.bruno, content="Nueva.")
+    await couples.admin.execute(retire, memory)
+
+    with pytest.raises(Exception, match="row-level security"):
+        await record_as_bruno(couple, answer, memory)
+
+
+async def test_a_token_without_the_second_factor_records_nothing(
+    couples: Couples,
+) -> None:
+    couple = await couples.create()
+    _, answer, memory = await recall_scene(couples, couple)
+
+    with pytest.raises(Exception, match="row-level security"):
+        await as_authenticated(
+            couple.actor(couple.bruno, aal="aal1").claims,
+            RECORD,
+            couple.id,
+            answer,
+            memory,
+            couple.bruno,
+            1,
+        )
+
+
+@pytest.mark.parametrize("rank", [0, 9, -1])
+async def test_a_record_ranks_between_one_and_eight(
+    couples: Couples, rank: int
+) -> None:
+    couple = await couples.create()
+    _, answer, memory = await recall_scene(couples, couple)
+
+    with pytest.raises(Exception, match="memory_retrievals_rank_check"):
+        await record_as_bruno(couple, answer, memory, rank)
+
+
+async def test_an_answer_records_a_memory_once_and_a_rank_once(
+    couples: Couples,
+) -> None:
+    couple = await couples.create()
+    _, answer, memory = await recall_scene(couples, couple)
+    other = await add_memory(couples, couple, speaker=couple.bruno, content="Gato.")
+    await record_as_bruno(couple, answer, memory, 1)
+
+    with pytest.raises(Exception, match="memory_retrievals_pkey"):
+        await record_as_bruno(couple, answer, memory, 2)
+    with pytest.raises(Exception, match="memory_retrievals_message_id_rank_key"):
+        await record_as_bruno(couple, answer, other, 1)
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        "update app.memory_retrievals set rank = 2",
+        "update app.memory_retrievals set score = 0",
+        "update app.memory_retrievals set memory_id = memory_id",
+        "delete from app.memory_retrievals",
+        "truncate app.memory_retrievals",
+    ],
+)
+async def test_nobody_changes_or_deletes_a_record(
+    couples: Couples, statement: str
+) -> None:
+    couple = await couples.create()
+    await add_event(couples, couple)
+
+    connection = await connect(ADMIN_URL)
+    try:
+        async with connection.transaction():
+            await connection.execute("set local role authenticated")
+            await connection.execute(
+                "select set_config('request.jwt.claims', $1, true)",
+                json.dumps(dict(couple.actor(couple.bruno).claims)),
+            )
+            with pytest.raises(Exception, match="permission denied"):
+                await connection.execute(statement)
+    finally:
+        await connection.close()
+
+
+async def test_a_record_marks_the_memory_as_accessed_though_no_token_writes_it(
+    couples: Couples,
+) -> None:
+    couple = await couples.create()
+    _, answer, memory = await recall_scene(couples, couple)
+    shared = await add_memory(
+        couples,
+        couple,
+        speaker=couple.alice,
+        content="Plan.",
+        visibility="couple",
+        pet_id=couple.pet_of_alice.id,
+    )
+    for rank, recalled in enumerate((memory, shared), start=1):
+        await record_as_bruno(couple, answer, recalled, rank)
+
+    rows = await couples.admin.fetch(
+        "select id, access_count, last_accessed_at is not null as accessed "
+        "from app.memories where id = any($1::uuid[])",
+        [memory, shared],
+    )
+
+    accessed = {
+        uuid_at(row, "id"): (int_at(row, "access_count"), bool_at(row, "accessed"))
+        for row in rows
+    }
+    assert accessed == {memory: (1, True), shared: (1, True)}
+
+
+async def test_a_memory_purged_takes_its_records_with_it(couples: Couples) -> None:
+    couple = await couples.create()
+    await add_event(couples, couple)
+    await couples.admin.execute(
+        "update app.memories set deleted_at = now() - interval '31 days' "
+        "where couple_id = $1",
+        couple.id,
+    )
+
+    connection = await connect(WORKER_URL)
+    try:
+        deleted = await connection.fetch(
+            "delete from app.memories where couple_id = $1 and deleted_at is not null "
+            "returning id",
+            couple.id,
+        )
+    finally:
+        await connection.close()
+
+    assert len(deleted) == 1
+    left = await couples.admin.fetch(
+        "select count(*) as n from app.memory_retrievals where couple_id = $1",
+        couple.id,
+    )
+    assert int_at(left[0], "n") == 0
