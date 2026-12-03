@@ -728,7 +728,7 @@ async def test_it_does_not_delete_what_was_retired_less_than_29_days_ago(
     assert len(left) == 1
 
 
-@pytest.mark.parametrize("days", [30, 31, 90])
+@pytest.mark.parametrize("days", [29, 30, 31, 90])
 async def test_it_deletes_what_was_retired_long_enough_ago(
     couples: Couples, worker: Connection, days: int
 ) -> None:
