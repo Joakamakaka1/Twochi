@@ -1,0 +1,23 @@
+/* What the last change saved, over the screen under the name on top. It floats: it has no
+   room of its own, so nothing under it moves when it comes or goes, and it lets taps through.
+   Empty it is nothing, but it is never display: none, or what is put in it would not be
+   announced. */
+.notice {
+  position: fixed;
+  top: calc(var(--tap-size) + env(safe-area-inset-top) + var(--space-2));
+  inset-inline: 0;
+  z-index: 2;
+  width: fit-content;
+  max-width: calc(min(100%, var(--column-width)) - 2 * var(--space-4));
+  margin: 0 auto;
+  border-radius: var(--radius-md);
+  background: var(--color-highlight);
+  font-weight: var(--weight-strong);
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}
+
+.notice:not(:empty) {
+  padding: var(--space-2) var(--space-4);
+  box-shadow: var(--shadow-card);
+}

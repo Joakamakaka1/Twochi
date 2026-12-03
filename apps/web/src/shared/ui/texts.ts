@@ -3,6 +3,11 @@
 
 const FAILURE = "Algo ha fallado. Inténtalo de nuevo.";
 
+// The pet a person cares for, by its name; its description until Recuerdos knows the name.
+const CARED_PET = "la mascota que cuidas";
+const caredPet = (petName: string | null) => petName ?? CARED_PET;
+const caredPetFirst = (petName: string | null) => petName ?? "La mascota que cuidas";
+
 export const texts = {
   appName: "Twochi",
   loading: "Cargando…",
@@ -27,24 +32,30 @@ export const texts = {
     // What is announced once a rating is saved; the face comes in lower case.
     saved: (item: string, face: string) => `Guardado: ${item}, ${face.toLocaleLowerCase("es")}`,
   },
+  // Every confirmation (borrar un rasgo, olvidar un recuerdo, cerrar sesión) asks the same way: the
+  // question, the safe answer first with this one word, then «Sí, …».
+  confirm: { keep: "Mejor no" },
   // The bar at the bottom: the screens of the app, also the name of each in the tab's title.
   nav: {
     label: "Pantallas",
     screens: { home: "Casa", persona: "Ficha", memories: "Recuerdos" },
   },
   // Recuerdos (GLOSSARY.md, «Recuerdos»): what the pet keeps of what its caretaker told it,
-  // and what the partner shared with their own pet.
+  // and what the partner shared with their own pet. Two pets are in it and they are told apart
+  // by words: the one the person cares for, by its name (`petName`, null while it is not known),
+  // and «tu mascota», the one that is the person's own caricature, cared for by their partner.
   memories: {
     title: "Recuerdos",
-    intro:
-      "Lo que la mascota que cuidas guarda de lo que le has contado. Es privado: solo lo ves tú hasta que decidas compartirlo, y puedes pedirle que lo olvide.",
+    intro: (petName: string | null) =>
+      `${caredPetFirst(petName)} guarda lo que le has contado. Es privado: solo lo ves tú hasta que decidas compartirlo, y puedes pedirle que lo olvide.`,
     mine: {
-      title: "Lo que recuerda de ti",
-      empty: "Todavía no recuerda nada de lo que le has contado. Cuando charles con la mascota que cuidas, lo importante irá apareciendo aquí.",
+      title: (petName: string | null) => `Lo que le has contado a ${caredPet(petName)}`,
+      empty: (petName: string | null) =>
+        `${caredPetFirst(petName)} todavía no recuerda nada de lo que le has contado. Cuando charles con ${caredPet(petName)}, lo importante irá apareciendo aquí.`,
     },
     shared: {
-      title: "Lo que tu pareja comparte con tu mascota",
-      intro: "Lo que tu pareja ha querido que sepa tu mascota. Aquí solo se lee.",
+      title: "Lo que tu pareja ha compartido con tu mascota",
+      intro: "Lo que tu pareja ha querido que sepa tu mascota, la que es tu caricatura. Aquí solo se lee.",
       empty: "Tu pareja aún no ha compartido nada con tu mascota.",
     },
     states: { private: "Solo tú", shared: "Compartido con tu pareja" },
@@ -52,21 +63,23 @@ export const texts = {
     unshare: "Dejar de compartir",
     shareNamed: (content: string) => `Compartir «${content}» con tu pareja`,
     unshareNamed: (content: string) => `Dejar de compartir «${content}»`,
-    // Forgetting asks first, in the memory's own place; «Conservar» is the safe way out.
+    // Forgetting asks first, in the memory's own place, as every confirmation does.
     forget: "Olvida esto",
     forgetNamed: (content: string) => `Olvidar «${content}»`,
     forgetQuestion: (content: string) => `¿Olvidar «${content}»?`,
-    forgetHint:
-      "Tu mascota dejará de recordarlo, y también lo que salió de esa misma conversación. Si lo compartiste, tu pareja tampoco lo verá. Seguirá en tu historial del chat.",
+    // Forgetting an episode forgets the facts of its conversation, and forgetting a fact takes the
+    // episode of its conversation with it, so one text tells it for both kinds: the API does not say
+    // the kind of a memory.
+    forgetHint: (petName: string | null) =>
+      `${caredPetFirst(petName)} dejará de recordarlo y también olvidará lo demás que salió de esa conversación. Si lo compartiste, tu pareja tampoco lo verá. Seguirá en tu historial del chat.`,
     confirmForget: "Sí, olvidar",
-    keep: "Conservar",
     // Said in the status region once the API has stored the change.
     notices: {
       shared: "Compartido con tu pareja.",
       unshared: "Ahora solo lo ves tú.",
-      forgotten: "Tu mascota ya no lo recuerda.",
+      forgotten: (petName: string | null) => `${caredPetFirst(petName)} ya no lo recuerda.`,
     },
-    gone: "Esa memoria ya no está disponible para cambiarla. La lista se ha actualizado.",
+    gone: "Ese recuerdo ya no está disponible para cambiarlo. La lista se ha actualizado.",
   },
   // The Ficha (GLOSSARY.md, «Ficha», «Rasgo» and «Perspectiva»).
   persona: {
@@ -107,19 +120,19 @@ export const texts = {
     delete: "Borrar",
     editing: (content: string) => `Editar «${content}»`,
     deleting: (content: string) => `Borrar «${content}»`,
-    // Deleting asks first, in the item's own place; «Conservar» is the safe way out.
+    // Deleting asks first, in the item's own place, as every confirmation does.
     deleteQuestion: (content: string) => `¿Borrar «${content}»?`,
     confirmDelete: "Sí, borrar",
-    keep: "Conservar",
-    // What is announced once a write is saved (role="status").
+    // What is announced once a write is saved (role="status"). The text goes after a colon and
+    // without quotation marks of its own: it may carry guillemets, and they would nest.
     saved: {
-      traitAdded: (content: string) => `Rasgo añadido: «${content}»`,
-      traitEdited: (content: string) => `Rasgo guardado: «${content}»`,
-      traitDeleted: (content: string) => `Rasgo borrado: «${content}»`,
-      traitOn: (content: string) => `Tu mascota usará «${content}»`,
-      traitOff: (content: string) => `Tu mascota ya no usará «${content}»`,
-      sampleAdded: (content: string) => `Muestra añadida: «${content}»`,
-      sampleDeleted: (content: string) => `Muestra borrada: «${content}»`,
+      traitAdded: (content: string) => `Rasgo añadido: ${content}`,
+      traitEdited: (content: string) => `Rasgo guardado: ${content}`,
+      traitDeleted: (content: string) => `Rasgo borrado: ${content}`,
+      traitOn: (content: string) => `Tu mascota usará: ${content}`,
+      traitOff: (content: string) => `Tu mascota ya no usará: ${content}`,
+      sampleAdded: (content: string) => `Muestra añadida: ${content}`,
+      sampleDeleted: (content: string) => `Muestra borrada: ${content}`,
     },
     switchLabel: (content: string) => `Usar «${content}»`,
     active: "Activo",
@@ -237,7 +250,7 @@ export const texts = {
   },
   auth: {
     // Under the name, on the sign-in screen: what Twochi is, for whoever has not heard of it.
-    tagline: "Una mascota virtual para dos: cada uno cuida de la que es la caricatura de su pareja.",
+    tagline: "Una mascota virtual para dos: cada persona cuida de la mascota que es la caricatura de su pareja.",
     signInWithGoogle: "Entrar con Google",
     sessionExpired: "Tu sesión ha caducado, vuelve a entrar",
     enrollTitle: "Protege tu cuenta",
@@ -262,7 +275,6 @@ export const texts = {
     signOutAsk: "¿Cerrar sesión?",
     signOutWarning: "Para volver a entrar necesitarás el código de tu aplicación de autenticación.",
     signOutConfirm: "Sí, cerrar sesión",
-    signOutCancel: "Cancelar",
   },
   care: {
     caringFor: (petName: string) => `Cuidas a ${petName}`,
@@ -299,8 +311,9 @@ export const texts = {
     raisedNeeds: (list: string) => `Sube: ${list}`,
     // Over a need under 30: the pet asks for it. No article, so it reads the same for «Hambre» and «Cariño».
     asksFor: "pide",
-    // Read out with the need the pet asks for most, the one Casa highlights.
-    asksForMost: "la que más pide",
+    // Read out after the need's name when several ask and this is the one Casa highlights:
+    // «Hambre es lo que más pide», «Cariño es lo que más pide». No article that has a gender.
+    asksForMost: "es lo que más pide",
     roomsTitle: "Habitaciones",
     rooms: { kitchen: "Cocina", bathroom: "Baño", bedroom: "Dormitorio", living_room: "Salón" },
     actions: {
