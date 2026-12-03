@@ -1,7 +1,7 @@
 // Features (auth, care, chat, couple, shop) are exported from here.
 export { AuthGate, createSupabaseAuth, SignOutButton } from "./auth";
 export type { AuthPort, SupabaseAuthConfig } from "./auth";
-export { careActionMutation, HomeScreen } from "./care";
+export { careActionMutation, HomeScreen, usePetName } from "./care";
 export type { ChatSlot } from "./care";
 export { ChatSheet } from "./chat";
 export { MemoriesScreen } from "./memories";

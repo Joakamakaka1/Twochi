@@ -88,22 +88,30 @@
   color: var(--color-alert);
 }
 
+/* Every ring that asks has its «pide» tag, outlined: with four asking at once (a sick pet) they
+   are all the same, quiet. The one Casa highlights has it filled, below, so the eye finds it. */
 .asks {
   position: absolute;
   top: calc(-1 * var(--space-3));
   /* No wider than its ring, so two neighbours asking never cover each other. */
   max-width: 100%;
   padding-inline: var(--space-1);
+  border: var(--border-width) solid var(--color-alert);
   border-radius: var(--radius-pill);
-  background: var(--color-alert);
-  color: var(--color-surface);
+  background: var(--color-surface);
+  color: var(--color-alert);
   font-size: var(--text-xs);
   line-height: var(--leading-body);
   white-space: nowrap;
 }
 
-/* The one the pet asks for most: bigger, with a single nudge when it becomes the one.
+/* The one the pet asks for most: bigger, its tag filled, with a single nudge when it becomes the one.
    Nothing moves on its own after that. */
+.need[data-urgent] .asks {
+  background: var(--color-alert);
+  color: var(--color-surface);
+}
+
 .need[data-urgent] .ring {
   transform: scale(1.12);
   animation: nudge calc(var(--motion-quick) * 5) var(--motion-ease);

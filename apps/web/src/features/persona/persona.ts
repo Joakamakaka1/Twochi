@@ -424,7 +424,29 @@ export type SavedKind =
   | "sampleAdded"
   | "sampleDeleted";
 
-/** What the Ficha announces once a write is saved, with the text it was about. */
+// A text longer than this is cut in the notice: it floats over the screen, and the whole of
+// what was saved is in the list.
+const NOTICE_TEXT_MAX = 60;
+
+/**
+ * What the Ficha announces once a write is saved, with the text it was about. The text goes
+ * without quotation marks of its own (it may have its guillemets, and they would nest), and
+ * a long one is cut with an ellipsis.
+ */
 export function savedNotice(kind: SavedKind, content: string): string {
-  return texts.persona.saved[kind](content);
+  const characters = Array.from(content);
+  const shown =
+    characters.length > NOTICE_TEXT_MAX ? `${characters.slice(0, NOTICE_TEXT_MAX).join("").trimEnd()}…` : content;
+  return texts.persona.saved[kind](shown);
+}
+
+/**
+ * Where the focus goes when a trait's editor opens or closes: to its field once «Editar» opens
+ * it, back to «Editar» when «Guardar» or «Cancelar» close it, and nowhere while it stays as it
+ * is (a trait drawn for the first time takes nothing from where the person is).
+ */
+export function editorFocus(wasEditing: boolean, isEditing: boolean): "field" | "edit" | null {
+  if (!wasEditing && isEditing) return "field";
+  if (wasEditing && !isEditing) return "edit";
+  return null;
 }

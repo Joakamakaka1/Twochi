@@ -199,31 +199,3 @@
   margin: 0;
   padding-left: var(--space-5);
 }
-
-/* What the last write saved: it follows the scroll, under the header, so it is seen where
-   the person is, and has no room of its own while it says nothing. */
-.status {
-  position: sticky;
-  top: calc(var(--space-7) + var(--space-2));
-  margin: 0;
-  border-radius: var(--radius-md);
-  background: var(--color-highlight);
-  font-weight: var(--weight-strong);
-}
-
-.status:not(:empty) {
-  box-shadow: var(--shadow-card);
-  padding: var(--space-3) var(--space-4);
-}
-
-/* «¿Borrar…?» in the place of «Borrar»: the question, then the two ways out. */
-.confirm {
-  display: flex;
-  flex-basis: 100%;
-  flex-direction: column;
-  gap: var(--space-2);
-}
-
-.question {
-  font-weight: var(--weight-strong);
-}

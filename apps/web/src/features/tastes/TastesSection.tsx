@@ -39,10 +39,6 @@ export function TastesSection() {
           </p>
         )}
         {rating.failure !== null && <p role="alert">{rating.failure}</p>}
-        {/* Always in the page, so what it says once a rating is saved is announced. */}
-        <p role="status" className={styles.status}>
-          {rating.saved}
-        </p>
 
         {tasteSections(tastes.data.tastes).map((section) => (
           <section key={section.kind} aria-labelledby={`tastes-${section.kind}`} className={styles.section}>

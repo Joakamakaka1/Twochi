@@ -1,10 +1,11 @@
 import { Fragment, useEffect, useId, useRef, useState } from "react";
 import type { KeyboardEvent, ReactNode, SyntheticEvent } from "react";
 
-import { errorKind, texts } from "../../shared";
+import { ConfirmAction, errorKind, texts } from "../../shared";
 import type { PersonaTrait, TraitCategory } from "../../shared";
 import {
   draftProblem,
+  editorFocus,
   missingForVoice,
   panelBlocks,
   personaNotice,
@@ -125,10 +126,6 @@ export function PersonaScreen({
       <h1>{texts.persona.title}</h1>
       {notice !== null && <p className={styles.notice}>{notice}</p>}
       {writes.failure !== null && <p role="alert">{writes.failure}</p>}
-      {/* Always in the page, so what it says once a write is saved is announced. */}
-      <p role="status" className={styles.status}>
-        {writes.notice}
-      </p>
 
       <div role="tablist" aria-label={texts.persona.title} className={styles.tabs} onKeyDown={keyOnTabs}>
         {TABS.map((each) => (
@@ -380,6 +377,18 @@ function EditableTrait({
   const [saving, setSaving] = useState(false);
   const inputId = useId();
   const problemId = useId();
+  const field = useRef<HTMLInputElement>(null);
+  const editButton = useRef<HTMLButtonElement>(null);
+  // «Editar» takes the focus to the field, and «Guardar» or «Cancelar» give it back to «Editar»:
+  // the button that had it is gone each time, and the focus would fall to the page.
+  const editing = draft !== null;
+  const wasEditing = useRef(editing);
+  useEffect(() => {
+    const target = editorFocus(wasEditing.current, editing);
+    wasEditing.current = editing;
+    if (target === "field") field.current?.focus();
+    if (target === "edit") editButton.current?.focus();
+  }, [editing]);
 
   if (draft !== null) {
     return (
@@ -388,6 +397,7 @@ function EditableTrait({
         noValidate
         onSubmit={(event) => {
           event.preventDefault();
+          if (saving) return;
           const found = draftProblem(draft, maxLength);
           setProblem(found);
           if (found !== null) return;
@@ -408,6 +418,7 @@ function EditableTrait({
           {texts.persona.editing(trait.content)}
         </label>
         <input
+          ref={field}
           id={inputId}
           value={draft}
           autoComplete="off"
@@ -424,7 +435,8 @@ function EditableTrait({
           </p>
         )}
         <div className={styles.buttons}>
-          <button type="submit" className={styles.small} disabled={saving}>
+          {/* Not `disabled`: a disabled button with the focus drops it to the page, and a refusal would leave it there. */}
+          <button type="submit" className={styles.small} aria-disabled={saving || undefined}>
             {texts.persona.save}
           </button>
           <button
@@ -448,6 +460,7 @@ function EditableTrait({
       {note !== null && <p className={styles.note}>{note}</p>}
       <div className={styles.buttons}>
         <button
+          ref={editButton}
           type="button"
           id={traitFocusId(trait.id)}
           className={styles.small}
@@ -584,9 +597,9 @@ function AddSampleForm({ petId, writes, maxLength }: { petId: string; writes: Wr
   );
 }
 
-// «Borrar» asks before it deletes, in the item's own place. «Conservar» takes the focus,
-// the safe way out, and gives it back to «Borrar» when taken. Once the API deleted it, the
-// caller moves the focus on; on a refusal the question stays, with the failure above.
+// «Borrar» asks before it deletes, as every confirmation of the app does (ConfirmAction). Once
+// the API deleted it, the caller moves the focus on; on a refusal the question stays, with the
+// failure above.
 function DeleteControl({
   id,
   label,
@@ -600,75 +613,26 @@ function DeleteControl({
   remove: () => Promise<unknown>;
   removed: () => void;
 }) {
-  const [asking, setAsking] = useState(false);
   const [sending, setSending] = useState(false);
-  const questionId = useId();
-  const deleteButton = useRef<HTMLButtonElement>(null);
-  const keepButton = useRef<HTMLButtonElement>(null);
-  // Where the focus goes once the question opens or closes; only a tap sets it.
-  const focusNext = useRef<"keep" | "delete" | null>(null);
-  useEffect(() => {
-    const target = focusNext.current === "keep" ? keepButton : focusNext.current === "delete" ? deleteButton : null;
-    focusNext.current = null;
-    target?.current?.focus();
-  }, [asking]);
-
-  if (!asking) {
-    return (
-      <button
-        ref={deleteButton}
-        type="button"
-        id={id}
-        className={classes(styles.small, styles.quiet)}
-        aria-label={label}
-        onClick={() => {
-          focusNext.current = "keep";
-          setAsking(true);
-        }}
-      >
-        {texts.persona.delete}
-      </button>
-    );
-  }
   return (
-    <div role="group" aria-labelledby={questionId} className={styles.confirm}>
-      <p id={questionId} className={styles.question}>
-        {question}
-      </p>
-      <div className={styles.buttons}>
-        <button
-          ref={keepButton}
-          type="button"
-          className={styles.small}
-          aria-disabled={sending}
-          onClick={() => {
-            if (sending) return;
-            focusNext.current = "delete";
-            setAsking(false);
-          }}
-        >
-          {texts.persona.keep}
-        </button>
-        <button
-          type="button"
-          className={classes(styles.small, styles.quiet)}
-          // Not `disabled`: a disabled button with the focus drops it to the page, and a
-          // refusal would leave it there. Taps are ignored while the API has not answered.
-          aria-disabled={sending}
-          onClick={() => {
-            if (sending) return;
-            setSending(true);
-            remove()
-              .then(removed)
-              .catch(() => undefined)
-              .finally(() => {
-                setSending(false);
-              });
-          }}
-        >
-          {texts.persona.confirmDelete}
-        </button>
-      </div>
-    </div>
+    <ConfirmAction
+      id={id}
+      label={texts.persona.delete}
+      name={label}
+      triggerClassName={classes(styles.small, styles.quiet)}
+      question={question}
+      keep={texts.confirm.keep}
+      confirm={texts.persona.confirmDelete}
+      busy={sending}
+      onConfirm={() => {
+        setSending(true);
+        remove()
+          .then(removed)
+          .catch(() => undefined)
+          .finally(() => {
+            setSending(false);
+          });
+      }}
+    />
   );
 }

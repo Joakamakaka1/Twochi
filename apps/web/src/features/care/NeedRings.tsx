@@ -12,23 +12,25 @@ const CENTER = RING.size / 2;
 
 /**
  * The five needs as rings that empty as the need goes down. Each one keeps a real
- * `meter` over its ring for screen readers; the needs under 30 say «pide», and the
- * one the pet's bubble hints at (`hinted`, bubble.ts) is highlighted and read out as the
- * one it asks for most.
+ * `meter` over its ring for screen readers; the needs under 30 say «pide» (the highlighted one
+ * in a stronger tag), and the one the pet's bubble hints at (`hinted`, bubble.ts) is
+ * highlighted and, when several ask, read out as «es lo que más pide»: with one asking there is
+ * nothing to compare it with, and a sick pet may have four.
  */
 export function NeedRings({ bars, hinted }: { bars: readonly NeedBar[]; hinted: Need | null }) {
+  const severalAsk = bars.filter((bar) => bar.asks).length > 1;
   return (
     <section aria-label={texts.care.needsTitle}>
       <ul className={styles.rings}>
         {bars.map((bar) => (
-          <NeedRing key={bar.need} bar={bar} urgent={bar.need === hinted} />
+          <NeedRing key={bar.need} bar={bar} urgent={bar.need === hinted} mostAsked={severalAsk && bar.need === hinted} />
         ))}
       </ul>
     </section>
   );
 }
 
-function NeedRing({ bar, urgent }: { bar: NeedBar; urgent: boolean }) {
+function NeedRing({ bar, urgent, mostAsked }: { bar: NeedBar; urgent: boolean; mostAsked: boolean }) {
   const id = useId();
   const meterId = `${id}-meter`;
   const nameId = `${id}-name`;
@@ -37,8 +39,8 @@ function NeedRing({ bar, urgent }: { bar: NeedBar; urgent: boolean }) {
   // The meter holds a whole number: the value is interpolated every second, and a screen reader
   // would read the fraction. The ring itself still moves smoothly.
   const reading = Math.round(bar.value);
-  // «Hambre pide», or «Hambre la que más pide» for the highlighted one: never both.
-  const labelledBy = urgent ? `${nameId} ${urgentId}` : bar.asks ? `${nameId} ${asksId}` : nameId;
+  // «Hambre pide», or «Hambre es lo que más pide» for the one that asks the most of several: never both.
+  const labelledBy = mostAsked ? `${nameId} ${urgentId}` : bar.asks ? `${nameId} ${asksId}` : nameId;
   return (
     <li className={styles.need} data-asks={bar.asks || undefined} data-urgent={urgent || undefined}>
       <span className={styles.ring}>
@@ -59,7 +61,7 @@ function NeedRing({ bar, urgent }: { bar: NeedBar; urgent: boolean }) {
         <span className={styles.icon} aria-hidden="true">
           {NEED_ICONS[bar.need]}
         </span>
-        {/* Named by its label and what the pet asks: «pide», or the hidden «la que más pide» for the highlighted one. */}
+        {/* Named by its label and what the pet asks: «pide», or the hidden «es lo que más pide» for the one asked most of several. */}
         <meter
           id={meterId}
           className={styles.meter}
@@ -68,7 +70,7 @@ function NeedRing({ bar, urgent }: { bar: NeedBar; urgent: boolean }) {
           value={reading}
           aria-labelledby={labelledBy}
         />
-        {urgent && (
+        {mostAsked && (
           <span id={urgentId} hidden>
             {texts.care.asksForMost}
           </span>
